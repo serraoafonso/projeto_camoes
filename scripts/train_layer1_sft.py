@@ -74,14 +74,14 @@ def main() -> int:
         )
 
         def to_text(ex: dict[str, object]) -> dict[str, str]:
-            # Preserva exatamente o chat template e tokens especiais do modelo base
-            return {
-                "text": tokenizer.apply_chat_template(
-                    ex["messages"],
-                    tokenize=False,
-                    add_generation_prompt=False,
-                )
+            # Preserva exatamente o chat template, tokens <think> e ferramentas nativas do modelo base
+            kwargs: dict[str, object] = {
+                "tokenize": False,
+                "add_generation_prompt": False,
             }
+            if ex.get("tools"):
+                kwargs["tools"] = ex["tools"]
+            return {"text": tokenizer.apply_chat_template(ex["messages"], **kwargs)}
 
         ds = Dataset.from_list(rows).map(to_text, remove_columns=list(rows[0].keys()))
 

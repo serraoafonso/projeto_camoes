@@ -25,6 +25,26 @@ def test_normalize_messages_handles_sharegpt_and_amalia() -> None:
         {"role": "assistant", "content": "Grão a grão enche a galinha o papo."},
     ]
 
+    nemotron_json_strings = [
+        '{"role": "user", "content": "Solve 2+2"}',
+        '{"role": "assistant", "content": "The answer is \\\\boxed{4}."}',
+    ]
+    assert normalize_messages(nemotron_json_strings) == [
+        {"role": "user", "content": "Solve 2+2"},
+        {"role": "assistant", "content": "The answer is \\boxed{4}."},
+    ]
+
+    tool_conv = [
+        {"role": "user", "content": "Consulta o stock."},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "stock", "arguments": "{}"}}]},
+        {"role": "tool", "name": "stock", "tool_call_id": "c1", "content": '{"unidades": 10}'},
+        {"role": "assistant", "content": "Existem 10 unidades disponíveis."},
+    ]
+    norm_tool = normalize_messages(tool_conv)
+    assert len(norm_tool) == 4
+    assert norm_tool[1]["tool_calls"][0]["function"]["name"] == "stock"
+    assert norm_tool[2]["role"] == "tool"
+
 
 def test_filter_sft_records_drops_pt_br_and_contaminated() -> None:
     bench_ngrams = extract_ngrams(

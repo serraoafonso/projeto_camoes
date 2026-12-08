@@ -1,20 +1,23 @@
 """Fase 1 — Laboratório de Dados Limpos (Qualidade > Quantidade).
 
-Funções principais:
-- Normalização de conversas dos datasets públicos do AMALIA (`PT-Culture_Data`,
-  `ptpt-linguistics-if`, `AMALIA-LLM-0626-SFT-Dataset`, `DPO-Dataset`) para o
-  formato padrão OpenAI `messages`.
-- Filtragem rigorosa de qualidade pt-PT com o detetor determinístico de pt-BR.
-- Descontaminação automática por n-grams contra todos os benchmarks do placar.
-- Mistura com Replay (10%–20%) de exemplos de matemática, código e tool-calling
-  para proteger a inteligência original do modelo base.
+Mistura equilibrada para Camada 1 (SFT BF16 LoRA):
+- Cultura portuguesa (`amalia-llm/PT-Culture_Data`)
+- Rigor linguístico pt-PT (`amalia-llm/ptpt-linguistics-if`)
+- Conversa quotidiana multi-turno pt-PT (`amalia-llm/smoltalk2_everyday_conv_pt`)
+- Replay técnico real (15%–20%):
+  - Matemática (`amalia-llm/amalia-Nemotron-SFT-Math-v3`)
+  - Código / SWE (`amalia-llm/amalia-Nemotron-SFT-SWE-v2`)
+  - Self-replay do modelo base (`tool-calling` nativo, `<think>` e código em pt-PT)
+
+Todos os exemplos passam por descontaminação automática de n-grams contra todos
+os benchmarks do Placar CAMÕES.
 """
 
 from __future__ import annotations
 
 import json
 import random
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -41,6 +44,7 @@ _ROLE_MAP = {
     "gpt": "assistant",
     "assistant": "assistant",
     "model": "assistant",
+    "tool": "tool",
 }
 
 
@@ -64,18 +68,45 @@ class FilterStats:
         }
 
 
-def normalize_messages(raw_conv: list[dict[str, Any]]) -> list[dict[str, str]]:
-    """Converte formatos ShareGPT (`from`/`value`) ou AMALIA (`role`: `human`) para `role`/`content`."""
-    normalized: list[dict[str, str]] = []
+def normalize_messages(raw_conv: list[Any]) -> list[dict[str, Any]]:
+    """Converte ShareGPT (`from`/`value`), AMALIA (`human`/`gpt`), Nemotron (JSON strings) e tool calls."""
+    normalized: list[dict[str, Any]] = []
     for turn in raw_conv:
+        if isinstance(turn, str):
+            try:
+                turn = json.loads(turn)
+            except json.JSONDecodeError:
+                continue
         if not isinstance(turn, dict):
             continue
+
         raw_role = str(turn.get("role") or turn.get("from") or "").strip().lower()
         role = _ROLE_MAP.get(raw_role)
-        content = turn.get("content") if "content" in turn else turn.get("value")
-        if role is None or not isinstance(content, str) or not content.strip():
+        if role is None:
             continue
-        normalized.append({"role": role, "content": content.strip()})
+
+        content = turn.get("content") if "content" in turn else turn.get("value")
+        tool_calls = turn.get("tool_calls")
+
+        if role == "assistant" and tool_calls:
+            msg: dict[str, Any] = {
+                "role": "assistant",
+                "content": (content or "").strip() if isinstance(content, str) else "",
+                "tool_calls": tool_calls,
+            }
+            normalized.append(msg)
+            continue
+
+        if not isinstance(content, str) or not content.strip():
+            continue
+
+        msg = {"role": role, "content": content.strip()}
+        if role == "tool" and "name" in turn:
+            msg["name"] = str(turn["name"])
+        if role == "tool" and "tool_call_id" in turn:
+            msg["tool_call_id"] = str(turn["tool_call_id"])
+        normalized.append(msg)
+
     return normalized
 
 
@@ -105,15 +136,22 @@ def build_benchmark_ngram_index(n: int = 13) -> set[tuple[str, ...]]:
     return index
 
 
-def is_contaminated(messages: list[dict[str, str]], bench_ngrams: set[tuple[str, ...]], n: int = 13) -> bool:
-    joined = " ".join(m["content"] for m in messages)
+def is_contaminated(messages: list[dict[str, Any]], bench_ngrams: set[tuple[str, ...]], n: int = 13) -> bool:
+    joined = " ".join(str(m.get("content", "")) for m in messages)
     cand_ngrams = extract_ngrams(joined, n=n)
     return bool(cand_ngrams) and not cand_ngrams.isdisjoint(bench_ngrams)
 
 
-def assistant_pt_br_score(messages: list[dict[str, str]]) -> float:
-    assistant_texts = [m["content"] for m in messages if m["role"] == "assistant"]
+def assistant_pt_br_score(messages: list[dict[str, Any]]) -> float:
+    assistant_texts = [
+        str(m.get("content", ""))
+        for m in messages
+        if m.get("role") == "assistant" and str(m.get("content", "")).strip()
+    ]
     if not assistant_texts:
+        # Turno puramente de tool_call estruturado
+        if any(m.get("tool_calls") for m in messages):
+            return 0.0
         return 1.0
     scores = [analyze_text(t).pt_br_score for t in assistant_texts]
     return max(scores)
@@ -137,12 +175,14 @@ def filter_sft_records(
         stats.total_seen += 1
         raw_conv = row.get("conversations") or row.get("messages") or []
         messages = normalize_messages(raw_conv)
-        if len(messages) < 2 or not any(m["role"] == "assistant" for m in messages):
+        has_asst = any(m["role"] == "assistant" for m in messages)
+        if len(messages) < 2 or not has_asst:
             stats.dropped_invalid += 1
             continue
 
-        total_asst_chars = sum(len(m["content"]) for m in messages if m["role"] == "assistant")
-        if total_asst_chars < min_assistant_chars:
+        has_tool_calls = any(m.get("tool_calls") for m in messages)
+        total_asst_chars = sum(len(str(m.get("content", ""))) for m in messages if m["role"] == "assistant")
+        if not has_tool_calls and total_asst_chars < min_assistant_chars:
             stats.dropped_invalid += 1
             continue
 
@@ -155,13 +195,14 @@ def filter_sft_records(
             stats.dropped_pt_br += 1
             continue
 
-        cleaned.append(
-            {
-                "messages": messages,
-                "source": source_name,
-                "pt_br_score": round(br_score, 4),
-            }
-        )
+        record: dict[str, Any] = {
+            "messages": messages,
+            "source": source_name,
+            "pt_br_score": round(br_score, 4),
+        }
+        if row.get("tools"):
+            record["tools"] = row["tools"]
+        cleaned.append(record)
         stats.kept += 1
         if max_keep is not None and stats.kept >= max_keep:
             break
@@ -175,7 +216,7 @@ def load_amalia_pt_linguistics_if(cache_dir: Path = DEFAULT_CACHE_DIR) -> list[d
 
 
 def load_amalia_pt_culture(
-    max_rows: int | None = 5000,
+    max_rows: int | None = 3500,
     cache_dir: Path = DEFAULT_CACHE_DIR,
 ) -> list[dict[str, Any]]:
     path = _download_hf_file(
@@ -192,17 +233,64 @@ def load_amalia_pt_culture(
     return rows
 
 
+def load_amalia_everyday_conv_pt(
+    max_rows: int | None = 2500,
+    cache_dir: Path = DEFAULT_CACHE_DIR,
+) -> list[dict[str, Any]]:
+    """Carrega conversas quotidianas multi-turno em pt-PT (`amalia-llm/smoltalk2_everyday_conv_pt`)."""
+    path = _download_hf_file(
+        "amalia-llm/smoltalk2_everyday_conv_pt",
+        "smoltalk2_everyday_conv_pt.jsonl",
+        cache_dir=cache_dir,
+    )
+    rows: list[dict[str, Any]] = []
+    with path.open("r", encoding="utf-8") as fh:
+        for line in fh:
+            if not line.strip():
+                continue
+            rows.append(json.loads(line))
+            if max_rows is not None and len(rows) >= max_rows:
+                break
+    return rows
+
+
+def load_nemotron_math_replay(
+    max_rows: int = 600,
+    cache_dir: Path = DEFAULT_CACHE_DIR,
+) -> list[dict[str, Any]]:
+    """Carrega exemplos reais de matemática/raciocínio (`amalia-llm/amalia-Nemotron-SFT-Math-v3`)."""
+    return _fetch_datasets_server_rows(
+        dataset="amalia-llm/amalia-Nemotron-SFT-Math-v3",
+        config="default",
+        split="train",
+        cache_dir=cache_dir,
+        limit=max_rows,
+    )
+
+
+def load_nemotron_swe_replay(
+    max_rows: int = 400,
+    cache_dir: Path = DEFAULT_CACHE_DIR,
+) -> list[dict[str, Any]]:
+    """Carrega exemplos reais de engenharia de software/código (`amalia-llm/amalia-Nemotron-SFT-SWE-v2`)."""
+    return _fetch_datasets_server_rows(
+        dataset="amalia-llm/amalia-Nemotron-SFT-SWE-v2",
+        config="default",
+        split="agentless",
+        cache_dir=cache_dir,
+        limit=max_rows,
+    )
+
+
 def load_amalia_sft_replay_subset(
     max_rows: int = 1000,
     cache_dir: Path = DEFAULT_CACHE_DIR,
 ) -> list[dict[str, Any]]:
-    """Carrega exemplos de matemática/código do `AMALIA-LLM-0626-SFT-Dataset` para Replay."""
-    return _fetch_datasets_server_rows(
-        dataset="amalia-llm/AMALIA-LLM-0626-SFT-Dataset",
-        config="ramp_down",
-        split="train",
-        cache_dir=cache_dir,
-        limit=max_rows,
+    """Compatibilidade retroativa: agrega Math + SWE reais em vez do split cultural `ramp_down`."""
+    half_math = int(max_rows * 0.6)
+    half_swe = max_rows - half_math
+    return load_nemotron_math_replay(max_rows=half_math, cache_dir=cache_dir) + load_nemotron_swe_replay(
+        max_rows=half_swe, cache_dir=cache_dir
     )
 
 
@@ -210,12 +298,12 @@ def mix_with_replay(
     pt_pt_examples: list[dict[str, Any]],
     replay_examples: list[dict[str, Any]],
     *,
-    replay_ratio: float = 0.15,
+    replay_ratio: float = 0.18,
     seed: int = 42,
 ) -> list[dict[str, Any]]:
-    """Mistura exemplos pt-PT com 10%–20% de Replay para evitar perda de inteligência."""
+    """Mistura exemplos pt-PT com 10%–20% de Replay técnico para proteger inteligência."""
     if not (0.0 <= replay_ratio < 0.5):
-        raise ValueError("replay_ratio deve estar entre 0.0 e 0.5 (recomendado: 0.10–0.20).")
+        raise ValueError("replay_ratio deve estar entre 0.0 e 0.5 (recomendado: 0.15–0.20).")
 
     rng = random.Random(seed)
     pt_copy = list(pt_pt_examples)
