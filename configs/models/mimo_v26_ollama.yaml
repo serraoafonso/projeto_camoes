@@ -1,9 +1,0 @@
-name: "MiMo-V2.6-9B (Ollama local)"
-model: "mimo-v2.6"
-base_url: "$OLLAMA_BASE_URL"
-api_key_env: "OLLAMA_API_KEY"
-default_api_key: "ollama"
-temperature: 0.0
-max_tokens: 2048
-supports_tools: true
-notes: "Xiaomi MiMo-V2.6-Distill-Qwen-9B — candidato Fase 0 (~9B, thinking + tools nativos)."
