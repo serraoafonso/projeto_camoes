@@ -1,31 +1,72 @@
-# Resultados Iniciais da Fase 0 — A Bússola (Amostra Piloto)
+# Relatório Consolidado da Fase 0 — A Bússola
 
 **Data:** 2026-12-08  
-**Hardware:** Apple M5 (24 GB) via Ollama local (`temperature=0.0`, prompts idênticos em todos os modelos, detetor determinístico `v0.1.0`).  
-**Regra de Ouro 1 & 4:** Todos os modelos — incluindo o `AMALIA-9B` — foram avaliados com exatamente o mesmo código, prompts e detetor (nunca copiando números do paper).
+**Hardware:** Apple M5 (24 GB) via Ollama local (`temperature=0.0`, prompts padronizados, detetor determinístico `v0.1.0`).  
+**Regra de Ouro 1 & 4:** Todos os modelos — incluindo a reavaliação do `AMALIA-9B` — correram exatamente com o mesmo código, prompts e detetor (nunca copiando números do paper).
 
-## Tabela Comparativa (4 Modelos)
+---
 
-| Benchmark | AMALIA-9B (baseline) | **Qwen3.5-9B** (só prompt) | Gemma 4 E4B (só prompt) | IBM Granite 4.2 8B (só prompt) |
+## 1. Placar Alargado — Frente-a-Frente Principal (`AMALIA-9B` vs `Qwen3.5-9B`)
+
+| Benchmark | Amostra | AMALIA-9B (baseline) | **Qwen3.5-9B** (só prompt) | Diferença |
+| :--- | :---: | ---: | ---: | ---: |
+| `pt_exams` (Exames Nacionais) | `n=30` | 63,33% | **80,00%** | **+16,67 pp** |
+| `alba_mcq` (Linguística pt-PT) | `n=30` | 60,00% | **70,00%** | **+10,00 pp** |
+| `cultura_viva` (Cultura PT) | `n=30` | 56,67% | **56,67%** | empate técnico |
+| `pt_c` (Completação pt-PT vs pt-BR) | **70/70 (completo)** | **67,14%** | 65,71% | -1,43 pp (1 item) |
+| `tool_calling_pt` (Agentes / JSON) | **20/20 (completo)** | 20,00% *(0/16 tools)* | **95,00%** *(19/20)* | **+75,00 pp** |
+| `p3b3` fidelidade pt-PT (regras) | `n=15` | **99,44%** | **95,40%** | -4,04 pp |
+| `p3b3` conversas 100% limpas | `n=15` | **93,33%** (14/15) | **73,33%** (11/15) | -20,00 pp |
+
+### Diagnóstico Cirúrgico do *Drift* no `Qwen3.5-9B` (`p3b3`, `n=15`)
+
+- **0** erros de gerúndio progressivo, **0** erros de ortografia brasileira e **0** erros de colocação pronominal.
+- Apenas **9 deslizes lexicais** em ~50 turnos de conversa, concentrados em vocabulário quotidiano:
+  - `geladeira` (3×) -> *frigorífico*
+  - `suco` (2×) -> *sumo*
+  - `banheiros` (2×) -> *casas de banho*
+  - `pro` (1×) -> *para o*
+  - `xícara` (1×) -> *chávena*
+- No `AMALIA-9B` (`n=15`), apenas 1 ocorrência (`shampoo`, 1×).
+
+---
+
+## 2. Triagem dos 4 Candidatos Avaliados (Piloto + Benchmarks Completos)
+
+| Benchmark | AMALIA-9B | **Qwen3.5-9B** | Gemma 4 E4B | IBM Granite 4.2 8B |
 | :--- | ---: | ---: | ---: | ---: |
-| `pt_c` (`n=5`) | 100,0% | **100,0%** | 100,0% | 60,0% |
-| `alba_mcq` (`n=5`) | 40,0% | **60,0%** | 60,0% | *(timeout >5 min)* |
-| `cultura_viva` (`n=5`) | 40,0% | **80,0%** | 20,0% | — |
-| `p3b3` fidelidade pt-PT (`n=3`) | **97,20%** | **94,14%** | 89,11% | 68,61% |
-| `p3b3` zero-drift (`n=3`) | **66,7%** | 33,3% *(só T3)* | 33,3% *(logo T1)* | 0,0% *(logo T1)* |
-| `tool_calling_pt` (`n=5`) | 0,0% | **100,0%** | **100,0%** | **100,0%** |
-| `math_500_pt` (`n=5`) | 100,0% | **100,0%** | 80,0% | 100,0% *(3× mais lento)* |
+| `pt_c` (**70/70**) | **67,14%** | **65,71%** | 51,43% | 60,0% *(piloto `n=5`)* |
+| `tool_calling_pt` (**20/20**) | 20,00% | **95,00%** | **100,00%** | 100,0% *(piloto `n=5`)* |
+| `p3b3` fidelidade (`n=3` comum) | **97,20%** | **94,14%** | 89,11% | 68,61% |
+| `cultura_viva` (`n=5` piloto) | 40,0% | **80,0%** | 20,0% | — |
+| `math_500_pt` (`n=5` piloto) | 100,0% | **100,0%** | 80,0% | 100,0% *(3× mais lento)* |
 
-## Análise Qualitativa do Drift no `P3B3`
+### Decisão de Candidato Base
 
-- **`AMALIA-9B` (97,20%)**: 2/3 conversas 100% limpas; apenas 1 deslize no turno 3 de `p2` (*«Shampoo»* em vez de *«champô»*).
-- **`Qwen3.5-9B` (94,14%)**: **0,000 de drift nos turnos 1 e 2 em 100% das conversas**; deslize lexical cirúrgico no turno 3 (`p0`: *«Geladeira»*, `p1`: *«pedágios»*).
-- **`Gemma 4 E4B` (89,11%)**: muito rápido em inferência local (~3 min nos 5 primeiros benchmarks), mas fraco em cultura portuguesa (`20%`) e com drift logo no turno 1 (*«Ônibus»*, *«tônicos»*, *«maquiagem»*).
-- **`IBM Granite 4.2 8B` (68,61%)**: 0% de conversas limpas, drift forte desde o turno 1 (*«Ônibus»*, *«Aplicativos»*, *«maquiagem»*, *«seção»*, *«Acesse»*, *«controle de»*, *«frete»*), `60%` em `pt_c` (*«geladeira»*, *«banheiro»*) e 3× mais lento.
+- **Escolhido (Modelo Base Principal): `Qwen/Qwen3.5-9B`** (já configurado em `configs/train/layer1_sft.yaml`).
+  - Supera o AMALIA em exames nacionais (`+16,7 pp`), linguística (`+10 pp`) e *tool-calling* (`+75 pp`), empatando em cultura portuguesa sem qualquer treino.
+  - A lacuna de pt-PT é estritamente **lexical multi-turno** (`95,4%` -> alvo `>=99%`, `73,3%` -> alvo `>=93%` conversas limpas), ideal para ajuste cirúrgico por camadas (SFT leve + DPO multi-turno + GRPO).
+- **Descartados como base principal**:
+  - `Gemma 4 E4B`: excelente em *tool-calling* (`100%`) e velocidade, mas apenas `51,43%` em `pt_c` (70/70) e fraco em cultura PT.
+  - `IBM Granite 4.2 8B`: forte drift desde o turno 1 (`68,61%` em `p3b3`, `0%` conversas limpas) e ~3× mais lento.
 
-## Recomendação Preliminar de Candidato Base
+---
 
-1. **Candidato Principal (`Qwen/Qwen3.5-9B`)**: único modelo ~9B que bate claramente o AMALIA em cultura (`80%` vs `40%`), linguística (`60%` vs `40%`), matemática (`100%`) e *tool-calling* (`100%` vs `0%`), apresentando como única lacuna o *drift* lexical a partir do turno 3 — exatamente o problema desenhado para ser resolvido pela **Camada 1 (SFT leve) + Camada 2 (DPO multi-turno) + Camada 3 (GRPO)**.
-2. **Próximo passo antes de congelar a decisão Go/No-Go**:
-   - Correr a amostra completa (ou `n=30–70`) em `AMALIA-9B` vs `Qwen3.5-9B` (e `Gemma 4 E4B` como alternativa leve/rápida) incluindo `pt_exams` e um subconjunto difícil de `math_500_pt`.
-   - Validar `scripts/verify_unsloth_trl.py --model Qwen/Qwen3.5-9B` na GPU escolhida (Colab A100 / RunPod / Deucalion).
+## 3. Alvos Congelados para a Fase 2 (Modelo CAMÕES ~9B)
+
+| Frente | Baseline AMALIA-9B | Baseline Qwen3.5-9B (prompt) | **Alvo CAMÕES v1** |
+| :--- | :---: | :---: | :---: |
+| `p3b3` fidelidade pt-PT (regras) | 99,44% | 95,40% | **>= 98,5%** (zero-drift >= 90%) |
+| `pt_c` (70/70) | 67,14% | 65,71% | **>= 85,0%** |
+| `alba_mcq` | 60,00% | 70,00% | **>= 72,0%** (não regredir) |
+| `cultura_viva` | 56,67% | 56,67% | **>= 65,0%** |
+| `pt_exams` | 63,33% | 80,00% | **>= 80,0%** (Regra 2: zero regressão) |
+| `tool_calling_pt` (20/20) | 20,00% | 95,00% | **>= 95,0%** (Regra 2: zero regressão) |
+
+---
+
+## 4. Artefactos Prontos para Arranque GPU (Fase 1 & Fase 2)
+
+- **Dataset SFT limpo e descontaminado (`data/phase1/camoes_sft_clean.jsonl`)**: **12 325 exemplos** (`10 476` pt-PT limpos + `1 849` Replay técnico = **15,0%**), filtrados contra 130 812 *13-grams* (57 exemplos contaminados e 54 pt-BR removidos).
+- **Sementes DPO multi-turno**: `data/seeds/multiturn_dpo_seeds.jsonl` (20 conversas de 5 turnos em domínios portugueses).
+- **Notebook Colab A100 1-clique**: `notebooks/camoes_colab_gpu.ipynb` (Go/No-Go `Unsloth + TRL`, Fase 1, Camada 1 SFT, Camada 2 DPO, Camada 3 GRPO com `--colab-unassign`).
