@@ -67,13 +67,18 @@ class LLMResponse:
 
 
 def split_thinking(raw_text: str) -> tuple[str, str | None]:
-    """Separa blocos `<think>...</think>` da resposta visível final."""
+    """Separa blocos `<think>...</think>` (incluindo blocos truncados) da resposta visível."""
     matches = _THINK_RE.findall(raw_text)
-    if not matches:
-        return raw_text.strip(), None
-    reasoning = "\n\n".join(m.strip() for m in matches if m.strip())
-    visible = _THINK_RE.sub("", raw_text).strip()
-    return visible, reasoning or None
+    if matches:
+        reasoning = "\n\n".join(m.strip() for m in matches if m.strip())
+        visible = _THINK_RE.sub("", raw_text).strip()
+        return visible, reasoning or None
+    open_idx = raw_text.lower().find("<think>")
+    if open_idx != -1:
+        visible = raw_text[:open_idx].strip()
+        reasoning = raw_text[open_idx + len("<think>") :].strip()
+        return visible, reasoning or None
+    return raw_text.strip(), None
 
 
 class LLMClient:
@@ -148,6 +153,39 @@ class LLMClient:
                         )
 
                 usage = getattr(resp, "usage", None)
+
+                # Se um modelo com thinking esgotou max_tokens ainda dentro do raciocínio
+                # e devolveu resposta visível vazia, força uma conclusão concisa sem loop.
+                if not visible and reasoning and not parsed_tools and not tools:
+                    followup_messages = list(messages) + [
+                        {
+                            "role": "assistant",
+                            "content": f"<think>\n{reasoning[-1500:]}\n</think>",
+                        },
+                        {
+                            "role": "user",
+                            "content": (
+                                "O raciocínio atingiu o limite de tokens. "
+                                "Apresenta agora diretamente apenas a resposta final concisa."
+                            ),
+                        },
+                    ]
+                    followup_payload = dict(payload)
+                    followup_payload["messages"] = followup_messages
+                    followup_payload["max_tokens"] = 512
+                    extra = dict(followup_payload.get("extra_body") or {})
+                    extra["reasoning_effort"] = "none"
+                    followup_payload["extra_body"] = extra
+                    try:
+                        f_resp = self._client.chat.completions.create(**followup_payload)
+                        f_raw = f_resp.choices[0].message.content or ""
+                        f_vis, _ = split_thinking(f_raw)
+                        if f_vis:
+                            visible = f_vis
+                            raw_content = f_raw
+                    except Exception:  # noqa: BLE001
+                        pass
+
                 return LLMResponse(
                     content=visible,
                     raw_content=raw_content,

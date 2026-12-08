@@ -32,6 +32,10 @@ def test_split_thinking_block() -> None:
     assert visible == "Resposta: B"
     assert reasoning == "Passo 1: pensar."
 
+    vis_trunc, reas_trunc = split_thinking("<think>Passo 1: raciocínio truncado sem fecho")
+    assert vis_trunc == ""
+    assert reas_trunc == "Passo 1: raciocínio truncado sem fecho"
+
 
 def test_decontamination_detects_exact_ngram_overlap() -> None:
     bench = [
