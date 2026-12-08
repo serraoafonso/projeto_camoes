@@ -1,0 +1,9 @@
+name: "Qwen3.5-9B (Ollama local)"
+model: "qwen3.5:9b"
+base_url: "$OLLAMA_BASE_URL"
+api_key_env: "OLLAMA_API_KEY"
+default_api_key: "ollama"
+temperature: 0.0
+max_tokens: 1536
+supports_tools: true
+notes: "Candidato base Fase 0 (~9B, geração 2026 com thinking + tool-calling nativos)."

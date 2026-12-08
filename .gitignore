@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/
+dist/
+build/
+
+# Secrets & env
+.env
+.env.local
+
+# Downloaded dataset caches & large weights
+data/cache/
+data/raw/
+*.gguf
+*.safetensors
+*.bin
+*.pt
+
+# Local scratch / IDE
+.DS_Store
+.vscode/
+.idea/
+
+# Keep benchmark definitions and tracked scoreboard summaries, ignore temporary runs if needed
+results/*
+!results/.gitkeep
+!results/README.md

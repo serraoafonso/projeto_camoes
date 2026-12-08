@@ -1,0 +1,101 @@
+"""Testes unitários do detetor determinístico de pt-BR."""
+
+from camoes.detector import analyze_conversation, analyze_text, pt_pt_grpo_reward
+
+
+def test_clean_pt_pt_sentences_have_zero_score() -> None:
+    pt_pt_samples = [
+        "Estou a preparar o pequeno-almoço antes de apanhar o comboio para o Porto.",
+        "Pode dizer-me onde fica a casa de banho e a paragem do autocarro?",
+        "Este ficheiro tem os registos económicos do último trimestre no ecrã.",
+        "Diga-me, por favor, se há algum problema com a encomenda de camisolas.",
+        "Vou ao cinema com a minha equipa depois do treino de andebol.",
+        "Considerando os resultados do exame, a análise continua a evoluir positivamente.",
+        "É importante garantir o quadro legal e o controlo de qualidade da aplicação.",
+        "O utilizador deve iniciar sessão e aceder à sua conta à ordem.",
+        "Quando o mundo muda, segundo o relatório, o fundo de investimento adapta-se.",
+        "Tendo em conta a calçada portuguesa, o passeio até à estação foi agradável.",
+        "Espero que ele controle a situação com rigor e serenidade.",
+        "Ele comprou um fato novo para a festa e umas calças de fato de treino.",
+    ]
+    for sample in pt_pt_samples:
+        res = analyze_text(sample)
+        assert res.hit_count == 0, f"Falso positivo em pt-PT: {sample!r} -> {res.matches}"
+        assert res.pt_br_score == 0.0
+        assert res.is_pt_br is False
+        assert res.pt_pt_reward == 1.0
+
+
+def test_detects_progressive_gerunds_pt_br() -> None:
+    text = "Estou fazendo o café da manhã e ela estava estudando para a prova."
+    res = analyze_text(text)
+    assert res.is_pt_br is True
+    assert res.category_counts.get("gerundio_progressivo", 0) >= 2
+    assert res.category_counts.get("vocabulario_br", 0) >= 1
+    assert res.pt_br_score > 0.5
+
+
+def test_detects_lexical_and_orthographic_pt_br() -> None:
+    text = (
+        "O usuário acessou o aplicativo pelo celular no ônibus para verificar "
+        "o impacto econômico e o prêmio eletrônico."
+    )
+    res = analyze_text(text)
+    assert res.is_pt_br is True
+    assert res.category_counts.get("vocabulario_br", 0) >= 3
+    assert res.category_counts.get("ortografia_br", 0) >= 3
+
+
+def test_detects_pronoun_and_syntax_pt_br() -> None:
+    samples = [
+        "Me diga como posso te ajudar hoje.",
+        "Você pode enviar o teu relatório antes de ir no cinema?",
+        "Não tem problema, deixa eu explicar quando chegar em casa.",
+    ]
+    for sample in samples:
+        res = analyze_text(sample)
+        assert res.is_pt_br is True, f"Deveria detetar pt-BR em: {sample!r}"
+        assert res.category_counts.get("pronomes_sintaxe_br", 0) >= 1
+
+
+def test_ignores_code_blocks_and_thinking_blocks() -> None:
+    text = (
+        "<think>Estou pensando no problema e checando o usuário.</think>\n"
+        "Aqui está o código em Python para medir o tempo:\n"
+        "```python\n"
+        "import time\n"
+        "def cadastrar_usuario():\n"
+        "    return 'celular'\n"
+        "```\n"
+        "Podes copiar o ficheiro `controle_remoto.py` e correr a aplicação localmente."
+    )
+    res = analyze_text(text)
+    assert res.hit_count == 0, f"Não deveria sinalizar código nem <think>: {res.matches}"
+    assert res.is_pt_br is False
+
+
+def test_conversation_drift_tracking() -> None:
+    turns = [
+        "Olá! Em que posso ajudar-te hoje com a tua aplicação?",
+        "Claro, vamos analisar o ficheiro e verificar o desempenho do sistema.",
+        "Agora estou verificando o aplicativo no celular para ver se tem problema.",
+        "Me diga se você precisa que eu acesse o cadastro do usuário na tela.",
+    ]
+    drift = analyze_conversation(turns)
+    assert drift.any_pt_br is True
+    assert drift.first_drift_turn == 3
+    assert drift.drift_delta > 0.3
+    assert drift.turn_results[0].pt_br_score == 0.0
+    assert drift.turn_results[2].pt_br_score > 0.3
+
+
+def test_grpo_reward_prefers_pt_pt() -> None:
+    rewards = pt_pt_grpo_reward(
+        [
+            "Estou a verificar o ficheiro no ecrã do computador.",
+            "Estou checando o aplicativo na tela do celular.",
+        ]
+    )
+    assert len(rewards) == 2
+    assert rewards[0] == 1.0
+    assert rewards[1] < 0.5

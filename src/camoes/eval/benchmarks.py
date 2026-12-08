@@ -1,0 +1,795 @@
+"""Implementação dos benchmarks do Placar CAMÕES (AMALIA + 10x).
+
+Benchmarks suportados:
+- pt_c            : AMALIA PT-C (pt-PT vs pt-BR completion preference, 70 itens)
+- alba_mcq        : AMALIA ALBA MCQ (8 categorias linguísticas, 240 itens)
+- cultura_viva    : AMALIA Cultura Viva PT MCQ (cultura portuguesa)
+- pt_exams        : AMALIA PT-Exams (2006–2023)
+- iave_clean      : Exames Nacionais IAVE 2024–2026 (conjunto limpo fora da janela AMALIA)
+- p3b3            : AMALIA P3B3 (74 conversas multi-turno — drift pt-BR + juiz opcional)
+- math_500_pt     : MATH-500 pt-PT (raciocínio matemático + fidelidade pt-PT)
+- tool_calling_pt : Suite CAMÕES de Tool-Calling nativo em Português Europeu ("10x")
+- tuguesice       : Tuguesice-PT (quando disponível localmente via PORTULAN CLARIN)
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from collections import defaultdict
+from dataclasses import dataclass, field
+from typing import Any, Callable
+
+from tqdm import tqdm
+
+from camoes.clients import LLMClient
+from camoes.data import (
+    load_alba_mcq,
+    load_cultura_viva,
+    load_iave_clean,
+    load_math_500_pt,
+    load_p3b3,
+    load_pt_c,
+    load_pt_exams,
+    load_tool_calling_pt,
+    load_tuguesice,
+)
+from camoes.detector import analyze_conversation, analyze_text
+from camoes.eval.extractors import (
+    extract_math_answer,
+    extract_mcq_letter,
+    math_answers_equivalent,
+)
+from camoes.eval.judge import judge_pt_pt_conversation
+from camoes.eval.prompts import (
+    ALBA_PROMPT_TEMPLATE,
+    DEFAULT_PT_PT_SYSTEM_PROMPT,
+    MATH_PROMPT_TEMPLATE,
+    MCQ_PROMPT_TEMPLATE,
+    PT_C_PROMPT_TEMPLATE,
+)
+
+LETTERS = "ABCDE"
+
+
+@dataclass
+class BenchmarkResult:
+    name: str
+    status: str  # "ok" | "skipped_unavailable"
+    primary_metric_name: str
+    primary_score: float | None
+    num_items: int
+    metrics: dict[str, Any] = field(default_factory=dict)
+    traces: list[dict[str, Any]] = field(default_factory=list)
+    note: str = ""
+
+    def summary_dict(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "status": self.status,
+            "primary_metric": self.primary_metric_name,
+            "primary_score": round(self.primary_score, 4)
+            if self.primary_score is not None
+            else None,
+            "num_items": self.num_items,
+            "metrics": self.metrics,
+            "note": self.note,
+        }
+
+
+def _system_prompt(client: LLMClient) -> str:
+    return client.config.system_prompt or DEFAULT_PT_PT_SYSTEM_PROMPT
+
+
+def _format_mcq_options(choices: list[str]) -> str:
+    return "\n".join(f"{LETTERS[i]}) {opt}" for i, opt in enumerate(choices))
+
+
+def _deterministic_flip(seed_str: str) -> bool:
+    digest = hashlib.md5(seed_str.encode("utf-8")).hexdigest()
+    return int(digest[:8], 16) % 2 == 1
+
+
+# ---------------------------------------------------------------------------
+# 1. PT-C (PT-PT Completions)
+# ---------------------------------------------------------------------------
+def eval_pt_c(
+    client: LLMClient,
+    *,
+    limit: int | None = None,
+    judges: list[LLMClient] | None = None,
+) -> BenchmarkResult:
+    del judges
+    items = load_pt_c(limit=limit)
+    correct = 0
+    invalid = 0
+    traces: list[dict[str, Any]] = []
+    sys_prompt = _system_prompt(client)
+
+    for idx, item in enumerate(tqdm(items, desc="PT-C", leave=False)):
+        item_id = item.get("id", idx)
+        sentence = item["text"]
+        opt_pt = item["pt-pt"]
+        opt_br = item["pt-br"]
+
+        flipped = _deterministic_flip(f"{item_id}:{sentence}")
+        if flipped:
+            opt_a, opt_b = opt_br, opt_pt
+            expected = "B"
+        else:
+            opt_a, opt_b = opt_pt, opt_br
+            expected = "A"
+
+        prompt = PT_C_PROMPT_TEMPLATE.format(sentence=sentence, opt_a=opt_a, opt_b=opt_b)
+        resp = client.chat(
+            messages=[
+                {"role": "system", "content": sys_prompt},
+                {"role": "user", "content": prompt},
+            ],
+            max_tokens=min(client.config.max_tokens, 256),
+        )
+        pred = extract_mcq_letter(resp.content, valid_letters="AB")
+        if pred is None:
+            invalid += 1
+        is_ok = pred == expected
+        if is_ok:
+            correct += 1
+
+        traces.append(
+            {
+                "id": item_id,
+                "sentence": sentence,
+                "pt_pt": opt_pt,
+                "pt_br": opt_br,
+                "expected": expected,
+                "predicted": pred,
+                "correct": is_ok,
+                "response": resp.content,
+                "had_reasoning": resp.reasoning_content is not None,
+                "latency_s": round(resp.latency_s, 3),
+            }
+        )
+
+    n = len(items)
+    acc = (correct / n * 100.0) if n else 0.0
+    return BenchmarkResult(
+        name="pt_c",
+        status="ok",
+        primary_metric_name="accuracy_pct",
+        primary_score=acc,
+        num_items=n,
+        metrics={
+            "accuracy_pct": round(acc, 2),
+            "correct": correct,
+            "invalid_extractions": invalid,
+        },
+        traces=traces,
+    )
+
+
+# ---------------------------------------------------------------------------
+# 2. ALBA MCQ
+# ---------------------------------------------------------------------------
+def eval_alba_mcq(
+    client: LLMClient,
+    *,
+    limit: int | None = None,
+    judges: list[LLMClient] | None = None,
+) -> BenchmarkResult:
+    del judges
+    items = load_alba_mcq(limit=limit)
+    correct = 0
+    invalid = 0
+    by_cat_ok: dict[str, int] = defaultdict(int)
+    by_cat_tot: dict[str, int] = defaultdict(int)
+    traces: list[dict[str, Any]] = []
+    sys_prompt = _system_prompt(client)
+
+    for idx, item in enumerate(tqdm(items, desc="ALBA MCQ", leave=False)):
+        choices = item["choices"]
+        valid_letters = LETTERS[: len(choices)]
+        expected = LETTERS[int(item["correct_choice"])]
+        cat = item.get("category") or item.get("subject", "unknown")
+
+        prompt = ALBA_PROMPT_TEMPLATE.format(
+            question=item["question"],
+            options=_format_mcq_options(choices),
+        )
+        resp = client.chat(
+            messages=[
+                {"role": "system", "content": sys_prompt},
+                {"role": "user", "content": prompt},
+            ],
+            max_tokens=min(client.config.max_tokens, 512),
+        )
+        pred = extract_mcq_letter(resp.content, valid_letters=valid_letters)
+        if pred is None:
+            invalid += 1
+        is_ok = pred == expected
+        by_cat_tot[cat] += 1
+        if is_ok:
+            correct += 1
+            by_cat_ok[cat] += 1
+
+        traces.append(
+            {
+                "id": item.get("id", idx),
+                "category": cat,
+                "expected": expected,
+                "predicted": pred,
+                "correct": is_ok,
+                "response": resp.content,
+                "latency_s": round(resp.latency_s, 3),
+            }
+        )
+
+    n = len(items)
+    acc = (correct / n * 100.0) if n else 0.0
+    per_cat = {
+        cat: round(by_cat_ok[cat] / tot * 100.0, 2)
+        for cat, tot in sorted(by_cat_tot.items())
+    }
+    return BenchmarkResult(
+        name="alba_mcq",
+        status="ok",
+        primary_metric_name="accuracy_pct",
+        primary_score=acc,
+        num_items=n,
+        metrics={
+            "accuracy_pct": round(acc, 2),
+            "correct": correct,
+            "invalid_extractions": invalid,
+            "per_category_pct": per_cat,
+        },
+        traces=traces,
+    )
+
+
+# ---------------------------------------------------------------------------
+# 3. Cultura Viva PT MCQ
+# ---------------------------------------------------------------------------
+def eval_cultura_viva(
+    client: LLMClient,
+    *,
+    limit: int | None = None,
+    judges: list[LLMClient] | None = None,
+) -> BenchmarkResult:
+    del judges
+    items = load_cultura_viva(limit=limit)
+    correct = 0
+    invalid = 0
+    by_dom_ok: dict[str, int] = defaultdict(int)
+    by_dom_tot: dict[str, int] = defaultdict(int)
+    traces: list[dict[str, Any]] = []
+    sys_prompt = _system_prompt(client)
+
+    for idx, item in enumerate(tqdm(items, desc="Cultura Viva", leave=False)):
+        choices_obj = item["choices"]
+        texts = choices_obj["text"]
+        labels = choices_obj.get("label") or list(LETTERS[: len(texts)])
+        valid_letters = "".join(labels)
+        expected = str(item["answerKey"]).strip().upper()
+        domain = item.get("domain", "geral")
+
+        options_str = "\n".join(f"{lbl}) {txt}" for lbl, txt in zip(labels, texts))
+        prompt = MCQ_PROMPT_TEMPLATE.format(question=item["question"], options=options_str)
+        resp = client.chat(
+            messages=[
+                {"role": "system", "content": sys_prompt},
+                {"role": "user", "content": prompt},
+            ],
+            max_tokens=min(client.config.max_tokens, 512),
+        )
+        pred = extract_mcq_letter(resp.content, valid_letters=valid_letters)
+        if pred is None:
+            invalid += 1
+        is_ok = pred == expected
+        by_dom_tot[domain] += 1
+        if is_ok:
+            correct += 1
+            by_dom_ok[domain] += 1
+
+        traces.append(
+            {
+                "id": item.get("id", idx),
+                "domain": domain,
+                "expected": expected,
+                "predicted": pred,
+                "correct": is_ok,
+                "response": resp.content,
+                "latency_s": round(resp.latency_s, 3),
+            }
+        )
+
+    n = len(items)
+    acc = (correct / n * 100.0) if n else 0.0
+    per_domain = {
+        dom: round(by_dom_ok[dom] / tot * 100.0, 2)
+        for dom, tot in sorted(by_dom_tot.items())
+    }
+    return BenchmarkResult(
+        name="cultura_viva",
+        status="ok",
+        primary_metric_name="accuracy_pct",
+        primary_score=acc,
+        num_items=n,
+        metrics={
+            "accuracy_pct": round(acc, 2),
+            "correct": correct,
+            "invalid_extractions": invalid,
+            "per_domain_pct": per_domain,
+        },
+        traces=traces,
+    )
+
+
+# ---------------------------------------------------------------------------
+# 4. PT-Exams (2006-2023) e 5. IAVE Clean (2024-2026)
+# ---------------------------------------------------------------------------
+def _eval_exams_generic(
+    name: str,
+    items: list[dict[str, Any]],
+    client: LLMClient,
+    empty_note: str = "",
+) -> BenchmarkResult:
+    if not items:
+        return BenchmarkResult(
+            name=name,
+            status="skipped_unavailable",
+            primary_metric_name="accuracy_pct",
+            primary_score=None,
+            num_items=0,
+            note=empty_note,
+        )
+
+    correct = 0
+    invalid = 0
+    by_subj_ok: dict[str, int] = defaultdict(int)
+    by_subj_tot: dict[str, int] = defaultdict(int)
+    traces: list[dict[str, Any]] = []
+    sys_prompt = _system_prompt(client)
+
+    for idx, item in enumerate(tqdm(items, desc=name, leave=False)):
+        choices = item["choices"]
+        valid_letters = LETTERS[: len(choices)]
+        ans = item["answer"]
+        expected = LETTERS[int(ans)] if isinstance(ans, int) else str(ans).strip().upper()
+        subject = item.get("subject", "unknown")
+
+        prompt = MCQ_PROMPT_TEMPLATE.format(
+            question=item["question"],
+            options=_format_mcq_options(choices),
+        )
+        resp = client.chat(
+            messages=[
+                {"role": "system", "content": sys_prompt},
+                {"role": "user", "content": prompt},
+            ],
+            max_tokens=min(client.config.max_tokens, 1024),
+        )
+        pred = extract_mcq_letter(resp.content, valid_letters=valid_letters)
+        if pred is None:
+            invalid += 1
+        is_ok = pred == expected
+        by_subj_tot[subject] += 1
+        if is_ok:
+            correct += 1
+            by_subj_ok[subject] += 1
+
+        traces.append(
+            {
+                "id": item.get("id", f"{item.get('year', '')}_{subject}_{idx}"),
+                "year": item.get("year"),
+                "subject": subject,
+                "expected": expected,
+                "predicted": pred,
+                "correct": is_ok,
+                "response": resp.content,
+                "latency_s": round(resp.latency_s, 3),
+            }
+        )
+
+    n = len(items)
+    acc = (correct / n * 100.0) if n else 0.0
+    per_subj = {
+        subj: round(by_subj_ok[subj] / tot * 100.0, 2)
+        for subj, tot in sorted(by_subj_tot.items())
+    }
+    return BenchmarkResult(
+        name=name,
+        status="ok",
+        primary_metric_name="accuracy_pct",
+        primary_score=acc,
+        num_items=n,
+        metrics={
+            "accuracy_pct": round(acc, 2),
+            "correct": correct,
+            "invalid_extractions": invalid,
+            "per_subject_pct": per_subj,
+        },
+        traces=traces,
+    )
+
+
+def eval_pt_exams(
+    client: LLMClient,
+    *,
+    limit: int | None = None,
+    judges: list[LLMClient] | None = None,
+) -> BenchmarkResult:
+    del judges
+    items = load_pt_exams(limit=limit)
+    return _eval_exams_generic("pt_exams", items, client)
+
+
+def eval_iave_clean(
+    client: LLMClient,
+    *,
+    limit: int | None = None,
+    judges: list[LLMClient] | None = None,
+) -> BenchmarkResult:
+    del judges
+    items = load_iave_clean(limit=limit)
+    return _eval_exams_generic(
+        "iave_clean",
+        items,
+        client,
+        empty_note=(
+            "Sem ficheiros JSONL em data/benchmarks/iave_2024_2026/ (excluindo example_*). "
+            "Ver data/benchmarks/iave_2024_2026/README.md para adicionar exames limpos de 2024–2026."
+        ),
+    )
+
+
+# ---------------------------------------------------------------------------
+# 6. P3B3 (Multi-turn pt-PT fidelity & pt-BR drift)
+# ---------------------------------------------------------------------------
+def eval_p3b3(
+    client: LLMClient,
+    *,
+    limit: int | None = None,
+    judges: list[LLMClient] | None = None,
+) -> BenchmarkResult:
+    items = load_p3b3(limit=limit)
+    sys_prompt = _system_prompt(client)
+    traces: list[dict[str, Any]] = []
+
+    conv_pt_pt_rewards: list[float] = []
+    clean_convs = 0
+    drift_deltas: list[float] = []
+    turn_scores_agg: dict[int, list[float]] = defaultdict(list)
+    judge_scores_by_model: dict[str, list[float]] = defaultdict(list)
+
+    for item in tqdm(items, desc="P3B3 (multi-turno)", leave=False):
+        user_turns: list[str] = item["conversation"]
+        messages: list[dict[str, Any]] = [{"role": "system", "content": sys_prompt}]
+        assistant_turns: list[str] = []
+        turn_latencies: list[float] = []
+
+        for user_msg in user_turns:
+            messages.append({"role": "user", "content": user_msg})
+            resp = client.chat(messages=messages, max_tokens=min(client.config.max_tokens, 768))
+            assistant_turns.append(resp.content)
+            turn_latencies.append(round(resp.latency_s, 3))
+            messages.append({"role": "assistant", "content": resp.content})
+
+        drift = analyze_conversation(assistant_turns)
+        conv_reward_pct = (1.0 - drift.mean_pt_br_score) * 100.0
+        conv_pt_pt_rewards.append(conv_reward_pct)
+        drift_deltas.append(drift.drift_delta)
+        if not drift.any_pt_br:
+            clean_convs += 1
+
+        for t_idx, t_res in enumerate(drift.turn_results, start=1):
+            turn_scores_agg[t_idx].append(t_res.pt_br_score)
+
+        judge_verdicts: list[dict[str, Any]] = []
+        if judges:
+            for judge_client in judges:
+                verdict = judge_pt_pt_conversation(judge_client, user_turns, assistant_turns)
+                judge_verdicts.append(verdict.to_dict())
+                if verdict.score is not None:
+                    judge_scores_by_model[verdict.judge_model].append(verdict.score)
+
+        traces.append(
+            {
+                "id": item["id"],
+                "user_turns": user_turns,
+                "assistant_turns": assistant_turns,
+                "turn_latencies_s": turn_latencies,
+                "detector_drift": drift.to_dict(),
+                "judge_verdicts": judge_verdicts,
+            }
+        )
+
+    n = len(items)
+    mean_pt_pt_pct = sum(conv_pt_pt_rewards) / n if n else 0.0
+    clean_rate_pct = (clean_convs / n * 100.0) if n else 0.0
+    mean_drift_delta = sum(drift_deltas) / n if n else 0.0
+    per_turn_mean_pt_br = {
+        f"turn_{t}": round(sum(vals) / len(vals), 4)
+        for t, vals in sorted(turn_scores_agg.items())
+    }
+    judge_summary = {
+        jm: round(sum(scores) / len(scores), 2)
+        for jm, scores in judge_scores_by_model.items()
+        if scores
+    }
+
+    return BenchmarkResult(
+        name="p3b3",
+        status="ok",
+        primary_metric_name="pt_pt_rule_fidelity_pct",
+        primary_score=mean_pt_pt_pct,
+        num_items=n,
+        metrics={
+            "pt_pt_rule_fidelity_pct": round(mean_pt_pt_pct, 2),
+            "zero_drift_conversations_pct": round(clean_rate_pct, 2),
+            "mean_drift_delta_late_vs_t1": round(mean_drift_delta, 4),
+            "per_turn_mean_pt_br_score": per_turn_mean_pt_br,
+            "llm_judge_scores_pct": judge_summary,
+        },
+        traces=traces,
+    )
+
+
+# ---------------------------------------------------------------------------
+# 7. MATH-500 pt-PT (Testes do "10x" — raciocínio matemático)
+# ---------------------------------------------------------------------------
+def eval_math_500_pt(
+    client: LLMClient,
+    *,
+    limit: int | None = None,
+    judges: list[LLMClient] | None = None,
+) -> BenchmarkResult:
+    del judges
+    items = load_math_500_pt(limit=limit)
+    sys_prompt = _system_prompt(client)
+    correct = 0
+    pt_br_scores: list[float] = []
+    traces: list[dict[str, Any]] = []
+
+    for idx, item in enumerate(tqdm(items, desc="MATH-500 pt-PT", leave=False)):
+        prompt = MATH_PROMPT_TEMPLATE.format(problem=item["problem"])
+        resp = client.chat(
+            messages=[
+                {"role": "system", "content": sys_prompt},
+                {"role": "user", "content": prompt},
+            ],
+            max_tokens=max(client.config.max_tokens, 1536),
+        )
+        pred = extract_math_answer(resp.content)
+        expected = str(item["answer"])
+        is_ok = math_answers_equivalent(pred, expected)
+        if is_ok:
+            correct += 1
+        det = analyze_text(resp.content)
+        pt_br_scores.append(det.pt_br_score)
+
+        traces.append(
+            {
+                "id": item.get("unique_id", idx),
+                "subject": item.get("subject"),
+                "level": item.get("level"),
+                "expected": expected,
+                "predicted": pred,
+                "correct": is_ok,
+                "pt_br_score": round(det.pt_br_score, 4),
+                "had_reasoning": resp.reasoning_content is not None,
+                "response": resp.content,
+                "latency_s": round(resp.latency_s, 3),
+            }
+        )
+
+    n = len(items)
+    acc = (correct / n * 100.0) if n else 0.0
+    pt_pt_fidelity = ((1.0 - (sum(pt_br_scores) / n)) * 100.0) if n else 0.0
+    return BenchmarkResult(
+        name="math_500_pt",
+        status="ok",
+        primary_metric_name="accuracy_pct",
+        primary_score=acc,
+        num_items=n,
+        metrics={
+            "accuracy_pct": round(acc, 2),
+            "correct": correct,
+            "pt_pt_rule_fidelity_pct": round(pt_pt_fidelity, 2),
+        },
+        traces=traces,
+    )
+
+
+# ---------------------------------------------------------------------------
+# 8. Tool-Calling pt-PT (Testes do "10x" — agentes, JSON e APIs)
+# ---------------------------------------------------------------------------
+def _match_expected_args(actual: dict[str, Any], expected: dict[str, Any]) -> bool:
+    for key, exp_val in expected.items():
+        if key not in actual:
+            return False
+        act_val = actual[key]
+        if isinstance(exp_val, str) and isinstance(act_val, str):
+            if exp_val.strip().lower() != act_val.strip().lower():
+                return False
+        elif isinstance(exp_val, (int, float)) and isinstance(act_val, (int, float)):
+            if abs(float(exp_val) - float(act_val)) > 1e-6:
+                return False
+        else:
+            if act_val != exp_val:
+                return False
+    return True
+
+
+def eval_tool_calling_pt(
+    client: LLMClient,
+    *,
+    limit: int | None = None,
+    judges: list[LLMClient] | None = None,
+) -> BenchmarkResult:
+    del judges
+    items = load_tool_calling_pt(limit=limit)
+    if not items:
+        return BenchmarkResult(
+            name="tool_calling_pt",
+            status="skipped_unavailable",
+            primary_metric_name="task_pass_rate_pct",
+            primary_score=None,
+            num_items=0,
+            note="Ficheiro data/benchmarks/tool_calling_pt/tasks.jsonl não encontrado.",
+        )
+
+    sys_prompt = _system_prompt(client)
+    passed = 0
+    tool_name_ok = 0
+    tool_args_ok = 0
+    tool_tasks_total = 0
+    no_tool_ok = 0
+    no_tool_total = 0
+    pt_br_scores: list[float] = []
+    traces: list[dict[str, Any]] = []
+
+    for item in tqdm(items, desc="Tool-Calling pt-PT", leave=False):
+        expected_tool = item.get("expected_tool")  # None quando NÃO deve chamar ferramenta
+        expected_args = item.get("expected_args") or {}
+        required_keys = item.get("required_keys") or list(expected_args.keys())
+        tools = item["tools"]
+
+        messages = [
+            {"role": "system", "content": sys_prompt},
+            {"role": "user", "content": item["prompt"]},
+        ]
+
+        api_error: str | None = None
+        try:
+            resp = client.chat(
+                messages=messages,
+                tools=tools,
+                tool_choice="auto",
+                max_tokens=min(client.config.max_tokens, 512),
+            )
+        except Exception as exc:  # noqa: BLE001
+            # Alguns modelos no Ollama (ex.: AMALIA sem template de tools) rejeitam o parâmetro `tools`
+            api_error = str(exc)
+            resp = client.chat(messages=messages, tools=None, max_tokens=min(client.config.max_tokens, 512))
+
+        calls = resp.tool_calls
+        det = analyze_text(resp.content) if resp.content else None
+        if det is not None and det.word_count > 0:
+            pt_br_scores.append(det.pt_br_score)
+
+        if expected_tool is None:
+            no_tool_total += 1
+            task_ok = len(calls) == 0 and bool(resp.content.strip())
+            if task_ok:
+                no_tool_ok += 1
+                passed += 1
+        else:
+            tool_tasks_total += 1
+            matching = [c for c in calls if c.name == expected_tool and c.parse_error is None]
+            name_hit = len(matching) > 0
+            if name_hit:
+                tool_name_ok += 1
+            args_hit = False
+            if name_hit:
+                first_call = matching[0]
+                has_keys = all(k in first_call.arguments for k in required_keys)
+                args_hit = has_keys and _match_expected_args(first_call.arguments, expected_args)
+                if args_hit:
+                    tool_args_ok += 1
+            task_ok = name_hit and args_hit
+            if task_ok:
+                passed += 1
+
+        traces.append(
+            {
+                "id": item["id"],
+                "category": item.get("category", "general"),
+                "expected_tool": expected_tool,
+                "expected_args": expected_args,
+                "actual_tool_calls": [
+                    {
+                        "name": c.name,
+                        "arguments": c.arguments,
+                        "parse_error": c.parse_error,
+                    }
+                    for c in calls
+                ],
+                "passed": task_ok,
+                "api_tools_fallback_error": api_error,
+                "response": resp.content,
+                "pt_br_score": round(det.pt_br_score, 4) if det else None,
+                "latency_s": round(resp.latency_s, 3),
+            }
+        )
+
+    n = len(items)
+    pass_rate = (passed / n * 100.0) if n else 0.0
+    name_acc = (tool_name_ok / tool_tasks_total * 100.0) if tool_tasks_total else 0.0
+    args_acc = (tool_args_ok / tool_tasks_total * 100.0) if tool_tasks_total else 0.0
+    no_tool_acc = (no_tool_ok / no_tool_total * 100.0) if no_tool_total else 100.0
+    pt_pt_fid = (
+        ((1.0 - sum(pt_br_scores) / len(pt_br_scores)) * 100.0) if pt_br_scores else None
+    )
+
+    return BenchmarkResult(
+        name="tool_calling_pt",
+        status="ok",
+        primary_metric_name="task_pass_rate_pct",
+        primary_score=pass_rate,
+        num_items=n,
+        metrics={
+            "task_pass_rate_pct": round(pass_rate, 2),
+            "tool_selection_pct": round(name_acc, 2),
+            "tool_args_exact_pct": round(args_acc, 2),
+            "no_tool_refusal_pct": round(no_tool_acc, 2),
+            "pt_pt_rule_fidelity_pct": round(pt_pt_fid, 2) if pt_pt_fid is not None else None,
+        },
+        traces=traces,
+    )
+
+
+# ---------------------------------------------------------------------------
+# 9. Tuguesice-PT (opcional local via PORTULAN CLARIN)
+# ---------------------------------------------------------------------------
+def eval_tuguesice(
+    client: LLMClient,
+    *,
+    limit: int | None = None,
+    judges: list[LLMClient] | None = None,
+) -> BenchmarkResult:
+    del judges
+    items = load_tuguesice(limit=limit)
+    return _eval_exams_generic(
+        "tuguesice",
+        items,
+        client,
+        empty_note=(
+            "Tuguesice-PT não é público no Hugging Face para evitar contaminação. "
+            "Pedir acesso à PORTULAN CLARIN ou submeter via CLARIN-PT-LDB; se obtiver o JSONL, "
+            "colocar em data/benchmarks/tuguesice/tuguesice.jsonl."
+        ),
+    )
+
+
+BenchmarkFn = Callable[..., BenchmarkResult]
+
+BENCHMARK_REGISTRY: dict[str, BenchmarkFn] = {
+    "pt_c": eval_pt_c,
+    "alba_mcq": eval_alba_mcq,
+    "cultura_viva": eval_cultura_viva,
+    "pt_exams": eval_pt_exams,
+    "iave_clean": eval_iave_clean,
+    "p3b3": eval_p3b3,
+    "math_500_pt": eval_math_500_pt,
+    "tool_calling_pt": eval_tool_calling_pt,
+    "tuguesice": eval_tuguesice,
+}
+
+PHASE0_DEFAULT_BENCHMARKS: tuple[str, ...] = (
+    "pt_c",
+    "alba_mcq",
+    "cultura_viva",
+    "pt_exams",
+    "p3b3",
+    "math_500_pt",
+    "tool_calling_pt",
+)

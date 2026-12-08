@@ -1,0 +1,9 @@
+name: "Candidato OpenRouter (Template)"
+model: "qwen/qwen3-8b"
+base_url: "https://openrouter.ai/api/v1"
+api_key_env: "OPENROUTER_API_KEY"
+default_api_key: ""
+temperature: 0.0
+max_tokens: 1536
+supports_tools: true
+notes: "Template para avaliar modelos ~9B ou correr juízes LLM via OpenRouter / API compatível com OpenAI."

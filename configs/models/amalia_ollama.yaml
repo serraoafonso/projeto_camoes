@@ -1,0 +1,9 @@
+name: "AMALIA-9B (Ollama local)"
+model: "amalia:latest"
+base_url: "$OLLAMA_BASE_URL"
+api_key_env: "OLLAMA_API_KEY"
+default_api_key: "ollama"
+temperature: 0.0
+max_tokens: 1024
+supports_tools: false
+notes: "Reavaliação local do AMALIA com os mesmos prompts e detetor do placar CAMÕES."
