@@ -22,8 +22,19 @@ Os modelos abertos modernos (~9B, com raciocínio *thinking* e *tool-calling* na
   - `math_500_pt` (`amalia-llm/math-500-ptpt` — teste "10x" de matemática e raciocínio)
   - `tool_calling_pt` (`data/benchmarks/tool_calling_pt/tasks.jsonl` — teste "10x" de agentes/JSON em pt-PT)
   - `tuguesice` (integração preparada para Tuguesice-PT da PORTULAN CLARIN)
-- **Descontaminador de *n-grams* (`camoes decontaminate`)** — pronto para a Fase 1, garante zero fuga entre dados de treino e benchmarks.
+- **Descontaminador de *n-grams* (`camoes decontaminate`)** — garante zero fuga entre dados de treino e benchmarks.
 - **Smoke-test Go/No-Go de infraestrutura (`scripts/verify_unsloth_trl.py`)** — confirma `Unsloth + TRL` em BF16 LoRA (incluindo libertação automática de GPU em Google Colab).
+- **Ingestor de PDFs oficiais do IAVE (`scripts/ingest_iave_pdf.py`)** — extrai e valida escolhas múltiplas dos exames nacionais 2024–2026 diretamente dos PDFs de enunciado e critérios de classificação.
+
+## Pipeline Fase 1 (Laboratório de Dados) e Fase 2 (Treino por Camadas)
+
+- **Fase 1 — Dataset SFT limpo + Replay (`scripts/build_phase1_datasets.py`)**: filtra `amalia-llm/ptpt-linguistics-if` e `amalia-llm/PT-Culture_Data` com o detetor de pt-BR, remove qualquer sobreposição de *n-grams* com os benchmarks e mistura 10%–20% de Replay técnico (`AMALIA-LLM-0626-SFT-Dataset` ou self-replay local).
+- **Fase 1 — Pares DPO multi-turno (`scripts/generate_multiturn_dpo.py`)**: gera conversas longas no modelo base, deteta *drift* nos turnos 3–5 e aplica reescrita mínima com modelos abertos grandes.
+- **Fase 2 — Treino por Camadas (`scripts/train_layer1_sft.py`, `scripts/train_layer2_dpo.py`, `scripts/train_layer3_grpo.py`)**:
+  - Camada 1: SFT BF16 LoRA preservando *chat template* e *thinking* (`configs/train/layer1_sft.yaml`).
+  - Camada 2: DPO multi-turno (`configs/train/layer2_dpo.yaml`).
+  - Camada 3 (Bónus R&D): GRPO com recompensa determinística pt-PT (`camoes.detector.pt_pt_grpo_reward`).
+- **Controlo Final Obrigatório (`scripts/export_human_review.py`)**: exporta ~100 conversas em Markdown + CSV para leitura humana pela equipa JuniorAI.
 
 ---
 

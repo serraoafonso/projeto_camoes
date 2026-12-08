@@ -14,9 +14,11 @@ build/
 .env
 .env.local
 
-# Downloaded dataset caches & large weights
+# Downloaded dataset caches, generated training sets & large weights
 data/cache/
 data/raw/
+data/phase1/
+outputs/
 *.gguf
 *.safetensors
 *.bin

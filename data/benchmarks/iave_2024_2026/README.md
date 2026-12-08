@@ -4,9 +4,16 @@ Este diretório guarda o benchmark limpo de Exames Nacionais do IAVE **fora do i
 
 ## Como contribuir (tarefa assíncrona JuniorAI)
 
-1. Descarregar os enunciados oficiais e critérios de classificação no portal do IAVE (2024, 2025 ou 2026 — 1.ª e 2.ª fases).
-2. Criar um ficheiro `<disciplina>_<ano>.jsonl` nesta pasta (ex.: `matematica_a_2025.jsonl`, `portugues_2025.jsonl`, `filosofia_2024.jsonl`).
-3. Seguir exatamente o esquema em `example_schema.jsonl`:
+1. Descarregar os enunciados oficiais e critérios de classificação no portal do IAVE (`https://provas.iave.pt/`, anos 2024, 2025 ou 2026 — 1.ª e 2.ª fases) para `data/raw/iave/`.
+2. Extrair e validar automaticamente a partir dos PDFs oficiais com o script de ingestão:
+   ```bash
+   python scripts/ingest_iave_pdf.py \
+     --exam-pdf data/raw/iave/EX-Fil714-F1-2025-V1.pdf \
+     --criteria-pdf data/raw/iave/EX-Fil714-F1-2025-CC.pdf \
+     --year 2025 --phase "1.ª Fase" --subject "Filosofia" \
+     --output data/benchmarks/iave_2024_2026/filosofia_2025_f1.jsonl
+   ```
+3. (Alternativa manual) Criar um ficheiro `<disciplina>_<ano>.jsonl` nesta pasta seguindo o esquema em `example_schema.jsonl` e validar com `python scripts/ingest_iave_pdf.py --validate-only <ficheiro>.jsonl`:
    - `id`: identificador único (`iave_2025_f1_mat_a_01`)
    - `year`: `2024`, `2025` ou `2026`
    - `phase`: `"1.ª Fase"` ou `"2.ª Fase"`
