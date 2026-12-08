@@ -1,0 +1,9 @@
+name: "IBM Granite 4.2 8B (Ollama local)"
+model: "granite4.2:8b"
+base_url: "$OLLAMA_BASE_URL"
+api_key_env: "OLLAMA_API_KEY"
+default_api_key: "ollama"
+temperature: 0.0
+max_tokens: 2048
+supports_tools: true
+notes: "IBM Granite 4.2 8B — candidato Fase 0 (Apache 2.0, tool-calling e enterprise reasoning)."
