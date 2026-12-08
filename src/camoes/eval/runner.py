@@ -88,6 +88,25 @@ def run_evaluation(
     traces_dir = run_dir / "traces"
     traces_dir.mkdir(parents=True, exist_ok=True)
 
+    scoreboard: dict[str, Any] = {
+        "metadata": {
+            "timestamp_utc": now.isoformat(),
+            "model_name": model_config.name,
+            "model_id": model_config.model,
+            "base_url": model_config.resolve_base_url(),
+            "temperature": model_config.temperature,
+            "max_tokens": model_config.max_tokens,
+            "extra_body": model_config.extra_body,
+            "system_prompt": model_config.system_prompt,
+            "limit": limit,
+            "judges": [jc.model for jc in (judge_configs or [])],
+            "camoes_version": __version__,
+            "detector_version": DETECTOR_VERSION,
+            "git_commit": _git_commit_short(),
+        },
+        "benchmarks": {},
+    }
+
     results: dict[str, BenchmarkResult] = {}
     for bench_name in benchmarks:
         fn = BENCHMARK_REGISTRY[bench_name]
@@ -99,29 +118,14 @@ def run_evaluation(
             for item in res.traces:
                 fh.write(json.dumps(item, ensure_ascii=False) + "\n")
 
-    scoreboard: dict[str, Any] = {
-        "metadata": {
-            "timestamp_utc": now.isoformat(),
-            "model_name": model_config.name,
-            "model_id": model_config.model,
-            "base_url": model_config.resolve_base_url(),
-            "temperature": model_config.temperature,
-            "max_tokens": model_config.max_tokens,
-            "system_prompt": model_config.system_prompt,
-            "limit": limit,
-            "judges": [jc.model for jc in (judge_configs or [])],
-            "camoes_version": __version__,
-            "detector_version": DETECTOR_VERSION,
-            "git_commit": _git_commit_short(),
-        },
-        "benchmarks": {name: res.summary_dict() for name, res in results.items()},
-    }
+        # Gravação incremental após cada benchmark para resiliência contra interrupções
+        scoreboard["benchmarks"][bench_name] = res.summary_dict()
+        (run_dir / "scoreboard.json").write_text(
+            json.dumps(scoreboard, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        (run_dir / "report.md").write_text(_render_markdown_report(scoreboard), encoding="utf-8")
 
-    (run_dir / "scoreboard.json").write_text(
-        json.dumps(scoreboard, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
-    (run_dir / "report.md").write_text(_render_markdown_report(scoreboard), encoding="utf-8")
     return run_dir
 
 
