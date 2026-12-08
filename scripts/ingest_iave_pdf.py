@@ -22,8 +22,6 @@ import re
 from pathlib import Path
 from typing import Any
 
-from pypdf import PdfReader
-
 _LETTER_TO_IDX = {"A": 0, "B": 1, "C": 2, "D": 3}
 
 # Padrão típico dos enunciados IAVE: (A) ... (B) ... (C) ... (D) ...
@@ -41,6 +39,8 @@ _CRITERIA_ANS_RE = re.compile(
 
 
 def extract_pdf_text(pdf_path: Path) -> str:
+    from pypdf import PdfReader
+
     reader = PdfReader(str(pdf_path))
     pages = [page.extract_text() or "" for page in reader.pages]
     return "\n".join(pages)

@@ -74,11 +74,12 @@ def main() -> int:
         from unsloth import FastLanguageModel  # type: ignore[import-not-found]
 
         t0 = time.perf_counter()
+        use_4bit = vram_gb < 32.0
         model, tokenizer = FastLanguageModel.from_pretrained(
             model_name=args.model,
             max_seq_length=args.max_seq_length,
             dtype=torch.bfloat16 if bf16_ok else None,
-            load_in_4bit=False,  # Camada 1 do plano: BF16 LoRA
+            load_in_4bit=use_4bit,  # 4-bit QLoRA em L4/T4 (<32 GB); BF16 LoRA em A100
         )
 
         model = FastLanguageModel.get_peft_model(
@@ -131,12 +132,12 @@ def main() -> int:
 
         trainer = SFTTrainer(
             model=model,
-            tokenizer=tokenizer,
+            processing_class=tokenizer,
             train_dataset=ds,
-            dataset_text_field="text",
-            max_seq_length=args.max_seq_length,
             args=SFTConfig(
                 output_dir="/tmp/camoes_unsloth_smoke",
+                dataset_text_field="text",
+                max_length=args.max_seq_length,
                 per_device_train_batch_size=1,
                 gradient_accumulation_steps=1,
                 max_steps=args.steps,

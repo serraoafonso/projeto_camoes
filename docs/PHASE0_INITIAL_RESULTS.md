@@ -70,3 +70,16 @@
 - **Dataset SFT limpo e descontaminado (`data/phase1/camoes_sft_clean.jsonl`)**: **12 325 exemplos** (`10 476` pt-PT limpos + `1 849` Replay técnico = **15,0%**), filtrados contra 130 812 *13-grams* (57 exemplos contaminados e 54 pt-BR removidos).
 - **Sementes DPO multi-turno**: `data/seeds/multiturn_dpo_seeds.jsonl` (20 conversas de 5 turnos em domínios portugueses).
 - **Notebook Colab A100 1-clique**: `notebooks/camoes_colab_gpu.ipynb` (Go/No-Go `Unsloth + TRL`, Fase 1, Camada 1 SFT, Camada 2 DPO, Camada 3 GRPO com `--colab-unassign`).
+
+---
+
+## 5. Validação GPU Go / No-Go no Google Colab (CONCLUÍDO — **GO**)
+
+Executado via Colab MCP numa **NVIDIA L4 (22,03 GB VRAM, BF16 nativo)** com `Unsloth 2026.12.5` + `Transformers 5.17.0` + `Torch 2.14.1+cu130`:
+
+- **Estado:** **GO**
+- **Modelo:** `Qwen/Qwen3.5-9B` (`Fast Qwen3_5 patching`, `29 097 984` parâmetros LoRA treináveis = `0,31%`)
+- **Passos SFT no dataset real da Fase 1:** 3 passos concluídos em **28,66 s** (`train_loss = 1,6075`)
+- **Pico de VRAM:** **10,74 GB** / 22,03 GB (4-bit QLoRA na L4; em A100 40/80 GB corre em BF16 LoRA)
+- **Geração pt-PT pós-passo:** `sample_pt_br_score = 0,0` (usou *frigorífico*, *pequeno-almoço*, *apanhar o comboio*, *aspetos*)
+

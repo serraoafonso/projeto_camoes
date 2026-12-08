@@ -56,11 +56,17 @@ def main() -> int:
             raise RuntimeError(f"Dataset SFT vazio: {args.dataset}")
 
         bf16_ok = torch.cuda.is_available() and torch.cuda.is_bf16_supported()
+        vram_gb = (
+            torch.cuda.get_device_properties(0).total_memory / (1024**3)
+            if torch.cuda.is_available()
+            else 0.0
+        )
+        load_in_4bit = bool(cfg.get("load_in_4bit", False)) or (vram_gb < 32.0)
         model, tokenizer = FastLanguageModel.from_pretrained(
             model_name=cfg["base_model"],
             max_seq_length=int(cfg["max_seq_length"]),
             dtype=torch.bfloat16 if bf16_ok else None,
-            load_in_4bit=bool(cfg.get("load_in_4bit", False)),
+            load_in_4bit=load_in_4bit,
         )
 
         model = FastLanguageModel.get_peft_model(
@@ -87,13 +93,13 @@ def main() -> int:
 
         trainer = SFTTrainer(
             model=model,
-            tokenizer=tokenizer,
+            processing_class=tokenizer,
             train_dataset=ds,
-            dataset_text_field="text",
-            max_seq_length=int(cfg["max_seq_length"]),
-            packing=bool(cfg.get("packing", False)),
             args=SFTConfig(
                 output_dir=str(args.output_dir),
+                dataset_text_field="text",
+                max_length=int(cfg["max_seq_length"]),
+                packing=bool(cfg.get("packing", False)),
                 num_train_epochs=float(cfg["num_train_epochs"]),
                 per_device_train_batch_size=int(cfg["per_device_train_batch_size"]),
                 gradient_accumulation_steps=int(cfg["gradient_accumulation_steps"]),
