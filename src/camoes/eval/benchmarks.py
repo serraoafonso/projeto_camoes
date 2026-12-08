@@ -126,7 +126,7 @@ def eval_pt_c(
                 {"role": "system", "content": sys_prompt},
                 {"role": "user", "content": prompt},
             ],
-            max_tokens=min(client.config.max_tokens, 256),
+            max_tokens=client.config.max_tokens,
         )
         pred = extract_mcq_letter(resp.content, valid_letters="AB")
         if pred is None:
@@ -200,7 +200,7 @@ def eval_alba_mcq(
                 {"role": "system", "content": sys_prompt},
                 {"role": "user", "content": prompt},
             ],
-            max_tokens=min(client.config.max_tokens, 512),
+            max_tokens=client.config.max_tokens,
         )
         pred = extract_mcq_letter(resp.content, valid_letters=valid_letters)
         if pred is None:
@@ -278,7 +278,7 @@ def eval_cultura_viva(
                 {"role": "system", "content": sys_prompt},
                 {"role": "user", "content": prompt},
             ],
-            max_tokens=min(client.config.max_tokens, 512),
+            max_tokens=client.config.max_tokens,
         )
         pred = extract_mcq_letter(resp.content, valid_letters=valid_letters)
         if pred is None:
@@ -365,7 +365,7 @@ def _eval_exams_generic(
                 {"role": "system", "content": sys_prompt},
                 {"role": "user", "content": prompt},
             ],
-            max_tokens=min(client.config.max_tokens, 1024),
+            max_tokens=client.config.max_tokens,
         )
         pred = extract_mcq_letter(resp.content, valid_letters=valid_letters)
         if pred is None:
@@ -468,7 +468,7 @@ def eval_p3b3(
 
         for user_msg in user_turns:
             messages.append({"role": "user", "content": user_msg})
-            resp = client.chat(messages=messages, max_tokens=min(client.config.max_tokens, 768))
+            resp = client.chat(messages=messages, max_tokens=client.config.max_tokens)
             assistant_turns.append(resp.content)
             turn_latencies.append(round(resp.latency_s, 3))
             messages.append({"role": "assistant", "content": resp.content})
@@ -664,12 +664,12 @@ def eval_tool_calling_pt(
                 messages=messages,
                 tools=tools,
                 tool_choice="auto",
-                max_tokens=min(client.config.max_tokens, 512),
+                max_tokens=client.config.max_tokens,
             )
         except Exception as exc:  # noqa: BLE001
             # Alguns modelos no Ollama (ex.: AMALIA sem template de tools) rejeitam o parâmetro `tools`
             api_error = str(exc)
-            resp = client.chat(messages=messages, tools=None, max_tokens=min(client.config.max_tokens, 512))
+            resp = client.chat(messages=messages, tools=None, max_tokens=client.config.max_tokens)
 
         calls = resp.tool_calls
         det = analyze_text(resp.content) if resp.content else None

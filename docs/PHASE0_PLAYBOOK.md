@@ -14,22 +14,24 @@ camoes eval -m configs/models/amalia_ollama.yaml -b pt_c,alba_mcq,cultura_viva,p
 camoes eval -m configs/models/amalia_ollama.yaml --tag baseline_full
 ```
 
-## 2. Comparar 2–3 candidatos ~9B só com prompt
+## 2. Comparar candidatos ~9B só com prompt
 
 Puxar candidatos no Ollama (ou configurar via OpenRouter/vLLM em `configs/models/`):
 
 ```bash
-ollama pull qwen3:8b
 ollama pull qwen3.5:9b
+ollama pull mimo-v2.6
+ollama pull gemma4:e4b
 
-camoes eval -m configs/models/qwen3_8b_ollama.yaml --tag baseline_prompt
 camoes eval -m configs/models/qwen35_9b_ollama.yaml --tag baseline_prompt
+camoes eval -m configs/models/mimo_v26_ollama.yaml --tag baseline_prompt
+camoes eval -m configs/models/gemma4_e4b_ollama.yaml --tag baseline_prompt
 ```
 
 Gerar a tabela comparativa oficial:
 
 ```bash
-camoes compare results/<run_amalia> results/<run_qwen3> results/<run_qwen35> -o results/phase0_comparison.md
+camoes compare results/<run_amalia> results/<run_qwen35> results/<run_mimo> results/<run_gemma4> -o results/phase0_comparison.md
 ```
 
 ## 3. Adicionar Juiz LLM (opcional na Fase 0, obrigatório com 2 juízes na Fase 2)
