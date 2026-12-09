@@ -183,14 +183,17 @@ class LocalHFClient:
             tpl_kwargs["tools"] = tools
 
         prompt_text = self.tokenizer.apply_chat_template(messages, **tpl_kwargs)
-        inputs = self.tokenizer([prompt_text], return_tensors="pt").to(self.model.device)
+        text_tok = getattr(self.tokenizer, "tokenizer", self.tokenizer)
+        inputs = text_tok([prompt_text], return_tensors="pt", add_special_tokens=False).to(self.model.device)
         prompt_len = int(inputs["input_ids"].shape[1])
 
+        eos_id = getattr(text_tok, "eos_token_id", None)
+        pad_id = getattr(text_tok, "pad_token_id", None) or eos_id
         gen_kwargs: dict[str, Any] = {
             "max_new_tokens": int(max_new),
             "do_sample": temp > 0.0,
-            "eos_token_id": self.tokenizer.eos_token_id,
-            "pad_token_id": self.tokenizer.pad_token_id or self.tokenizer.eos_token_id,
+            "eos_token_id": eos_id,
+            "pad_token_id": pad_id,
         }
         if temp > 0.0:
             gen_kwargs["temperature"] = float(temp)
@@ -201,7 +204,7 @@ class LocalHFClient:
         latency = time.perf_counter() - t0
 
         gen_ids = outputs[0][prompt_len:]
-        raw_text = self.tokenizer.decode(gen_ids, skip_special_tokens=True)
+        raw_text = text_tok.decode(gen_ids, skip_special_tokens=True)
 
         if self.enable_thinking:
             if "</think>" in raw_text:

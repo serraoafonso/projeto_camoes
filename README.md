@@ -1,7 +1,7 @@
 # Projeto CAMÕES
 
 > **Iniciativa de I&D Open-Source (Licença Apache-2.0)**
-> **Estado atual:** `Fase 2 em curso — Ciclo Piloto 1 (CAMÕES-v0.1-SFT) concluído`
+> **Estado atual:** `Fase 2 em curso — Ciclo Piloto 2 (CAMÕES-v0.2-SFT) concluído (tool_calling_pt recuperado para 100%)`
 > **Meta Principal:** Construir um modelo aberto **CAMÕES (~9B)** com fidelidade de Português Europeu (pt-PT) ao nível do **AMALIA-9B** preservando raciocínio, matemática e *tool-calling* do modelo base — deixando uma **receita aberta** e um **benchmark limpo** reutilizáveis para qualquer modelo futuro (alvo: abril de 2027).
 
 ---
@@ -23,32 +23,32 @@ Nos nossos placares mostramos sempre **as duas referências**:
 | **Fase 0 — A Bússola** | **Concluída** | Detetor determinístico de pt-BR (0/70 falsos positivos), Placar Unificado (8+ benchmarks) e seleção do modelo base vencedor (`Qwen3.5-9B` vs `Gemma 4 E4B` vs `Granite 4.2 8B`). Ver [docs/PHASE0_INITIAL_RESULTS.md](docs/PHASE0_INITIAL_RESULTS.md). |
 | **Fase 1 — Laboratório de Dados** | **Concluída (v1)** | Mistura SFT descontaminada (`6 774` exemplos verificados contra `130 812` *13-grams*, 18% Replay técnico Math/SWE + *self-replay* nativo do `Qwen3.5-9B`), sementes DPO multi-turno (`20` conversas) e notebook Colab GPU. |
 | **Fase 2 — Ciclo Piloto 1 (`v0.1-SFT`)** | **Concluída** | Primeiro treino piloto em 4-bit QLoRA (`1 600` exemplos, `120` passos, 30 min em L4, ~3 CUs). Validou fortes ganhos em pt-PT (`P3B3` 73,3% → **93,3%** conversas limpas) e detetou uma queda em `tool_calling_pt` (`100% → 75%`) via Regra 2. Ver [docs/PHASE2_CYCLE1_RESULTS.md](docs/PHASE2_CYCLE1_RESULTS.md). |
-| **Fase 2 — Ciclo Piloto 2 (`v0.2-SFT`)** | **Pronto para GPU** | *Self-replay* de *tool-calling* expandido para **227 exemplos** (`10,7%` do lote piloto de `2 121` ex., 0% contaminação), corrigido o bug `tool_call.arguments|items` no `chat_template.jinja` e preparada a receita (`1,35` épocas, `lr=5e-5`) + script GPU `eval_adapter_gpu.py`. |
-| **Fase 2 — Camada 2 (DPO Multi-Turno)** | **Pendente** | Gerar pares `chosen/rejected` sobre deslizes reais de *drift* nos turnos 3–5 e aplicar DPO leve para empurrar `P3B3` acima de **99%**. |
+| **Fase 2 — Ciclo Piloto 2 (`v0.2-SFT`)** | **Concluída** | *Self-replay* de *tool-calling* expandido para **227 exemplos (`10,7%`)**, bug do `chat_template.jinja` corrigido, treino em 4-bit L4 (`2 121` ex., `95` passos, `1,35` épocas, `lr=5e-5`, `22m26s`). **`tool_calling_pt` recuperou para `100%` (`20/20`, `16/16` paragens limpas)**, `p3b3` subiu para **`99,20%`** (`0%` drift nos turnos 2–4) e `pt_c` para **`74,29%`**. Ver [docs/PHASE2_CYCLE2_RESULTS.md](docs/PHASE2_CYCLE2_RESULTS.md). |
+| **Fase 2 — Camada 2 (DPO Multi-Turno)** | **Próximo passo** | Gerar pares `chosen/rejected` discriminativos pt-PT vs pt-BR e multi-turno sobre a `v0.2-SFT` para subir `alba_mcq` (`63,3% → 80%+`), `pt_c` (`74,3% → 85%+`) e `p3b3` (`>99,5%`) mantendo `tool_calling_pt = 100%`. |
 | **Fase 2 — Camada 3 (GRPO Opcional)** | **Opcional** | Só entra se SFT + DPO não chegarem; sempre com controlo KL/naturalidade para prevenir *reward hacking*, e validado fora do treino por juízes LLM + humanos. |
 | **Fase 3 — Treino Final BF16 & Lançamento** | **Pendente** | Treino final em precisão total **BF16 LoRA (16-bit)** em A100 (sem 4-bit), exames limpos IAVE 2024–2026, teste de segurança `xstest_ptpt`, **2 juízes LLM + leitura humana cega (~100 conversas)** e publicação aberta (`safetensors` 16-bit + GGUFs `Q8_0`/`Q4_K_M`). |
 
 ---
 
-## Placar Atual (`CAMÕES-v0.1-SFT` — Piloto 4-bit)
+## Placar Atual (`CAMÕES-v0.2-SFT` — Piloto 4-bit)
 
-> Nota: `CAMÕES-v0.1-SFT` é um **teste piloto de validação de receita** (apenas 1 600 exemplos, 4-bit QLoRA em L4). O modelo final `CAMÕES-v1.0` será treinado em **BF16 (16-bit)** em A100 após fechar a receita nos ciclos piloto.
+> Nota: `CAMÕES-v0.2-SFT` é um **ciclo piloto de validação de receita** (2 121 exemplos, 4-bit QLoRA em L4). O modelo final `CAMÕES-v1.0` será treinado em **BF16 (16-bit)** em A100 após validar SFT + DPO nos ciclos piloto.
 
-| Benchmark | Amostra | AMALIA-9B | Qwen3.5-9B Base | **`CAMÕES-v0.1-SFT`** | Δ vs Base | Δ vs AMALIA |
-| :--- | :---: | ---: | ---: | ---: | ---: | ---: |
-| `pt_exams` (Exames Nacionais PT) | `n=30` | 63,33% | 80,00% *(4-bit: 66,7%)* | **83,33%** | **+3,33 pp** | **+20,00 pp** |
-| `alba_mcq` (Linguística pt-PT) | `n=30` | 60,00% | 70,00% | **80,00%** | **+10,00 pp** | **+20,00 pp** |
-| `cultura_viva` (Cultura Portuguesa) | `n=30` | 56,67% | 56,67% | **66,67%** | **+10,00 pp** | **+10,00 pp** |
-| `pt_c` (pt-PT vs pt-BR) | **70/70** | 67,14% | 65,71% *(4-bit: 72,9%)* | **72,86%** | **+7,15 pp** | **+5,72 pp** |
-| `p3b3` fidelidade pt-PT (regras) | `n=15` | **99,44%** | 95,40% | **98,26%** | **+2,86 pp** | -1,18 pp |
-| `p3b3` conversas 100% limpas | `n=15` | **93,33%** (14/15) | 73,33% (11/15) | **93,33%** (14/15) | **+20,00 pp** | **0,00 pp** |
-| `math_500_pt` (Regra 2 — Matemática) | `n=5` | 100,00% | 100,00% | **100,00%** *(100% pt-PT)* | 0,00 pp | 0,00 pp |
-| `tool_calling_pt` (Regra 2 — Agentes) | **20/20** | 20,00% | **100,00%** *(4-bit)* | **75,00%** *(15/20)* | **-25,00 pp** | +55,00 pp |
+| Benchmark | Amostra | AMALIA-9B | Qwen3.5-9B Base | CAMÕES-v0.1-SFT | **`CAMÕES-v0.2-SFT`** | Δ vs Base | Δ vs AMALIA |
+| :--- | :---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `pt_exams` (Exames Nacionais PT) | `n=30` | 63,33% | 80,00% *(4-bit: 66,7%)* | 83,33% | **83,33%** | **+3,33 pp** | **+20,00 pp** |
+| `alba_mcq` (Linguística pt-PT) | `n=30` | 60,00% | 70,00% | **80,00%** | **63,33%** | -6,67 pp | **+3,33 pp** |
+| `cultura_viva` (Cultura Portuguesa) | `n=30` | 56,67% | 56,67% | **66,67%** | **63,33%** | **+6,66 pp** | **+6,66 pp** |
+| `pt_c` (pt-PT vs pt-BR) | **70/70** | 67,14% | 65,71% *(4-bit: 72,9%)* | 72,86% | **74,29%** | **+8,58 pp** | **+7,15 pp** |
+| `p3b3` fidelidade pt-PT (regras) | `n=15` | **99,44%** | 95,40% | 98,26% | **99,20%** | **+3,80 pp** | -0,24 pp |
+| `p3b3` conversas 100% limpas | `n=15` | **93,33%** (14/15) | 73,33% (11/15) | **93,33%** (14/15) | **93,33%** (14/15) | **+20,00 pp** | **0,00 pp** |
+| `math_500_pt` (Regra 2 — Matemática) | `n=5` / `n=10` | 100,00% (`n=5`) | 100,00% (`n=5`) | 100,00% (`n=5`) | **100,00%** (`n=5`) / **80,00%** (`n=10`, 100% pt-PT) | 0,00 pp | 0,00 pp |
+| `tool_calling_pt` (Regra 2 — Agentes) | **20/20** | 20,00% | **100,00%** *(L4 OFF)* | 75,00% *(15/20)* | **100,00%** *(20/20, 16/16 limpas)* | **0,00 pp** | **+80,00 pp** |
 
-- **O que funcionou muito bem:** no `P3B3` multi-turno (~50 turnos), o `Qwen3.5-9B` base fazia **9 deslizes pt-BR** (`geladeira`, `suco`, `banheiros`, `pro`, `xícara`); o `CAMÕES-v0.1` reduziu para **apenas 1 deslize (`banheiro`)**, empatando com o `AMALIA-9B` em conversas 100% limpas (`14/15`).
-- **O que a Regra 2 apanhou (e porquê):** nos 5 erros de `tool_calling_pt`, o modelo respondeu em texto em vez de emitir `<tool_call>` (quando chamou a ferramenta, acertou 11/11 = 100%). Causa: apenas 10 exemplos de *tool calling* (`0,6%`) em 2,93 épocas — **correção direta planeada para `v0.2`**.
+- **O que a `v0.2` resolveu por completo:** `tool_calling_pt` voltou a **`100,0%` (`20/20`)** com **`16/16` paragens limpas** (`</tool_call><|im_end|>`, zero alucinação de `<tool_response>`) e **`100%` pt-PT**; no `P3B3`, a fidelidade subiu para **`99,20%`** (apenas `1` deslize — `banheiro` — em 42 turnos, com **`0,0%` pt-BR nos turnos 2, 3 e 4**); `pt_c` atingiu novo máximo (**`74,29%`**) e `pt_exams` manteve **`83,33%`**.
+- **O que fica para a Camada 2 (DPO):** com SFT mais leve (`1,35` épocas, `lr=5e-5`), `alba_mcq` desceu de `80%` → `63,33%` (ainda acima do AMALIA) por aceitar opções candidatas com marcas pt-BR subtis (*carteira de motorista*, *tava*, *pra gente*) — exatamente o que pares discriminativos `chosen/rejected` de DPO corrigem sem degradar *tool-calling*.
 
-Relatórios detalhados: [docs/PHASE0_INITIAL_RESULTS.md](docs/PHASE0_INITIAL_RESULTS.md) · [docs/PHASE2_CYCLE1_RESULTS.md](docs/PHASE2_CYCLE1_RESULTS.md).
+Relatórios detalhados: [docs/PHASE0_INITIAL_RESULTS.md](docs/PHASE0_INITIAL_RESULTS.md) · [docs/PHASE2_CYCLE1_RESULTS.md](docs/PHASE2_CYCLE1_RESULTS.md) · [docs/PHASE2_CYCLE2_RESULTS.md](docs/PHASE2_CYCLE2_RESULTS.md).
 
 ---
 
@@ -103,7 +103,8 @@ camoes compare results/<run_a> results/<run_b>
 ├── docs/
 │   ├── PHASE0_PLAYBOOK.md        # Guia operacional da Fase 0
 │   ├── PHASE0_INITIAL_RESULTS.md # Placar oficial Fase 0 (escolha do modelo base)
-│   └── PHASE2_CYCLE1_RESULTS.md  # Placar oficial Fase 2 Ciclo 1 (CAMÕES-v0.1-SFT + Regra 2)
+│   ├── PHASE2_CYCLE1_RESULTS.md  # Placar oficial Fase 2 Ciclo 1 (CAMÕES-v0.1-SFT + Regra 2)
+│   └── PHASE2_CYCLE2_RESULTS.md  # Placar oficial Fase 2 Ciclo 2 (CAMÕES-v0.2-SFT: tool_calling 100%)
 ├── notebooks/
 │   └── camoes_colab_gpu.ipynb    # Notebook pronto para Google Colab GPU (L4/A100)
 ├── scripts/                  # Construção de datasets, self-replay, treino SFT/DPO/GRPO, IAVE e revisão humana

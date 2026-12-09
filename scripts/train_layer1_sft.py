@@ -48,6 +48,8 @@ def main() -> int:
     cfg = yaml.safe_load(args.config.read_text(encoding="utf-8"))
 
     try:
+        import inspect
+        import unsloth  # noqa: F401  # type: ignore[import-not-found]
         import torch
         from datasets import Dataset  # type: ignore[import-not-found]
         from trl import SFTConfig, SFTTrainer  # type: ignore[import-not-found]
@@ -122,7 +124,6 @@ def main() -> int:
             "gradient_accumulation_steps": int(cfg["gradient_accumulation_steps"]),
             "learning_rate": float(cfg["learning_rate"]),
             "lr_scheduler_type": str(cfg.get("lr_scheduler_type", "cosine")),
-            "warmup_ratio": float(cfg.get("warmup_ratio", 0.05)),
             "weight_decay": float(cfg.get("weight_decay", 0.01)),
             "bf16": bf16_ok,
             "fp16": not bf16_ok,
@@ -136,6 +137,13 @@ def main() -> int:
             "hub_strategy": "every_save",
             "report_to": "none",
         }
+        sft_params = inspect.signature(SFTConfig.__init__).parameters
+        warmup_val = float(cfg.get("warmup_ratio", 0.05))
+        if "warmup_ratio" in sft_params:
+            sft_kwargs["warmup_ratio"] = warmup_val
+        elif "warmup_steps" in sft_params:
+            # Em Transformers >=5.x, warmup_steps aceita float (fração) ou int
+            sft_kwargs["warmup_steps"] = warmup_val
         if cfg.get("max_steps") is not None:
             sft_kwargs["max_steps"] = int(cfg["max_steps"])
 
