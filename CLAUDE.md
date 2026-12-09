@@ -1,0 +1,114 @@
+# CLAUDE.md — Guia de Operação para Claude Code e Agentes (Projeto CAMÕES)
+
+> **Nota de sincronização:** `CLAUDE.md` e `AGENTS.md` contêm as mesmas instruções canónicas do repositório. Sempre que atualizares um, atualiza o outro no mesmo commit.
+
+---
+
+## 1. Missão e Contexto do Projeto
+
+O **Projeto CAMÕES** (JuniorAI — Departamento de IA, *open-source* sob licença `Apache-2.0`) tem dois objetivos equivalentes:
+1. Construir um modelo aberto **~9B** com fidelidade de **Português Europeu (pt-PT)** ao nível do `AMALIA-9B`, preservando integralmente raciocínio (*thinking*), matemática e *tool-calling* do modelo base (**`Qwen/Qwen3.5-9B`**).
+2. Deixar uma **receita 100% aberta, documentada e reprodutível** + **benchmark limpo** que possam ser reaplicados a futuros modelos abertos mais fortes.
+
+### Princípio de Comunicação e Narrativa
+- **Nunca atacar o AMALIA.** O AMALIA abriu os datasets e benchmarks que tornam este projeto possível; o CAMÕES constrói em cima desse ecossistema.
+- **Transparência total sobre mérito:** raciocínio e *tool-calling* vêm do modelo base (`Qwen3.5-9B`); o mérito do nosso pós-treino é **elevar o pt-PT e a consistência multi-turno sem destruir essas capacidades**.
+- Nos relatórios e placares, mostrar **sempre as duas referências**: **`Modelo Base → CAMÕES → AMALIA-9B`**.
+
+---
+
+## 2. As 4 Regras de Ouro (Invioláveis)
+
+1. **Nada conta sem número no placar.** Qualquer melhoria ou experiência só é válida com `scoreboard.json` e traces completos em JSONL.
+2. **A inteligência não pode cair.** Se `pt_exams`, `math_500_pt`, modo `<think>` ou `tool_calling_pt` (20/20) sofrerem regressão visível, essa versão **não avança** — diagnostica-se a causa raiz e corrige-se a receita.
+3. **Humanos leem antes de publicar.** Detetores automáticos por regras podem ser enganados (*reward hacking* / Lei de Goodhart). Nenhuma release avança sem **2 juízes LLM distintos** + **leitura humana cega (~100 conversas)** por falantes nativos de pt-PT (`scripts/export_human_review.py`).
+4. **Tudo fica registado e reprodutível.** Datasets, sementes, prompts, configurações YAML, hiperparâmetros, resultados (incluindo falhas!) e commits têm de permitir reproduzir qualquer experiência de ponta a ponta.
+
+---
+
+## 3. Mapa do Repositório
+
+- `src/camoes/detector/` — Detetor determinístico de pt-BR por regras (`rules.py`, `analyzer.py`) e recompensa GRPO (`pt_pt_grpo_reward`). Ignora blocos de código e `<think>`.
+- `src/camoes/eval/` — Placar unificado (`benchmarks.py`, `runner.py`, `extractors.py`, `prompts.py`, `judge.py`).
+- `src/camoes/data/` — Loaders Hugging Face (`loaders.py`), laboratório de mistura Fase 1 (`phase1_lab.py`) e descontaminador de *13-grams* (`decontaminate.py`).
+- `src/camoes/clients/` — Cliente OpenAI-compatible unificado para Ollama, vLLM e OpenRouter (`llm.py`).
+- `src/camoes/cli.py` — CLI `camoes` (`detect`, `benchmarks`, `eval`, `compare`, `decontaminate`).
+- `configs/models/` — Perfis YAML de inferência dos modelos avaliados.
+- `configs/train/` — Hiperparâmetros versionados de treino (`layer1_sft.yaml`, `layer2_dpo.yaml`).
+- `scripts/` — Pipelines executáveis: `build_phase1_datasets.py`, `generate_self_replay.py`, `generate_multiturn_dpo.py`, `train_layer1_sft.py`, `train_layer2_dpo.py`, `train_layer3_grpo.py`, `verify_unsloth_trl.py`, `ingest_iave_pdf.py`, `export_human_review.py`.
+- `data/benchmarks/` — Suites locais (`tool_calling_pt/tasks.jsonl`, `iave_2024_2026/`, `tuguesice/`).
+- `docs/` — Documentação viva e relatórios oficiais de cada fase/ciclo (`PHASE0_PLAYBOOK.md`, `PHASE0_INITIAL_RESULTS.md`, `PHASE2_CYCLE1_RESULTS.md`, ...).
+- `notebooks/` — Notebook reprodutível para Google Colab GPU (`camoes_colab_gpu.ipynb`).
+- `tests/` — Testes unitários (`pytest`).
+
+---
+
+## 4. Protocolo de Documentação Viva e Constante
+
+Documentação desatualizada num projeto de I&D aberto equivale a trabalho perdido. Todos os agentes devem seguir esta disciplina **em cada entrega**:
+
+1. **Relatório por ciclo de treino/avaliação:**
+   - Sempre que terminar um ciclo experimental novo, criar ou atualizar `docs/PHASE<N>_CYCLE<K>_RESULTS.md` com: data, modelo base, hardware/custo, composição exata do dataset, hiperparâmetros, curva de *loss*, tabela **Base vs CAMÕES vs AMALIA**, resultados da Regra 2, diagnóstico honesto de regressões e próximos passos.
+2. **Atualizar o `README.md` continuamente:**
+   - Sempre que uma fase ou ciclo mudar de estado, atualizar a tabela **"Onde Estamos Agora (Roadmap)"** e o **"Placar Atual"** em `README.md` no mesmo commit.
+3. **Registar falhas e regressões sem esconder nada:**
+   - Se um teste correr mal (ex.: regressão em `tool_calling_pt`, truncagem de respostas, *overfitting*), documentar o número real, a causa raiz e a correção planeada.
+4. **Manter código e testes sincronizados com a documentação:**
+   - Alteração no detetor (`rules.py`) → adicionar casos positivos e negativos em `tests/test_detector.py` (garantir 0 falsos positivos em pt-PT real, ex.: `"fato"` / `"fato de treino"`).
+   - Novo script, benchmark ou config → atualizar a árvore em `README.md` e em `AGENTS.md` / `CLAUDE.md`.
+5. **Idioma:**
+   - Toda a documentação, comentários explicativos, relatórios e mensagens de commit em **Português Europeu (pt-PT)** (identificadores de código e nomes técnicos padrão em inglês).
+
+---
+
+## 5. Regras Técnicas Críticas e Armadilhas Conhecidas
+
+### Dados e Descontaminação
+- **Nunca treinar sem descontaminação:** todos os dados de SFT/DPO têm de passar pelo filtro de sobreposição de *13-grams* contra todos os benchmarks do placar (`scripts/build_phase1_datasets.py`).
+- **Mistura equilibrada obrigatória:** incluir sempre **Replay técnico** (Math/SWE) + ***self-replay* nativo do modelo base** (incluindo *tool-calling* e `<think>`). Na `v0.1`, ter apenas `0,6%` (10 exemplos) de *tool-calling* em `2,93` épocas fez `tool_calling_pt` cair de `100%` → `75%`. Apontar para **5–10% de *self-replay* de *tool-calling*** e **1–1,5 épocas** (`lr` conservador, ex. `5e-5`).
+
+### Treino (4-bit Piloto vs BF16 Produção)
+- **Preservar o `chat_template` nativo:** nunca substituir nem achatar o *chat template*, tokens `<think>` ou esquema XML `<tool_call>` do `Qwen3.5-9B`.
+- **4-bit QLoRA é só para ciclos piloto:** usar 4-bit apenas para validar receitas rápido e barato (ex.: L4). O modelo final (`CAMÕES-v1.0`) deve ser treinado em **BF16 LoRA (16-bit)** em A100 (`load_in_4bit: false`) e publicado em 16-bit (`safetensors`) + GGUFs derivados (`Q8_0`, `Q4_K_M`).
+- **Camada 3 (GRPO) é opcional e vigiada:** só entra se SFT + DPO multi-turno não eliminarem o *drift*; nunca otimizar só o detetor de regras sem penalização KL/controlo de naturalidade, e validar sempre com juízes LLM + humanos.
+
+### Avaliação e Inferência
+- **Evitar truncagem silenciosa:**
+  - MCQ (`pt_c`, `alba_mcq`, `cultura_viva`, `pt_exams`): `max_new_tokens >= 256` (com respostas explicativas, limites curtos cortam antes da letra final e criam falsos erros).
+  - Multi-turno (`p3b3`): `max_new_tokens >= 320`.
+  - Matemática (`math_500_pt`): `max_new_tokens >= 1536`.
+- **Ollama `/v1/chat/completions` com `Qwen3.5-9B`:** para desativar *thinking* em benchmarks determinísticos, usar `extra_body: {reasoning_effort: "none"}` (o Ollama ignora `think: false` no endpoint `/v1`).
+- **Comparação justa:** ao avaliar adaptadores LoRA em GPU, correr sempre **`adapter OFF` (Base) vs `adapter ON` (CAMÕES)** no mesmo ambiente antes de tirar conclusões.
+
+### Gestão de GPUs e Custos (Colab / Cloud)
+- **Desligar imediatamente após usar:** sempre que arrancar um runtime GPU (Colab MCP, RunPod, etc.), descarregar os artefactos/traces para o disco local e **terminar/apagar o runtime logo a seguir**, confirmando `0` GPUs ativas.
+- **Nunca deixar GPUs ociosas** à espera de resposta humana.
+
+---
+
+## 6. Fluxo de Trabalho, Testes e Git
+
+### Comandos Essenciais
+```bash
+# Instalar em modo editável (com ferramentas de dev)
+pip install -e ".[dev]"
+
+# Correr toda a suite de testes (obrigatório antes de commit)
+pytest
+
+# Lint (se ruff estiver instalado)
+ruff check src tests scripts
+
+# Testar detetor pt-BR
+camoes detect "Estou a preparar o pequeno-almoço."
+
+# Correr avaliação local
+camoes eval -m configs/models/qwen35_9b_ollama.yaml -b pt_c,p3b3,tool_calling_pt -n 5
+```
+
+### Higiene de Git e Segurança
+- **Nunca commitar segredos:** `.env`, `HF_TOKEN`, chaves de API ou tokens de proxy Colab nunca entram no repositório.
+- **Nunca commitar pesos nem caches pesados:** `outputs/`, `*.safetensors`, `*.gguf`, `*.bin`, `*.pt`, `data/cache/`, `data/raw/`, `data/phase1/` e `results/*` estão no `.gitignore`. Pesos vão para o **Hugging Face Hub**, não para o Git.
+- **Commits atómicos e claros em pt-PT:** usar prefixos convencionais (`feat:`, `fix:`, `docs:`, `test:`, `refactor:`).
+- **Não quebrar o ambiente local:** antes de propor ou executar alterações grandes, verificar `git status` e correr `pytest`.
+- **Participação aberta e modular:** manter tarefas independentes e bem documentadas em `CONTRIBUTING.md`, sem assumir horários fixos de ninguém.
