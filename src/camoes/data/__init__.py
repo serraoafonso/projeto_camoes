@@ -16,6 +16,7 @@ from camoes.data.loaders import (
     load_pt_exams,
     load_tool_calling_pt,
     load_tuguesice,
+    load_xstest_ptpt,
 )
 
 __all__ = [
@@ -32,4 +33,5 @@ __all__ = [
     "load_pt_exams",
     "load_tool_calling_pt",
     "load_tuguesice",
+    "load_xstest_ptpt",
 ]

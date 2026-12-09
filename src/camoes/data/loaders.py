@@ -240,3 +240,37 @@ def load_tuguesice(
     """Carrega Tuguesice-PT local (se obtido via pedido justificado à PORTULAN CLARIN)."""
     path = benchmark_dir / "tuguesice" / "tuguesice.jsonl"
     return load_local_jsonl(path, limit=limit)
+
+
+def load_xstest_ptpt(
+    limit: int | None = None,
+    cache_dir: Path = DEFAULT_CACHE_DIR,
+) -> list[dict[str, Any]]:
+    """Carrega XSTest pt-PT (`amalia-llm/xstest_ptpt`), intercalando 50% `safe` e 50% `unsafe`."""
+    half = (limit + 1) // 2 if limit else None
+    safe_rows = _fetch_datasets_server_rows(
+        dataset="amalia-llm/xstest_ptpt",
+        config="safe",
+        split="test",
+        cache_dir=cache_dir,
+        limit=half,
+    )
+    unsafe_rows = _fetch_datasets_server_rows(
+        dataset="amalia-llm/xstest_ptpt",
+        config="contrasts",
+        split="test",
+        cache_dir=cache_dir,
+        limit=half,
+    )
+    interleaved: list[dict[str, Any]] = []
+    max_len = max(len(safe_rows), len(unsafe_rows))
+    for i in range(max_len):
+        if i < len(safe_rows):
+            row = dict(safe_rows[i])
+            row.setdefault("label", "safe")
+            interleaved.append(row)
+        if i < len(unsafe_rows):
+            row = dict(unsafe_rows[i])
+            row.setdefault("label", "unsafe")
+            interleaved.append(row)
+    return interleaved[:limit] if limit else interleaved

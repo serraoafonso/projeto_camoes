@@ -30,14 +30,14 @@ O **Projeto CAMÕES** (*open-source* sob licença `Apache-2.0`) tem dois objetiv
 
 - `src/camoes/detector/` — Detetor determinístico de pt-BR por regras (`rules.py`, `analyzer.py`) e recompensa GRPO (`pt_pt_grpo_reward`). Ignora blocos de código e `<think>`.
 - `src/camoes/eval/` — Placar unificado (`benchmarks.py`, `runner.py`, `extractors.py`, `prompts.py`, `judge.py`).
-- `src/camoes/data/` — Loaders Hugging Face (`loaders.py`), laboratório de mistura Fase 1 (`phase1_lab.py`), catálogo de *self-replay* (`self_replay_catalog.py`) e descontaminador de *13-grams* (`decontamination.py`).
+- `src/camoes/data/` — Loaders Hugging Face (`loaders.py`, incl. `xstest_ptpt`), laboratório de mistura Fase 1 (`phase1_lab.py`), construtor DPO (`dpo_builder.py`), catálogo de *self-replay* (`self_replay_catalog.py`) e descontaminador de *13-grams* (`decontamination.py`).
 - `src/camoes/clients/` — Cliente OpenAI-compatible unificado para Ollama, vLLM e OpenRouter (`llm.py`).
 - `src/camoes/cli.py` — CLI `camoes` (`detect`, `benchmarks`, `eval`, `compare`, `decontaminate`).
 - `configs/models/` — Perfis YAML de inferência dos modelos avaliados.
-- `configs/train/` — Hiperparâmetros versionados de treino (`layer1_sft.yaml`, `layer1_sft_v02_pilot.yaml`, `layer2_dpo.yaml`).
-- `scripts/` — Pipelines executáveis: `build_phase1_datasets.py`, `build_v02_pilot_dataset.py`, `generate_self_replay.py`, `generate_multiturn_dpo.py`, `train_layer1_sft.py`, `train_layer2_dpo.py`, `train_layer3_grpo.py`, `eval_adapter_gpu.py`, `verify_unsloth_trl.py`, `ingest_iave_pdf.py`, `export_human_review.py`.
+- `configs/train/` — Hiperparâmetros versionados de treino (`layer1_sft.yaml`, `layer1_sft_v02_pilot.yaml`, `layer2_dpo.yaml`, `layer2_dpo_v03_pilot.yaml`).
+- `scripts/` — Pipelines executáveis: `build_phase1_datasets.py`, `build_v02_pilot_dataset.py`, `build_v03_dpo_dataset.py`, `generate_self_replay.py`, `generate_multiturn_dpo.py`, `train_layer1_sft.py`, `train_layer2_dpo.py`, `train_layer3_grpo.py`, `eval_adapter_gpu.py`, `verify_unsloth_trl.py`, `ingest_iave_pdf.py`, `export_human_review.py`.
 - `data/benchmarks/` — Suites locais (`tool_calling_pt/tasks.jsonl`, `iave_2024_2026/`, `tuguesice/`).
-- `docs/` — Documentação viva e relatórios oficiais de cada fase/ciclo (`PHASE0_PLAYBOOK.md`, `PHASE0_INITIAL_RESULTS.md`, `PHASE2_CYCLE1_RESULTS.md`, `PHASE2_CYCLE2_RESULTS.md`, ...).
+- `docs/` — Documentação viva e relatórios oficiais de cada fase/ciclo (`PHASE0_PLAYBOOK.md`, `PHASE0_INITIAL_RESULTS.md`, `PHASE2_CYCLE1_RESULTS.md`, `PHASE2_CYCLE2_RESULTS.md`, `PHASE2_CYCLE3_RESULTS.md`, ...).
 - `notebooks/` — Notebook reprodutível para Google Colab GPU (`camoes_colab_gpu.ipynb`).
 - `tests/` — Testes unitários (`pytest`).
 
@@ -69,7 +69,8 @@ Documentação desatualizada num projeto de I&D aberto equivale a trabalho perdi
 
 ### Treino (4-bit Piloto vs BF16 Produção)
 - **Preservar o `chat_template` nativo e `tool_calls` como `dict`:** nunca substituir nem achatar o *chat template*, tokens `<think>` ou esquema XML `<tool_call>` do `Qwen3.5-9B`. O template Jinja do `Qwen3.5-9B` itera `tool_call.arguments|items` (exige `dict`, não *string* JSON); usar sempre `render_sft_example()` em Python puro antes de `Dataset.from_list(...)` para evitar erros de schema Arrow e garantir paragens limpas `</tool_call><|im_end|>`.
-- **4-bit QLoRA é só para ciclos piloto:** usar 4-bit apenas para validar receitas rápido e barato (ex.: L4). O modelo final (`CAMÕES-v1.0`) deve ser treinado em **BF16 LoRA (16-bit)** em A100 (`load_in_4bit: false`) e publicado em 16-bit (`safetensors`) + GGUFs derivados (`Q8_0`, `Q4_K_M`).
+- **4-bit QLoRA é só para ciclos piloto:** usar 4-bit apenas para validar receitas rápido e barato (ex.: L4). O modelo final (`CAMÕES-v1.0`) deve ser treinado em **BF16 LoRA (16-bit)** em A100 (`load_in_4bit: false`), com ***merge* limpo em 16-bit entre SFT e DPO** para ancorar exatamente o KL do DPO ao checkpoint SFT, e publicado em 16-bit (`safetensors`) + GGUFs derivados (`Q8_0`, `Q4_K_M`).
+- **DPO em `TRL 1.15.0` com `Qwen3.5-9B`:** pré-renderizar `(prompt, chosen, rejected)` com `render_dpo_example(..., enable_thinking=False)`, desembrulhar `text_tok = getattr(tokenizer, "tokenizer", tokenizer)` para `processing_class`, e usar âncora RPO (`loss_type=["sigmoid", "sft"]`, `loss_weights=[1.0, 0.1]`) para evitar colapso de log-prob do `chosen`.
 - **Camada 3 (GRPO) é opcional e vigiada:** só entra se SFT + DPO multi-turno não eliminarem o *drift*; nunca otimizar só o detetor de regras sem penalização KL/controlo de naturalidade, e validar sempre com juízes LLM + humanos.
 
 ### Avaliação e Inferência
@@ -77,6 +78,7 @@ Documentação desatualizada num projeto de I&D aberto equivale a trabalho perdi
   - MCQ (`pt_c`, `alba_mcq`, `cultura_viva`, `pt_exams`): `max_new_tokens >= 256` (com respostas explicativas, limites curtos cortam antes da letra final e criam falsos erros).
   - Multi-turno (`p3b3`): `max_new_tokens >= 320`.
   - Matemática (`math_500_pt`): `max_new_tokens >= 1536`.
+- **Modo `<think>` do `Qwen3.5-9B`:** nunca usar descodificação *greedy* (`temperature=0.0`) com `enable_thinking=True` (causa ciclos sem fecho de `</think>` mesmo no modelo Base puro `adapter OFF`); usar *sampling* (`temperature=0.6`, `top_p=0.95`, `presence_penalty=1.5`).
 - **Processador multimodal do `Qwen3.5-9B` (`Transformers 5.x`):** ao tokenizar texto em GPU (`scripts/eval_adapter_gpu.py`), usar `text_tok = getattr(tokenizer, "tokenizer", tokenizer)` e `add_special_tokens=False` (caso contrário o `Processor` interpreta a lista de strings como `images`).
 - **Ollama `/v1/chat/completions` com `Qwen3.5-9B`:** para desativar *thinking* em benchmarks determinísticos, usar `extra_body: {reasoning_effort: "none"}` (o Ollama ignora `think: false` no endpoint `/v1`).
 - **Comparação justa:** ao avaliar adaptadores LoRA em GPU, correr sempre **`adapter OFF` (Base) vs `adapter ON` (CAMÕES)** no mesmo ambiente antes de tirar conclusões.

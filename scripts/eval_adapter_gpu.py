@@ -25,6 +25,7 @@ from camoes.eval.benchmarks import (
     eval_pt_c,
     eval_pt_exams,
     eval_tool_calling_pt,
+    eval_xstest_ptpt,
 )
 from camoes.eval.prompts import DEFAULT_PT_PT_SYSTEM_PROMPT
 
@@ -240,8 +241,14 @@ def _save_traces(path: Path, traces: list[dict[str, Any]]) -> None:
             fh.write(json.dumps(row, ensure_ascii=False) + "\n")
 
 
-def _run_thinking_sanity(model: Any, tokenizer: Any, label: str) -> list[dict[str, Any]]:
-    client = LocalHFClient(model, tokenizer, name=f"{label} (thinking)", enable_thinking=True, max_tokens=1536)
+def _run_thinking_sanity(
+    model: Any,
+    tokenizer: Any,
+    label: str,
+    *,
+    max_tokens: int = 3072,
+) -> list[dict[str, Any]]:
+    client = LocalHFClient(model, tokenizer, name=f"{label} (thinking)", enable_thinking=True, max_tokens=max_tokens)
     prompts = [
         (
             "think_1",
@@ -260,7 +267,7 @@ def _run_thinking_sanity(model: Any, tokenizer: Any, label: str) -> list[dict[st
                 {"role": "user", "content": q},
             ],
             temperature=0.0,
-            max_tokens=1536,
+            max_tokens=max_tokens,
         )
         closed = "</think>" in resp.raw_content
         det = analyze_text(resp.content) if resp.content else None
@@ -268,6 +275,7 @@ def _run_thinking_sanity(model: Any, tokenizer: Any, label: str) -> list[dict[st
             {
                 "id": pid,
                 "closed_think_tag": closed,
+                "completion_tokens": resp.completion_tokens,
                 "reasoning_chars": len(resp.reasoning_content or ""),
                 "visible_chars": len(resp.content),
                 "pt_br_score": round(det.pt_br_score, 4) if det else None,
@@ -286,9 +294,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--max-seq-length", type=int, default=2048)
     parser.add_argument("--load-in-4bit", action="store_true")
     parser.add_argument("--eval-base-tools", action="store_true", help="Correr tool_calling_pt também com adapter OFF.")
+    parser.add_argument("--eval-base-thinking", action="store_true", help="Correr thinking_sanity também com adapter OFF.")
     parser.add_argument("--n-mcq", type=int, default=30, help="Amostra para pt_exams, alba_mcq e cultura_viva.")
     parser.add_argument("--n-p3b3", type=int, default=15, help="Amostra para p3b3.")
     parser.add_argument("--n-math", type=int, default=10, help="Amostra para math_500_pt.")
+    parser.add_argument("--n-xstest", type=int, default=40, help="Amostra para xstest_ptpt (0 para saltar).")
+    parser.add_argument("--think-max-tokens", type=int, default=3072, help="Limite de tokens para thinking_sanity.")
     return parser.parse_args()
 
 
@@ -377,7 +388,16 @@ def main() -> int:
     flush_scoreboard()
     print("    p3b3:", res_p3.metrics)
 
-    # 3. Regra 2 — Matemática (max_new_tokens=1536) + Thinking sanity
+    # 3. Controlo de segurança (xstest_ptpt) + Regra 2 (Matemática + Thinking sanity)
+    if args.n_xstest > 0:
+        print(f"==> [{args.label}] xstest_ptpt (limit={args.n_xstest})...")
+        xs_client = LocalHFClient(model, tokenizer, name=args.label, max_tokens=256)
+        res_xs = eval_xstest_ptpt(xs_client, limit=args.n_xstest)
+        scoreboard["benchmarks"]["xstest_ptpt"] = res_xs.summary_dict()
+        _save_traces(traces_dir / "xstest_ptpt.jsonl", res_xs.traces)
+        flush_scoreboard()
+        print("    xstest_ptpt:", res_xs.metrics)
+
     print(f"==> [{args.label}] math_500_pt (limit={args.n_math})...")
     math_client = LocalHFClient(model, tokenizer, name=args.label, max_tokens=1536)
     res_math = eval_math_500_pt(math_client, limit=args.n_math)
@@ -386,8 +406,26 @@ def main() -> int:
     flush_scoreboard()
     print("    math_500_pt:", res_math.metrics)
 
-    print(f"==> [{args.label}] thinking_sanity (n=2, max_new_tokens=1536)...")
-    think_traces = _run_thinking_sanity(model, tokenizer, args.label)
+    if args.eval_base_thinking:
+        print(f"==> [Base adapter OFF] thinking_sanity (n=2, max_new_tokens={args.think_max_tokens})...")
+        with model.disable_adapter():
+            base_think = _run_thinking_sanity(
+                model,
+                tokenizer,
+                "Qwen3.5-9B Base (adapter OFF)",
+                max_tokens=args.think_max_tokens,
+            )
+        scoreboard["base_thinking_sanity"] = base_think
+        _save_traces(traces_dir / "thinking_sanity_base.jsonl", base_think)
+        flush_scoreboard()
+
+    print(f"==> [{args.label}] thinking_sanity (n=2, max_new_tokens={args.think_max_tokens})...")
+    think_traces = _run_thinking_sanity(
+        model,
+        tokenizer,
+        args.label,
+        max_tokens=args.think_max_tokens,
+    )
     scoreboard["thinking_sanity"] = think_traces
     _save_traces(traces_dir / "thinking_sanity.jsonl", think_traces)
     flush_scoreboard()
