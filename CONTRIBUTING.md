@@ -1,6 +1,6 @@
-# Contribuir para o Projeto CAMÕES (Laboratório Aberto JuniorAI)
+# Contribuir para o Projeto CAMÕES (Laboratório Aberto)
 
-O Projeto CAMÕES funciona em formato de **laboratório aberto**, assíncrono e com zero impacto nos projetos de clientes da JuniorAI. Qualquer membro do Departamento de IA pode pegar numa tarefa pequena e independente sem ficar bloqueado à espera de ninguém.
+O Projeto CAMÕES funciona em formato de **laboratório aberto**, assíncrono e 100% opcional. Qualquer contribuidor pode pegar numa tarefa pequena e independente ao seu ritmo, sem ficar bloqueado à espera de ninguém.
 
 ## Tarefas Independentes Prontas para Pegar (Fase 0)
 

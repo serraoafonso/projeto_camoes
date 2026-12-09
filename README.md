@@ -1,6 +1,6 @@
 # Projeto CAMÕES
 
-> **Iniciativa de I&D Open-Source — Departamento de IA (JuniorAI)**
+> **Iniciativa de I&D Open-Source (Licença Apache-2.0)**
 > **Estado atual:** `Fase 2 em curso — Ciclo Piloto 1 (CAMÕES-v0.1-SFT) concluído`
 > **Meta Principal:** Construir um modelo aberto **CAMÕES (~9B)** com fidelidade de Português Europeu (pt-PT) ao nível do **AMALIA-9B** preservando raciocínio, matemática e *tool-calling* do modelo base — deixando uma **receita aberta** e um **benchmark limpo** reutilizáveis para qualquer modelo futuro (alvo: abril de 2027).
 

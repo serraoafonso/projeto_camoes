@@ -2,7 +2,7 @@
 """Fase 2 — Controlo Final Obrigatório: exportação de amostra para leitura humana (~100 conversas).
 
 Gera uma folha de revisão em CSV + Markdown a partir dos traces de avaliação (`p3b3.jsonl`
-ou outros traces JSONL) para revisão cega por membros do Departamento de IA da JuniorAI.
+ou outros traces JSONL) para revisão cega por falantes nativos de Português Europeu.
 
 Regra de Ouro 3: Humanos leem antes de publicar — métricas automáticas enganam.
 """

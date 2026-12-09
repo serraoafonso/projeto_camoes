@@ -6,7 +6,7 @@
 
 ## 1. Missão e Contexto do Projeto
 
-O **Projeto CAMÕES** (JuniorAI — Departamento de IA, *open-source* sob licença `Apache-2.0`) tem dois objetivos equivalentes:
+O **Projeto CAMÕES** (*open-source* sob licença `Apache-2.0`) tem dois objetivos equivalentes:
 1. Construir um modelo aberto **~9B** com fidelidade de **Português Europeu (pt-PT)** ao nível do `AMALIA-9B`, preservando integralmente raciocínio (*thinking*), matemática e *tool-calling* do modelo base (**`Qwen/Qwen3.5-9B`**).
 2. Deixar uma **receita 100% aberta, documentada e reprodutível** + **benchmark limpo** que possam ser reaplicados a futuros modelos abertos mais fortes.
 

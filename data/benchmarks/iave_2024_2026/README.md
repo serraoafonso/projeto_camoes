@@ -2,7 +2,7 @@
 
 Este diretório guarda o benchmark limpo de Exames Nacionais do IAVE **fora do intervalo 2006–2023** usado no paper do AMALIA (`amalia-llm/pt_exams`), garantindo uma avaliação sem contaminação histórica.
 
-## Como contribuir (tarefa assíncrona JuniorAI)
+## Como contribuir (tarefa assíncrona)
 
 1. Descarregar os enunciados oficiais e critérios de classificação no portal do IAVE (`https://provas.iave.pt/`, anos 2024, 2025 ou 2026 — 1.ª e 2.ª fases) para `data/raw/iave/`.
 2. Extrair e validar automaticamente a partir dos PDFs oficiais com o script de ingestão:

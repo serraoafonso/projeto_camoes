@@ -32,7 +32,7 @@ from camoes.eval import (
 
 app = typer.Typer(
     name="camoes",
-    help="Projeto CAMÕES — Placar limpo, detetor determinístico de pt-BR e receita aberta (JuniorAI).",
+    help="Projeto CAMÕES — Placar limpo, detetor determinístico de pt-BR e receita aberta.",
     no_args_is_help=True,
 )
 console = Console()
