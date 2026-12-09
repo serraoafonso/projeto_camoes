@@ -38,7 +38,7 @@ O **Projeto CAMÕES** (*open-source* sob licença `Apache-2.0`) tem dois objetiv
 - `scripts/` — Pipelines executáveis: `build_phase1_datasets.py`, `build_v02_pilot_dataset.py`, `build_v03_dpo_dataset.py`, `build_v10_sft_dataset.py`, `build_v10_dpo_dataset.py`, `generate_self_replay.py`, `generate_multiturn_dpo.py`, `train_layer1_sft.py`, `train_layer2_dpo.py`, `train_layer3_grpo.py`, `eval_adapter_gpu.py`, `verify_unsloth_trl.py`, `ingest_iave_pdf.py`, `export_human_review.py`.
 - `data/benchmarks/` — Suites locais (`tool_calling_pt/tasks.jsonl`, `iave_2024_2026/`, `tuguesice/`).
 - `data/seeds/` — Sementes multi-turno (`multiturn_dpo_seeds.jsonl`, `everyday_pt_v10_seeds.jsonl`).
-- `docs/` — Documentação viva, auditoria legal (`DATA_PROVENANCE.md`) e relatórios oficiais de cada fase/ciclo (`PHASE0_PLAYBOOK.md`, `PHASE0_INITIAL_RESULTS.md`, `PHASE2_CYCLE1_RESULTS.md`, `PHASE2_CYCLE2_RESULTS.md`, `PHASE2_CYCLE3_RESULTS.md`, ...).
+- `docs/` — Documentação viva, auditoria legal (`DATA_PROVENANCE.md`) e relatórios oficiais de cada fase/ciclo (`PHASE0_PLAYBOOK.md`, `PHASE0_INITIAL_RESULTS.md`, `PHASE2_CYCLE1_RESULTS.md`, `PHASE2_CYCLE2_RESULTS.md`, `PHASE2_CYCLE3_RESULTS.md`, `PHASE3_V1_RESULTS.md`).
 - `notebooks/` — Notebook reprodutível para Google Colab GPU (`camoes_colab_gpu.ipynb`).
 - `tests/` — Testes unitários (`pytest`).
 
