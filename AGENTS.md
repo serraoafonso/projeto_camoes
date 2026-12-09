@@ -37,7 +37,7 @@ O **Projeto CAMÕES** (*open-source* sob licença `Apache-2.0`) tem dois objetiv
 - `configs/train/` — Hiperparâmetros versionados de treino (`layer1_sft.yaml`, `layer1_sft_v02_pilot.yaml`, `layer2_dpo.yaml`).
 - `scripts/` — Pipelines executáveis: `build_phase1_datasets.py`, `build_v02_pilot_dataset.py`, `generate_self_replay.py`, `generate_multiturn_dpo.py`, `train_layer1_sft.py`, `train_layer2_dpo.py`, `train_layer3_grpo.py`, `eval_adapter_gpu.py`, `verify_unsloth_trl.py`, `ingest_iave_pdf.py`, `export_human_review.py`.
 - `data/benchmarks/` — Suites locais (`tool_calling_pt/tasks.jsonl`, `iave_2024_2026/`, `tuguesice/`).
-- `docs/` — Documentação viva e relatórios oficiais de cada fase/ciclo (`PHASE0_PLAYBOOK.md`, `PHASE0_INITIAL_RESULTS.md`, `PHASE2_CYCLE1_RESULTS.md`, ...).
+- `docs/` — Documentação viva e relatórios oficiais de cada fase/ciclo (`PHASE0_PLAYBOOK.md`, `PHASE0_INITIAL_RESULTS.md`, `PHASE2_CYCLE1_RESULTS.md`, `PHASE2_CYCLE2_RESULTS.md`, ...).
 - `notebooks/` — Notebook reprodutível para Google Colab GPU (`camoes_colab_gpu.ipynb`).
 - `tests/` — Testes unitários (`pytest`).
 
@@ -65,10 +65,10 @@ Documentação desatualizada num projeto de I&D aberto equivale a trabalho perdi
 
 ### Dados e Descontaminação
 - **Nunca treinar sem descontaminação:** todos os dados de SFT/DPO têm de passar pelo filtro de sobreposição de *13-grams* contra todos os benchmarks do placar (`scripts/build_phase1_datasets.py`).
-- **Mistura equilibrada obrigatória:** incluir sempre **Replay técnico** (Math/SWE) + ***self-replay* nativo do modelo base** (incluindo *tool-calling* e `<think>`). Na `v0.1`, ter apenas `0,6%` (10 exemplos) de *tool-calling* em `2,93` épocas fez `tool_calling_pt` cair de `100%` → `75%`. Apontar para **5–10% de *self-replay* de *tool-calling*** e **1–1,5 épocas** (`lr` conservador, ex. `5e-5`).
+- **Mistura equilibrada obrigatória:** incluir sempre **Replay técnico** (Math/SWE) + ***self-replay* nativo do modelo base** (incluindo *tool-calling* e `<think>`). Na `v0.1`, ter apenas `0,6%` (10 exemplos) de *tool-calling* em `2,93` épocas fez `tool_calling_pt` cair de `100%` → `75%`; na `v0.2`, **`10,7%` (`227` exemplos) + `1,35` épocas a `lr=5e-5`** recuperaram `tool_calling_pt` para **`100%` (`20/20`, `16/16` paragens limpas)** e subiram `p3b3` para **`99,20%`**.
 
 ### Treino (4-bit Piloto vs BF16 Produção)
-- **Preservar o `chat_template` nativo:** nunca substituir nem achatar o *chat template*, tokens `<think>` ou esquema XML `<tool_call>` do `Qwen3.5-9B`.
+- **Preservar o `chat_template` nativo e `tool_calls` como `dict`:** nunca substituir nem achatar o *chat template*, tokens `<think>` ou esquema XML `<tool_call>` do `Qwen3.5-9B`. O template Jinja do `Qwen3.5-9B` itera `tool_call.arguments|items` (exige `dict`, não *string* JSON); usar sempre `render_sft_example()` em Python puro antes de `Dataset.from_list(...)` para evitar erros de schema Arrow e garantir paragens limpas `</tool_call><|im_end|>`.
 - **4-bit QLoRA é só para ciclos piloto:** usar 4-bit apenas para validar receitas rápido e barato (ex.: L4). O modelo final (`CAMÕES-v1.0`) deve ser treinado em **BF16 LoRA (16-bit)** em A100 (`load_in_4bit: false`) e publicado em 16-bit (`safetensors`) + GGUFs derivados (`Q8_0`, `Q4_K_M`).
 - **Camada 3 (GRPO) é opcional e vigiada:** só entra se SFT + DPO multi-turno não eliminarem o *drift*; nunca otimizar só o detetor de regras sem penalização KL/controlo de naturalidade, e validar sempre com juízes LLM + humanos.
 
@@ -77,11 +77,13 @@ Documentação desatualizada num projeto de I&D aberto equivale a trabalho perdi
   - MCQ (`pt_c`, `alba_mcq`, `cultura_viva`, `pt_exams`): `max_new_tokens >= 256` (com respostas explicativas, limites curtos cortam antes da letra final e criam falsos erros).
   - Multi-turno (`p3b3`): `max_new_tokens >= 320`.
   - Matemática (`math_500_pt`): `max_new_tokens >= 1536`.
+- **Processador multimodal do `Qwen3.5-9B` (`Transformers 5.x`):** ao tokenizar texto em GPU (`scripts/eval_adapter_gpu.py`), usar `text_tok = getattr(tokenizer, "tokenizer", tokenizer)` e `add_special_tokens=False` (caso contrário o `Processor` interpreta a lista de strings como `images`).
 - **Ollama `/v1/chat/completions` com `Qwen3.5-9B`:** para desativar *thinking* em benchmarks determinísticos, usar `extra_body: {reasoning_effort: "none"}` (o Ollama ignora `think: false` no endpoint `/v1`).
 - **Comparação justa:** ao avaliar adaptadores LoRA em GPU, correr sempre **`adapter OFF` (Base) vs `adapter ON` (CAMÕES)** no mesmo ambiente antes de tirar conclusões.
 
 ### Gestão de GPUs e Custos (Colab / Cloud)
 - **Desligar imediatamente após usar:** sempre que arrancar um runtime GPU (Colab MCP, RunPod, etc.), descarregar os artefactos/traces para o disco local e **terminar/apagar o runtime logo a seguir**, confirmando `0` GPUs ativas.
+- **Evitar *idle timeout* no Colab MCP:** em treinos/avaliações longos lançados como processos *detached*, manter um *heartbeat* `execute_code` curto (1s a cada 4–5 min) para o Colab não desligar o kernel por inatividade aos ~20 min.
 - **Nunca deixar GPUs ociosas** à espera de resposta humana.
 
 ---
