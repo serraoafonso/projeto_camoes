@@ -45,11 +45,30 @@
 
 ---
 
-## 3. Verificação das 4 Regras de Ouro & Próximos Passos
+## 3. Validação da Regra 2 ("10x" — Tool-Calling, Matemática e Thinking)
 
-- **Regra 1 (Números no placar):** Cumprida — traces completos em `results/camoes_v01_sft_eval/traces/`.
-- **Regra 2 (A inteligência não pode cair):** Cumprida em `pt_exams` (**83,33%**, subiu!). **Pendente validar no próximo ciclo:** `tool_calling_pt` (20/20) e `math_500_pt` no `CAMÕES-v0.1-SFT` (após merge/GGUF para Ollama ou vLLM) + teste de segurança `xstest_ptpt`.
+> Executado em NVIDIA A100-SXM4-80GB (4-bit, mesmo ambiente `Unsloth 2026.12.5` + `Transformers 5.17.0`, `do_sample=False`), comparando `Qwen3.5-9B` Base (`adapter OFF`) vs `CAMÕES-v0.1-SFT` (`adapter ON`). Traces em `results/camoes_v01_sft_rule2_eval/`.
+
+| Benchmark ("10x") | Amostra | AMALIA-9B | Qwen3.5-9B Base | **CAMÕES-v0.1-SFT** | Δ vs Base | Estado |
+| :--- | :---: | ---: | ---: | ---: | ---: | :--- |
+| `math_500_pt` (Matemática pt-PT) | `n=5` | 100,00% | 100,00% (5/5) | **100,00%** (5/5, 100% pt-PT) | 0,00 pp | **Passou** |
+| Modo *thinking* nativo (`<think>`) | `n=2` | — | Ativo | **Ativo** (0% pt-BR) | — | **Passou** |
+| `tool_calling_pt` (Agentes / APIs) | **20/20** | 20,00% (4/20) | **100,00%** (20/20, 90,69% pt-PT) | **75,00%** (15/20, **100,00% pt-PT**) | **-25,00 pp** | **Regressão detetada** |
+
+### Diagnóstico da queda em `tool_calling_pt` (`15/20`)
+- **Seleção/argumentos quando chama ferramenta:** `11/11` (**100%** exatos); recusa sem ferramenta (`no_tool_needed`): `4/4` (**100%**); fidelidade pt-PT das respostas visíveis: subiu de `90,69%` → **`100,00%`**.
+- **Os 5 erros (`tc_02`, `tc_06`, `tc_11`, `tc_13`, `tc_16`):** em vez de emitir `<tool_call>`, o modelo respondeu diretamente em texto corrido.
+- **Causa raiz:** o lote piloto de 1 600 exemplos tinha apenas **10 exemplos de *tool calling* (`0,6%`)** treinados durante **2,93 épocas** (`lr=1e-4`), enviesando o modelo para texto corrido.
+- **Correção para `CAMÕES-v0.2-SFT`:** aumentar o *self-replay* de *tool calling* para **~150–250 exemplos (~5–10% da mistura)** e reduzir épocas/LR (`1–1,5` épocas, `lr=5e-5`).
+
+---
+
+## 4. Verificação das 4 Regras de Ouro & Próximos Passos
+
+- **Regra 1 (Números no placar):** Cumprida — traces completos em `results/camoes_v01_sft_eval/traces/` e `results/camoes_v01_sft_rule2_eval/traces/`.
+- **Regra 2 (A inteligência não pode cair):** `pt_exams` (**83,33%**) e `math_500_pt` (**100%**) passaram; `tool_calling_pt` caiu de `100%` → `75%` (causa identificada e correção definida para `v0.2`). Pendente teste de segurança `xstest_ptpt`.
 - **Regra 3 (Humanos leem antes de publicar):** Folha de revisão humana gerada em `results/human_review_v01/conversations_to_read.md` e `review_sheet.csv`.
 - **Próximos passos de alto impacto:**
-  1. Fazer **merge do LoRA + exportação GGUF** para correr o `CAMÕES-v0.1-SFT` diretamente no **Ollama local** (para testar `tool_calling_pt` 20/20, `math_500_pt` e `p3b3` completo 74/74 a 0 CUs!).
-  2. **Camada 2 (DPO multi-turno)** + **Camada 3 (GRPO verificável)** sobre os casos residuais (como *banheiro* -> *casa de banho* e os 19 itens restantes do `PT-C`) para empurrar `P3B3` acima de **99%** e `PT-C` acima de **85%**.
+  1. **Ciclo 2 (`CAMÕES-v0.2-SFT`):** reforçar *self-replay* de *tool calling* (~150–250 exemplos), baixar épocas/LR (`1–1,5` épocas, `lr=5e-5`) e validar recuperação para **95–100%** em `tool_calling_pt` mantendo os ganhos de pt-PT (`P3B3` ≥ 93%, `PT-Exams` ≥ 83%, `ALBA` ≥ 80%).
+  2. **Camada 2 (DPO multi-turno)** + **Camada 3 (GRPO verificável opcional)** sobre os casos residuais (como *banheiro* -> *casa de banho* e os 19 itens restantes do `PT-C`) para empurrar `P3B3` acima de **99%** e `PT-C` acima de **85%**.
+  3. **Treino final BF16 (16-bit) em A100** + exportação `safetensors` e GGUFs (`Q8_0`, `Q4_K_M`) para Ollama após validar a receita no Ciclo 2.
