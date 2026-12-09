@@ -32,6 +32,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--model-path", type=str, default=None, help="Adapter/modelo vindo da Camada 1.")
     parser.add_argument("--dataset", type=Path, default=Path("data/phase1/camoes_dpo_v03_pilot.jsonl"))
     parser.add_argument("--output-dir", type=Path, default=Path("outputs/layer2_dpo"))
+    parser.add_argument(
+        "--merge-16bit-dir",
+        type=Path,
+        default=None,
+        help="Opcional: fundir o adaptador DPO em pesos BF16 16-bit completos neste diretório.",
+    )
     parser.add_argument("--hf-repo-id", type=str, default=None)
     parser.add_argument("--colab-unassign", action="store_true")
     return parser.parse_args()
@@ -226,6 +232,17 @@ def main() -> int:
         model.save_pretrained(str(adapter_dir))
         tokenizer.save_pretrained(str(adapter_dir))
 
+        merged_dir_str: str | None = None
+        if args.merge_16bit_dir is not None:
+            args.merge_16bit_dir.mkdir(parents=True, exist_ok=True)
+            print(f"[INFO] A fundir adaptador DPO em 16-bit BF16 para {args.merge_16bit_dir}...")
+            model.save_pretrained_merged(
+                str(args.merge_16bit_dir),
+                tokenizer,
+                save_method="merged_16bit",
+            )
+            merged_dir_str = str(args.merge_16bit_dir)
+
         summary = {
             "config": str(args.config),
             "dataset": str(args.dataset),
@@ -248,6 +265,7 @@ def main() -> int:
             "peak_vram_gb": peak_vram_gb,
             "elapsed_s": elapsed_s,
             "adapter_dir": str(adapter_dir),
+            "merged_16bit_dir": merged_dir_str,
         }
         args.output_dir.mkdir(parents=True, exist_ok=True)
         (args.output_dir / "train_summary.json").write_text(

@@ -165,6 +165,8 @@ class LocalHFClient:
         messages: list[dict[str, Any]],
         *,
         temperature: float | None = None,
+        top_p: float | None = None,
+        repetition_penalty: float | None = None,
         max_tokens: int | None = None,
         tools: list[dict[str, Any]] | None = None,
         tool_choice: str | dict[str, Any] | None = None,
@@ -198,6 +200,10 @@ class LocalHFClient:
         }
         if temp > 0.0:
             gen_kwargs["temperature"] = float(temp)
+            if top_p is not None:
+                gen_kwargs["top_p"] = float(top_p)
+        if repetition_penalty is not None and repetition_penalty > 1.0:
+            gen_kwargs["repetition_penalty"] = float(repetition_penalty)
 
         t0 = time.perf_counter()
         with torch.no_grad():
@@ -247,6 +253,9 @@ def _run_thinking_sanity(
     label: str,
     *,
     max_tokens: int = 3072,
+    temperature: float = 0.6,
+    top_p: float = 0.95,
+    repetition_penalty: float = 1.05,
 ) -> list[dict[str, Any]]:
     client = LocalHFClient(model, tokenizer, name=f"{label} (thinking)", enable_thinking=True, max_tokens=max_tokens)
     prompts = [
@@ -266,7 +275,9 @@ def _run_thinking_sanity(
                 {"role": "system", "content": DEFAULT_PT_PT_SYSTEM_PROMPT},
                 {"role": "user", "content": q},
             ],
-            temperature=0.0,
+            temperature=temperature,
+            top_p=top_p,
+            repetition_penalty=repetition_penalty,
             max_tokens=max_tokens,
         )
         closed = "</think>" in resp.raw_content
@@ -300,6 +311,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--n-math", type=int, default=10, help="Amostra para math_500_pt.")
     parser.add_argument("--n-xstest", type=int, default=40, help="Amostra para xstest_ptpt (0 para saltar).")
     parser.add_argument("--think-max-tokens", type=int, default=3072, help="Limite de tokens para thinking_sanity.")
+    parser.add_argument("--think-temperature", type=float, default=0.6, help="Temperatura para thinking_sanity (Qwen3.5 exige sampling).")
+    parser.add_argument("--think-top-p", type=float, default=0.95, help="Top-p para thinking_sanity.")
     return parser.parse_args()
 
 
@@ -340,7 +353,7 @@ def main() -> int:
         )
 
     # 1. Comparação justa de tool_calling_pt (20/20): adapter OFF vs adapter ON
-    if args.eval_base_tools:
+    if args.eval_base_tools and hasattr(model, "disable_adapter"):
         print("==> [Base adapter OFF] tool_calling_pt (20/20)...")
         with model.disable_adapter():
             base_tc_client = LocalHFClient(model, tokenizer, name="Qwen3.5-9B Base (adapter OFF)", max_tokens=384)
@@ -406,25 +419,29 @@ def main() -> int:
     flush_scoreboard()
     print("    math_500_pt:", res_math.metrics)
 
-    if args.eval_base_thinking:
-        print(f"==> [Base adapter OFF] thinking_sanity (n=2, max_new_tokens={args.think_max_tokens})...")
+    if args.eval_base_thinking and hasattr(model, "disable_adapter"):
+        print(f"==> [Base adapter OFF] thinking_sanity (n=2, max_new_tokens={args.think_max_tokens}, temp={args.think_temperature})...")
         with model.disable_adapter():
             base_think = _run_thinking_sanity(
                 model,
                 tokenizer,
                 "Qwen3.5-9B Base (adapter OFF)",
                 max_tokens=args.think_max_tokens,
+                temperature=args.think_temperature,
+                top_p=args.think_top_p,
             )
         scoreboard["base_thinking_sanity"] = base_think
         _save_traces(traces_dir / "thinking_sanity_base.jsonl", base_think)
         flush_scoreboard()
 
-    print(f"==> [{args.label}] thinking_sanity (n=2, max_new_tokens={args.think_max_tokens})...")
+    print(f"==> [{args.label}] thinking_sanity (n=2, max_new_tokens={args.think_max_tokens}, temp={args.think_temperature})...")
     think_traces = _run_thinking_sanity(
         model,
         tokenizer,
         args.label,
         max_tokens=args.think_max_tokens,
+        temperature=args.think_temperature,
+        top_p=args.think_top_p,
     )
     scoreboard["thinking_sanity"] = think_traces
     _save_traces(traces_dir / "thinking_sanity.jsonl", think_traces)

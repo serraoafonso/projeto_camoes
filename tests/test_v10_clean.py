@@ -1,0 +1,89 @@
+"""Testes unitários para a auditoria de licenças e proveniência 100% Apache-2.0/permissiva (v1.0)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+import yaml
+
+from camoes.data.phase1_lab import filter_sft_records
+from camoes.data.v10_clean import (
+    ALLOWED_PERMISSIVE_LICENSES,
+    assert_v10_record_compliant,
+    normalize_license,
+)
+
+
+def test_assert_v10_allows_permissive_licenses() -> None:
+    for lic in sorted(ALLOWED_PERMISSIVE_LICENSES):
+        assert_v10_record_compliant({"source": "nvidia/Nemotron-SFT-SWE-v2", "license": lic})
+    assert_v10_record_compliant({"source": "amalia-llm/PT-Culture_Data", "license": "Apache_2.0"})
+    assert_v10_record_compliant({"source": "open-r1/OpenR1-Math-220k", "license": "apache-2.0"})
+    assert_v10_record_compliant({"source": "camoes_self_replay_qwen35", "license": "apache-2.0"})
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        {"source": "amalia-llm/smoltalk2_everyday_conv_pt", "license": "apache-2.0"},
+        {"source": "amalia-llm/amalia-Nemotron-SFT-Math-v3", "license": "apache-2.0"},
+        {"source": "amalia-llm/ptpt-linguistics-if", "license": "apache-2.0"},
+        {"source": "open-r1/OpenR1-Math-220k", "license": "cc-by-sa-4.0"},
+        {"source": "nvidia/Nemotron-SFT-SWE-v2", "license": "gpl-3.0"},
+        {"source": "nvidia/Nemotron-SFT-SWE-v2", "license": ""},
+        {"source": "nvidia/Nemotron-SFT-SWE-v2"},
+    ],
+)
+def test_assert_v10_blocks_non_compliant_records(record: dict[str, str]) -> None:
+    with pytest.raises(ValueError):
+        assert_v10_record_compliant(record)
+
+
+def test_assert_v10_allows_linguistics_only_with_explicit_opt_in_and_permissive_license() -> None:
+    assert_v10_record_compliant(
+        {"source": "amalia-llm/ptpt-linguistics-if", "license": "cc-by-4.0"},
+        allow_confirmed_linguistics_if=True,
+    )
+    with pytest.raises(ValueError):
+        assert_v10_record_compliant(
+            {"source": "amalia-llm/ptpt-linguistics-if", "license": ""},
+            allow_confirmed_linguistics_if=True,
+        )
+
+
+def test_filter_sft_records_preserves_license() -> None:
+    raw = [
+        {
+            "messages": [
+                {"role": "user", "content": "Como chego à estação de comboios?"},
+                {
+                    "role": "assistant",
+                    "content": "Podes apanhar o autocarro na paragem principal e sair junto à estação.",
+                },
+            ],
+            "source": "PT-Culture_Data:v2:Geography:QA",
+            "license": "apache-2.0",
+        }
+    ]
+    cleaned, stats = filter_sft_records(
+        raw,
+        source_name="amalia-llm/PT-Culture_Data",
+        bench_ngrams=set(),
+        max_pt_br_score=0.05,
+    )
+    assert stats.kept == 1
+    assert cleaned[0]["license"] == "apache-2.0"
+    assert cleaned[0]["subsource"] == "PT-Culture_Data:v2:Geography:QA"
+    assert normalize_license("CC_BY_4.0") == "cc-by-4.0"
+
+
+def test_v10_bf16_train_configs_enforce_16bit() -> None:
+    sft_cfg = yaml.safe_load(Path("configs/train/layer1_sft_v10_bf16.yaml").read_text(encoding="utf-8"))
+    dpo_cfg = yaml.safe_load(Path("configs/train/layer2_dpo_v10_bf16.yaml").read_text(encoding="utf-8"))
+    assert sft_cfg["load_in_4bit"] is False
+    assert sft_cfg["max_seq_length"] == 2048
+    assert dpo_cfg["load_in_4bit"] is False
+    assert dpo_cfg["max_seq_length"] == 2048
+    assert dpo_cfg["beta"] == 0.1
+    assert dpo_cfg["rpo_alpha"] == 0.1

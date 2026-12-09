@@ -263,6 +263,8 @@ def filter_sft_records(
         }
         if row.get("source") and row["source"] != source_name:
             record["subsource"] = str(row["source"])
+        if row.get("license"):
+            record["license"] = str(row["license"])
         if row.get("tools"):
             record["tools"] = row["tools"]
         cleaned.append(record)

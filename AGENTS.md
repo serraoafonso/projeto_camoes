@@ -30,14 +30,15 @@ O **Projeto CAMÕES** (*open-source* sob licença `Apache-2.0`) tem dois objetiv
 
 - `src/camoes/detector/` — Detetor determinístico de pt-BR por regras (`rules.py`, `analyzer.py`) e recompensa GRPO (`pt_pt_grpo_reward`). Ignora blocos de código e `<think>`.
 - `src/camoes/eval/` — Placar unificado (`benchmarks.py`, `runner.py`, `extractors.py`, `prompts.py`, `judge.py`).
-- `src/camoes/data/` — Loaders Hugging Face (`loaders.py`, incl. `xstest_ptpt`), laboratório de mistura Fase 1 (`phase1_lab.py`), construtor DPO (`dpo_builder.py`), catálogo de *self-replay* (`self_replay_catalog.py`) e descontaminador de *13-grams* (`decontamination.py`).
+- `src/camoes/data/` — Loaders Hugging Face (`loaders.py`, incl. `xstest_ptpt`), laboratório de mistura Fase 1 (`phase1_lab.py`), carregadores/auditoria `Apache-2.0` limpa para a `v1.0` (`v10_clean.py`), construtor DPO (`dpo_builder.py`), catálogo de *self-replay* (`self_replay_catalog.py`) e descontaminador de *13-grams* (`decontamination.py`).
 - `src/camoes/clients/` — Cliente OpenAI-compatible unificado para Ollama, vLLM e OpenRouter (`llm.py`).
 - `src/camoes/cli.py` — CLI `camoes` (`detect`, `benchmarks`, `eval`, `compare`, `decontaminate`).
 - `configs/models/` — Perfis YAML de inferência dos modelos avaliados.
-- `configs/train/` — Hiperparâmetros versionados de treino (`layer1_sft.yaml`, `layer1_sft_v02_pilot.yaml`, `layer2_dpo.yaml`, `layer2_dpo_v03_pilot.yaml`).
-- `scripts/` — Pipelines executáveis: `build_phase1_datasets.py`, `build_v02_pilot_dataset.py`, `build_v03_dpo_dataset.py`, `generate_self_replay.py`, `generate_multiturn_dpo.py`, `train_layer1_sft.py`, `train_layer2_dpo.py`, `train_layer3_grpo.py`, `eval_adapter_gpu.py`, `verify_unsloth_trl.py`, `ingest_iave_pdf.py`, `export_human_review.py`.
+- `configs/train/` — Hiperparâmetros versionados de treino (`layer1_sft.yaml`, `layer1_sft_v02_pilot.yaml`, `layer1_sft_v10_bf16.yaml`, `layer2_dpo.yaml`, `layer2_dpo_v03_pilot.yaml`, `layer2_dpo_v10_bf16.yaml`).
+- `scripts/` — Pipelines executáveis: `build_phase1_datasets.py`, `build_v02_pilot_dataset.py`, `build_v03_dpo_dataset.py`, `build_v10_sft_dataset.py`, `build_v10_dpo_dataset.py`, `generate_self_replay.py`, `generate_multiturn_dpo.py`, `train_layer1_sft.py`, `train_layer2_dpo.py`, `train_layer3_grpo.py`, `eval_adapter_gpu.py`, `verify_unsloth_trl.py`, `ingest_iave_pdf.py`, `export_human_review.py`.
 - `data/benchmarks/` — Suites locais (`tool_calling_pt/tasks.jsonl`, `iave_2024_2026/`, `tuguesice/`).
-- `docs/` — Documentação viva e relatórios oficiais de cada fase/ciclo (`PHASE0_PLAYBOOK.md`, `PHASE0_INITIAL_RESULTS.md`, `PHASE2_CYCLE1_RESULTS.md`, `PHASE2_CYCLE2_RESULTS.md`, `PHASE2_CYCLE3_RESULTS.md`, ...).
+- `data/seeds/` — Sementes multi-turno (`multiturn_dpo_seeds.jsonl`, `everyday_pt_v10_seeds.jsonl`).
+- `docs/` — Documentação viva, auditoria legal (`DATA_PROVENANCE.md`) e relatórios oficiais de cada fase/ciclo (`PHASE0_PLAYBOOK.md`, `PHASE0_INITIAL_RESULTS.md`, `PHASE2_CYCLE1_RESULTS.md`, `PHASE2_CYCLE2_RESULTS.md`, `PHASE2_CYCLE3_RESULTS.md`, ...).
 - `notebooks/` — Notebook reprodutível para Google Colab GPU (`camoes_colab_gpu.ipynb`).
 - `tests/` — Testes unitários (`pytest`).
 
@@ -63,8 +64,9 @@ Documentação desatualizada num projeto de I&D aberto equivale a trabalho perdi
 
 ## 5. Regras Técnicas Críticas e Armadilhas Conhecidas
 
-### Dados e Descontaminação
-- **Nunca treinar sem descontaminação:** todos os dados de SFT/DPO têm de passar pelo filtro de sobreposição de *13-grams* contra todos os benchmarks do placar (`scripts/build_phase1_datasets.py`).
+### Dados, Licenças (`Apache-2.0` Limpo) e Descontaminação
+- **Política legal `CAMÕES-v1.0` (`docs/DATA_PROVENANCE.md`):** usar apenas fontes permissivas verificadas (`assert_v10_record_compliant()` em `src/camoes/data/v10_clean.py`): `Qwen/Qwen3.5-9B` (`apache-2.0`), `amalia-llm/PT-Culture_Data` (`apache-2.0`), `open-r1/OpenR1-Math-220k` (`apache-2.0`), `nvidia/Nemotron-SFT-SWE-v2` (filtrado linha a linha por `cc-by-4.0`/`apache-2.0`/`mit`/`bsd`) e dados próprios gerados pelo `Qwen3.5-9B` (`apache-2.0`). Excluir `smoltalk2_everyday_conv_pt` (Gemma 3), `amalia-Nemotron-SFT-Math-v3` (`cc-by-sa-4.0`) e `ptpt-linguistics-if` (sem licença no HF Hub, salvo confirmação explícita da equipa AMALIA). Não alterar os scripts piloto antigos (`build_phase1_datasets.py`, `build_v02_pilot_dataset.py`, `build_v03_dpo_dataset.py`).
+- **Nunca treinar sem descontaminação:** todos os dados de SFT/DPO têm de passar pelo filtro de sobreposição de *13-grams* contra todos os benchmarks do placar (`scripts/build_v10_sft_dataset.py`, `scripts/build_v10_dpo_dataset.py`).
 - **Mistura equilibrada obrigatória:** incluir sempre **Replay técnico** (Math/SWE) + ***self-replay* nativo do modelo base** (incluindo *tool-calling* e `<think>`). Na `v0.1`, ter apenas `0,6%` (10 exemplos) de *tool-calling* em `2,93` épocas fez `tool_calling_pt` cair de `100%` → `75%`; na `v0.2`, **`10,7%` (`227` exemplos) + `1,35` épocas a `lr=5e-5`** recuperaram `tool_calling_pt` para **`100%` (`20/20`, `16/16` paragens limpas)** e subiram `p3b3` para **`99,20%`**.
 
 ### Treino (4-bit Piloto vs BF16 Produção)
