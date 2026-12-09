@@ -68,6 +68,40 @@ class FilterStats:
         }
 
 
+def _normalize_tool_calls(raw_tool_calls: Any) -> list[dict[str, Any]]:
+    """Normaliza tool_calls garantindo que `function.arguments` é um `dict` (exigido pelo Jinja do Qwen3.5)."""
+    if not isinstance(raw_tool_calls, list):
+        return []
+    cleaned: list[dict[str, Any]] = []
+    for tc in raw_tool_calls:
+        if not isinstance(tc, dict):
+            continue
+        fn = tc.get("function") if isinstance(tc.get("function"), dict) else tc
+        name = str(fn.get("name") or "").strip()
+        if not name:
+            continue
+        raw_args = fn.get("arguments", {})
+        if isinstance(raw_args, str):
+            try:
+                parsed = json.loads(raw_args) if raw_args.strip() else {}
+            except json.JSONDecodeError:
+                parsed = {}
+            args_dict = parsed if isinstance(parsed, dict) else {}
+        elif isinstance(raw_args, dict):
+            args_dict = raw_args
+        else:
+            args_dict = {}
+
+        entry: dict[str, Any] = {
+            "type": "function",
+            "function": {"name": name, "arguments": args_dict},
+        }
+        if tc.get("id"):
+            entry["id"] = str(tc["id"])
+        cleaned.append(entry)
+    return cleaned
+
+
 def normalize_messages(raw_conv: list[Any]) -> list[dict[str, Any]]:
     """Converte ShareGPT (`from`/`value`), AMALIA (`human`/`gpt`), Nemotron (JSON strings) e tool calls."""
     normalized: list[dict[str, Any]] = []
@@ -86,7 +120,7 @@ def normalize_messages(raw_conv: list[Any]) -> list[dict[str, Any]]:
             continue
 
         content = turn.get("content") if "content" in turn else turn.get("value")
-        tool_calls = turn.get("tool_calls")
+        tool_calls = _normalize_tool_calls(turn.get("tool_calls"))
 
         if role == "assistant" and tool_calls:
             msg: dict[str, Any] = {
@@ -108,6 +142,33 @@ def normalize_messages(raw_conv: list[Any]) -> list[dict[str, Any]]:
         normalized.append(msg)
 
     return normalized
+
+
+def prepare_chat_template_inputs(
+    record: dict[str, Any],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]] | None]:
+    """Prepara `(messages, tools)` limpos em Python puro para `tokenizer.apply_chat_template`.
+
+    Evita falhas do PyArrow/Datasets ao misturar exemplos com e sem `tool_calls`, preservando
+    integralmente `<tools>`, `<tool_call>`, `<tool_response>` e `<think>`.
+    """
+    raw_conv = record.get("messages") or record.get("conversations") or []
+    messages = normalize_messages(raw_conv)
+    raw_tools = record.get("tools")
+    tools = raw_tools if isinstance(raw_tools, list) and len(raw_tools) > 0 else None
+    return messages, tools
+
+
+def render_sft_example(record: dict[str, Any], tokenizer: Any) -> str:
+    """Renderiza um registo SFT com o chat template nativo do modelo base."""
+    messages, tools = prepare_chat_template_inputs(record)
+    kwargs: dict[str, Any] = {
+        "tokenize": False,
+        "add_generation_prompt": False,
+    }
+    if tools is not None:
+        kwargs["tools"] = tools
+    return str(tokenizer.apply_chat_template(messages, **kwargs))
 
 
 def build_benchmark_ngram_index(n: int = 13) -> set[tuple[str, ...]]:
@@ -200,6 +261,8 @@ def filter_sft_records(
             "source": source_name,
             "pt_br_score": round(br_score, 4),
         }
+        if row.get("source") and row["source"] != source_name:
+            record["subsource"] = str(row["source"])
         if row.get("tools"):
             record["tools"] = row["tools"]
         cleaned.append(record)

@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Fase 2 — Camada 1: Ajuste leve SFT / BF16 LoRA (Unsloth + TRL).
+"""Fase 2 — Camada 1: Ajuste leve SFT / LoRA (Unsloth + TRL).
 
 Características:
-- Preserva integralmente o chat template nativo e o modo thinking do modelo base.
+- Preserva integralmente o chat template nativo, `<think>` e `<tool_call>` XML do modelo base.
+- Renderiza os prompts em Python puro antes de `Dataset.from_list` (evita erros de schema Arrow
+  quando coexistem exemplos com e sem `tool_calls`/`tools`).
 - Suporta push frequente de checkpoints para o Hugging Face Hub (resiliência no Colab).
 - Suporta `--colab-unassign` para desligar a GPU automaticamente no final.
 """
@@ -11,13 +13,17 @@ from __future__ import annotations
 
 import argparse
 import json
+import time
+from collections import Counter
 from pathlib import Path
 
 import yaml
 
+from camoes.data.phase1_lab import render_sft_example
+
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Camada 1 — SFT BF16 LoRA (CAMÕES)")
+    parser = argparse.ArgumentParser(description="Camada 1 — SFT LoRA (CAMÕES)")
     parser.add_argument("--config", type=Path, default=Path("configs/train/layer1_sft.yaml"))
     parser.add_argument("--dataset", type=Path, default=Path("data/phase1/camoes_sft_clean.jsonl"))
     parser.add_argument("--output-dir", type=Path, default=Path("outputs/layer1_sft"))
@@ -79,50 +85,109 @@ def main() -> int:
             use_gradient_checkpointing="unsloth",
         )
 
-        def to_text(ex: dict[str, object]) -> dict[str, str]:
-            # Preserva exatamente o chat template, tokens <think> e ferramentas nativas do modelo base
-            kwargs: dict[str, object] = {
-                "tokenize": False,
-                "add_generation_prompt": False,
-            }
-            if ex.get("tools"):
-                kwargs["tools"] = ex["tools"]
-            return {"text": tokenizer.apply_chat_template(ex["messages"], **kwargs)}
+        # Renderiza em Python puro ANTES de Dataset.from_list para preservar `tools` e `tool_calls`
+        rendered_rows: list[dict[str, str]] = []
+        skipped = 0
+        tool_call_rendered = 0
+        composition: Counter[str] = Counter()
+        for row in rows:
+            try:
+                text = render_sft_example(row, tokenizer)
+            except Exception as exc:  # noqa: BLE001
+                skipped += 1
+                print(f"[AVISO] Exemplo ignorado ao renderizar chat_template: {exc}")
+                continue
+            rendered_rows.append({"text": text})
+            if "<tool_call>" in text:
+                tool_call_rendered += 1
+            src_key = str(row.get("subsource") or row.get("source") or "unknown")
+            composition[src_key] += 1
 
-        ds = Dataset.from_list(rows).map(to_text, remove_columns=list(rows[0].keys()))
+        if not rendered_rows:
+            raise RuntimeError("Nenhum exemplo renderizado com sucesso.")
+
+        print(
+            f"Dataset pronto: {len(rendered_rows)} exemplos renderizados "
+            f"(com <tool_call>={tool_call_rendered}, ignorados={skipped})"
+        )
+        ds = Dataset.from_list(rendered_rows)
+
+        sft_kwargs: dict[str, object] = {
+            "output_dir": str(args.output_dir),
+            "dataset_text_field": "text",
+            "max_length": int(cfg["max_seq_length"]),
+            "packing": bool(cfg.get("packing", False)),
+            "num_train_epochs": float(cfg["num_train_epochs"]),
+            "per_device_train_batch_size": int(cfg["per_device_train_batch_size"]),
+            "gradient_accumulation_steps": int(cfg["gradient_accumulation_steps"]),
+            "learning_rate": float(cfg["learning_rate"]),
+            "lr_scheduler_type": str(cfg.get("lr_scheduler_type", "cosine")),
+            "warmup_ratio": float(cfg.get("warmup_ratio", 0.05)),
+            "weight_decay": float(cfg.get("weight_decay", 0.01)),
+            "bf16": bf16_ok,
+            "fp16": not bf16_ok,
+            "logging_steps": int(cfg.get("logging_steps", 10)),
+            "save_strategy": "steps",
+            "save_steps": int(cfg.get("save_steps", 100)),
+            "save_total_limit": 3,
+            "seed": int(cfg.get("seed", 42)),
+            "push_to_hub": bool(args.hf_repo_id),
+            "hub_model_id": args.hf_repo_id,
+            "hub_strategy": "every_save",
+            "report_to": "none",
+        }
+        if cfg.get("max_steps") is not None:
+            sft_kwargs["max_steps"] = int(cfg["max_steps"])
 
         trainer = SFTTrainer(
             model=model,
             processing_class=tokenizer,
             train_dataset=ds,
-            args=SFTConfig(
-                output_dir=str(args.output_dir),
-                dataset_text_field="text",
-                max_length=int(cfg["max_seq_length"]),
-                packing=bool(cfg.get("packing", False)),
-                num_train_epochs=float(cfg["num_train_epochs"]),
-                per_device_train_batch_size=int(cfg["per_device_train_batch_size"]),
-                gradient_accumulation_steps=int(cfg["gradient_accumulation_steps"]),
-                learning_rate=float(cfg["learning_rate"]),
-                lr_scheduler_type=str(cfg.get("lr_scheduler_type", "cosine")),
-                warmup_ratio=float(cfg.get("warmup_ratio", 0.05)),
-                weight_decay=float(cfg.get("weight_decay", 0.01)),
-                bf16=bf16_ok,
-                fp16=not bf16_ok,
-                logging_steps=int(cfg.get("logging_steps", 10)),
-                save_strategy="steps",
-                save_steps=int(cfg.get("save_steps", 100)),
-                save_total_limit=3,
-                push_to_hub=bool(args.hf_repo_id),
-                hub_model_id=args.hf_repo_id,
-                hub_strategy="every_save",
-                report_to="none",
-            ),
+            args=SFTConfig(**sft_kwargs),
         )
 
-        trainer.train()
-        model.save_pretrained(str(args.output_dir / "final_adapter"))
-        tokenizer.save_pretrained(str(args.output_dir / "final_adapter"))
+        t0 = time.time()
+        train_result = trainer.train()
+        elapsed_s = round(time.time() - t0, 2)
+        peak_vram_gb = (
+            round(torch.cuda.max_memory_allocated() / (1024**3), 2)
+            if torch.cuda.is_available()
+            else 0.0
+        )
+
+        adapter_dir = args.output_dir / "final_adapter"
+        model.save_pretrained(str(adapter_dir))
+        tokenizer.save_pretrained(str(adapter_dir))
+
+        summary = {
+            "config": str(args.config),
+            "dataset": str(args.dataset),
+            "base_model": cfg["base_model"],
+            "load_in_4bit": load_in_4bit,
+            "dataset_examples": len(rendered_rows),
+            "tool_call_examples_rendered": tool_call_rendered,
+            "skipped_examples": skipped,
+            "composition": dict(composition),
+            "packing": bool(cfg.get("packing", False)),
+            "max_seq_length": int(cfg["max_seq_length"]),
+            "num_train_epochs": float(cfg["num_train_epochs"]),
+            "max_steps": cfg.get("max_steps"),
+            "global_step": int(getattr(train_result, "global_step", 0)),
+            "effective_batch_size": int(cfg["per_device_train_batch_size"])
+            * int(cfg["gradient_accumulation_steps"]),
+            "learning_rate": float(cfg["learning_rate"]),
+            "train_loss": round(float(getattr(train_result, "training_loss", 0.0)), 4),
+            "peak_vram_gb": peak_vram_gb,
+            "elapsed_s": elapsed_s,
+            "adapter_dir": str(adapter_dir),
+        }
+        args.output_dir.mkdir(parents=True, exist_ok=True)
+        (args.output_dir / "train_summary.json").write_text(
+            json.dumps(summary, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        print(json.dumps(summary, ensure_ascii=False, indent=2))
+
         if args.hf_repo_id:
             model.push_to_hub(args.hf_repo_id)
             tokenizer.push_to_hub(args.hf_repo_id)

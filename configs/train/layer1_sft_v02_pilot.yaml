@@ -1,0 +1,30 @@
+# Ciclo Piloto 2 (CAMÕES-v0.2-SFT) — validação de receita em 4-bit QLoRA (L4)
+# Corrige a regressão de tool_calling_pt da v0.1:
+# - ~200+ exemplos de self-replay de tool-calling (~10% do lote piloto)
+# - <tool_call> XML e <tools> preservados integralmente no chat_template
+# - 1,35 épocas + lr conservador (5e-5) para evitar enviesamento para texto corrido
+base_model: "Qwen/Qwen3.5-9B"
+max_seq_length: 1536
+load_in_4bit: true
+lora_r: 16
+lora_alpha: 16
+lora_dropout: 0.0
+target_modules:
+  - q_proj
+  - k_proj
+  - v_proj
+  - o_proj
+  - gate_proj
+  - up_proj
+  - down_proj
+num_train_epochs: 1.35
+per_device_train_batch_size: 2
+gradient_accumulation_steps: 4
+learning_rate: 5.0e-5
+lr_scheduler_type: "cosine"
+warmup_ratio: 0.10
+weight_decay: 0.01
+logging_steps: 10
+save_steps: 50
+packing: true
+seed: 42

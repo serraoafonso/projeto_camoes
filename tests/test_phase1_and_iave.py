@@ -4,7 +4,13 @@ import importlib.util
 from pathlib import Path
 
 from camoes.data.decontamination import extract_ngrams
-from camoes.data.phase1_lab import filter_sft_records, mix_with_replay, normalize_messages
+from camoes.data.phase1_lab import (
+    filter_sft_records,
+    mix_with_replay,
+    normalize_messages,
+    prepare_chat_template_inputs,
+)
+from camoes.data.self_replay_catalog import DOMAIN_TOOLS, build_tool_replay_scenarios
 
 
 def test_normalize_messages_handles_sharegpt_and_amalia() -> None:
@@ -136,3 +142,116 @@ def test_iave_parser_rejects_pre_2024_and_parses_mcq() -> None:
     assert len(items) == 1
     assert items[0]["answer"] == 1
     assert items[0]["year"] == 2025
+
+
+def test_prepare_chat_template_inputs_normalizes_tool_arguments_to_dict() -> None:
+    record = {
+        "tools": DOMAIN_TOOLS["armazem"][:1],
+        "messages": [
+            {"role": "system", "content": "Responde em pt-PT."},
+            {"role": "user", "content": "Qual é o stock do SKU-1 em Setúbal?"},
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "call_1",
+                        "type": "function",
+                        "function": {
+                            "name": "consultar_stock_armazem",
+                            "arguments": '{"sku": "SKU-1", "armazem": "Setúbal"}',
+                        },
+                    }
+                ],
+            },
+            {
+                "role": "tool",
+                "tool_call_id": "call_1",
+                "name": "consultar_stock_armazem",
+                "content": '{"unidades": 12}',
+            },
+            {"role": "assistant", "content": "Existem 12 unidades disponíveis em Setúbal."},
+        ],
+    }
+    messages, tools = prepare_chat_template_inputs(record)
+    assert tools is not None and len(tools) == 1
+    args = messages[2]["tool_calls"][0]["function"]["arguments"]
+    assert isinstance(args, dict)
+    assert args == {"sku": "SKU-1", "armazem": "Setúbal"}
+
+    # Verifica renderização real com o chat_template.jinja do Qwen3.5 se presente localmente
+    tpl_path = Path("outputs/camoes_v01_sft_l4/final_adapter/chat_template.jinja")
+    if tpl_path.exists():
+        import json
+        from jinja2 import Environment
+
+        env = Environment()
+        env.filters["tojson"] = lambda v: json.dumps(v, ensure_ascii=False)
+        rendered = env.from_string(tpl_path.read_text(encoding="utf-8")).render(
+            messages=messages,
+            tools=tools,
+            add_generation_prompt=False,
+        )
+        assert "<tools>" in rendered
+        assert "<tool_call>\n<function=consultar_stock_armazem>" in rendered
+        assert "<parameter=sku>\nSKU-1\n</parameter>" in rendered
+        assert "</tool_call><|im_end|>" in rendered
+        assert "<tool_response>" in rendered
+
+
+def test_self_replay_catalog_is_large_and_disjoint_from_eval() -> None:
+    import json
+
+    scenarios = build_tool_replay_scenarios()
+    assert len(scenarios) >= 200
+    modes = {s["mode"] for s in scenarios}
+    assert modes == {"call_only", "full_loop", "no_tool"}
+
+    sr_tool_names = {t["function"]["name"] for tl in DOMAIN_TOOLS.values() for t in tl}
+    eval_path = Path("data/benchmarks/tool_calling_pt/tasks.jsonl")
+    eval_tool_names = {
+        t["function"]["name"]
+        for line in eval_path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+        for t in json.loads(line)["tools"]
+    }
+    assert sr_tool_names.isdisjoint(eval_tool_names)
+
+
+def test_parse_qwen35_tool_calls_xml_and_types() -> None:
+    spec = importlib.util.spec_from_file_location("eval_adapter_gpu", Path("scripts/eval_adapter_gpu.py"))
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": "farmacias_servico",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "concelho": {"type": "string"},
+                        "apenas_abertas": {"type": "boolean"},
+                        "limite": {"type": "integer"},
+                    },
+                },
+            },
+        }
+    ]
+    raw = (
+        "<tool_call>\n"
+        "<function=farmacias_servico>\n"
+        "<parameter=concelho>\nBraga\n</parameter>\n"
+        "<parameter=apenas_abertas>\ntrue\n</parameter>\n"
+        "<parameter=limite>\n5\n</parameter>\n"
+        "</function>\n"
+        "</tool_call>"
+    )
+    calls, visible = mod.parse_qwen35_tool_calls(raw, tools=tools)
+    assert len(calls) == 1
+    assert calls[0].name == "farmacias_servico"
+    assert calls[0].parse_error is None
+    assert calls[0].arguments == {"concelho": "Braga", "apenas_abertas": True, "limite": 5}
+    assert visible == ""

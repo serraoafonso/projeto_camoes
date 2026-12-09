@@ -1,0 +1,398 @@
+#!/usr/bin/env python3
+"""Avaliação reprodutível de adaptadores LoRA em GPU (Unsloth / Transformers).
+
+Reutiliza exatamente os mesmos prompts, extratores, detetor e funções de avaliação de
+`camoes.eval.benchmarks`, garantindo comparabilidade 100% justa (`adapter OFF` vs `adapter ON`)
+e gravação incremental de `scoreboard.json` + traces completos em JSONL (Regras 1, 2 e 4).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import time
+from pathlib import Path
+from typing import Any
+
+from camoes.clients.llm import LLMResponse, ModelConfig, ToolCallRecord, split_thinking
+from camoes.detector import analyze_text
+from camoes.eval.benchmarks import (
+    eval_alba_mcq,
+    eval_cultura_viva,
+    eval_math_500_pt,
+    eval_p3b3,
+    eval_pt_c,
+    eval_pt_exams,
+    eval_tool_calling_pt,
+)
+from camoes.eval.prompts import DEFAULT_PT_PT_SYSTEM_PROMPT
+
+_TOOL_CALL_BLOCK_RE = re.compile(r"<tool_call>([\s\S]*?)</tool_call>", re.IGNORECASE)
+_FUNCTION_RE = re.compile(r"<function=([^>\s]+)>([\s\S]*?)</function>", re.IGNORECASE)
+_PARAM_RE = re.compile(r"<parameter=([^>\s]+)>([\s\S]*?)</parameter>", re.IGNORECASE)
+
+
+def _coerce_param_value(raw_val: str, schema_type: str | None = None) -> Any:
+    val = raw_val.strip()
+    if schema_type == "boolean":
+        low = val.lower()
+        if low in {"true", "1", "sim"}:
+            return True
+        if low in {"false", "0", "nao", "não"}:
+            return False
+    if schema_type == "integer":
+        try:
+            return int(val)
+        except ValueError:
+            pass
+    if schema_type == "number":
+        try:
+            return float(val) if ("." in val or "e" in val.lower()) else int(val)
+        except ValueError:
+            pass
+    if schema_type in {"array", "object"}:
+        try:
+            return json.loads(val)
+        except json.JSONDecodeError:
+            return val
+    if schema_type == "string":
+        return val
+
+    # Sem tipo explícito: inferir bool / número / JSON com cuidado
+    low = val.lower()
+    if low == "true":
+        return True
+    if low == "false":
+        return False
+    if re.fullmatch(r"-?\d+", val) and not (len(val) > 1 and val.startswith("0")):
+        return int(val)
+    if re.fullmatch(r"-?\d+\.\d+", val):
+        return float(val)
+    if (val.startswith("{") and val.endswith("}")) or (val.startswith("[") and val.endswith("]")):
+        try:
+            return json.loads(val)
+        except json.JSONDecodeError:
+            pass
+    return val
+
+
+def parse_qwen35_tool_calls(
+    text: str,
+    tools: list[dict[str, Any]] | None = None,
+) -> tuple[list[ToolCallRecord], str]:
+    """Extrai chamadas XML `<tool_call><function=...><parameter=...>...</tool_call>` do Qwen3.5."""
+    schema_by_fn: dict[str, dict[str, str]] = {}
+    for t in tools or []:
+        fn = t.get("function") or {}
+        name = fn.get("name")
+        props = (fn.get("parameters") or {}).get("properties") or {}
+        if name:
+            schema_by_fn[name] = {k: str(v.get("type", "")) for k, v in props.items() if isinstance(v, dict)}
+
+    records: list[ToolCallRecord] = []
+    for block in _TOOL_CALL_BLOCK_RE.findall(text):
+        fn_match = _FUNCTION_RE.search(block)
+        if not fn_match:
+            # Fallback para JSON dentro de <tool_call>...</tool_call>
+            try:
+                obj = json.loads(block.strip())
+                if isinstance(obj, dict) and obj.get("name"):
+                    args = obj.get("arguments", {})
+                    if isinstance(args, str):
+                        args = json.loads(args)
+                    records.append(
+                        ToolCallRecord(
+                            name=str(obj["name"]),
+                            arguments=args if isinstance(args, dict) else {},
+                            raw_arguments=json.dumps(args, ensure_ascii=False),
+                            parse_error=None,
+                        )
+                    )
+                    continue
+            except json.JSONDecodeError:
+                pass
+            records.append(ToolCallRecord(name="", arguments={}, raw_arguments=block, parse_error="invalid_tool_call_xml"))
+            continue
+
+        fn_name = fn_match.group(1).strip()
+        fn_body = fn_match.group(2)
+        param_types = schema_by_fn.get(fn_name, {})
+        args_dict: dict[str, Any] = {}
+        for p_name, p_val in _PARAM_RE.findall(fn_body):
+            key = p_name.strip()
+            args_dict[key] = _coerce_param_value(p_val, param_types.get(key))
+
+        records.append(
+            ToolCallRecord(
+                name=fn_name,
+                arguments=args_dict,
+                raw_arguments=json.dumps(args_dict, ensure_ascii=False),
+                parse_error=None,
+            )
+        )
+
+    visible = _TOOL_CALL_BLOCK_RE.sub("", text).strip()
+    return records, visible
+
+
+class LocalHFClient:
+    """Cliente compatível com `camoes.eval.benchmarks` sobre um modelo HF/Unsloth carregado em GPU."""
+
+    def __init__(
+        self,
+        model: Any,
+        tokenizer: Any,
+        *,
+        name: str,
+        enable_thinking: bool = False,
+        max_tokens: int = 256,
+    ) -> None:
+        self.model = model
+        self.tokenizer = tokenizer
+        self.enable_thinking = enable_thinking
+        self.config = ModelConfig(
+            name=name,
+            model=name,
+            max_tokens=max_tokens,
+            temperature=0.0,
+            supports_tools=True,
+        )
+
+    def chat(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+        tools: list[dict[str, Any]] | None = None,
+        tool_choice: str | dict[str, Any] | None = None,
+    ) -> LLMResponse:
+        import torch
+
+        del tool_choice
+        max_new = self.config.max_tokens if max_tokens is None else max_tokens
+        temp = self.config.temperature if temperature is None else temperature
+
+        tpl_kwargs: dict[str, Any] = {
+            "tokenize": False,
+            "add_generation_prompt": True,
+            "enable_thinking": self.enable_thinking,
+        }
+        if tools:
+            tpl_kwargs["tools"] = tools
+
+        prompt_text = self.tokenizer.apply_chat_template(messages, **tpl_kwargs)
+        inputs = self.tokenizer([prompt_text], return_tensors="pt").to(self.model.device)
+        prompt_len = int(inputs["input_ids"].shape[1])
+
+        gen_kwargs: dict[str, Any] = {
+            "max_new_tokens": int(max_new),
+            "do_sample": temp > 0.0,
+            "eos_token_id": self.tokenizer.eos_token_id,
+            "pad_token_id": self.tokenizer.pad_token_id or self.tokenizer.eos_token_id,
+        }
+        if temp > 0.0:
+            gen_kwargs["temperature"] = float(temp)
+
+        t0 = time.perf_counter()
+        with torch.no_grad():
+            outputs = self.model.generate(**inputs, **gen_kwargs)
+        latency = time.perf_counter() - t0
+
+        gen_ids = outputs[0][prompt_len:]
+        raw_text = self.tokenizer.decode(gen_ids, skip_special_tokens=True)
+
+        if self.enable_thinking:
+            if "</think>" in raw_text:
+                reasoning_part, visible_part = raw_text.split("</think>", 1)
+                reasoning = reasoning_part.replace("<think>", "").strip()
+                visible = visible_part.strip()
+            else:
+                reasoning = raw_text.replace("<think>", "").strip()
+                visible = ""
+        else:
+            visible, reasoning = split_thinking(raw_text)
+
+        parsed_tools: list[ToolCallRecord] = []
+        if tools and "<tool_call>" in visible:
+            parsed_tools, visible = parse_qwen35_tool_calls(visible, tools=tools)
+
+        return LLMResponse(
+            content=visible,
+            raw_content=raw_text,
+            reasoning_content=reasoning,
+            tool_calls=parsed_tools,
+            prompt_tokens=prompt_len,
+            completion_tokens=int(len(gen_ids)),
+            latency_s=latency,
+            model=self.config.name,
+        )
+
+
+def _save_traces(path: Path, traces: list[dict[str, Any]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8") as fh:
+        for row in traces:
+            fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+
+def _run_thinking_sanity(model: Any, tokenizer: Any, label: str) -> list[dict[str, Any]]:
+    client = LocalHFClient(model, tokenizer, name=f"{label} (thinking)", enable_thinking=True, max_tokens=1536)
+    prompts = [
+        (
+            "think_1",
+            "Um comboio parte de Lisboa às 09:15 a 120 km/h para uma cidade a 180 km de distância. A que horas chega? Responde em Português Europeu.",
+        ),
+        (
+            "think_2",
+            "Se 3 máquinas produzem 3 peças em 3 minutos, quanto tempo demoram 100 máquinas a produzir 100 peças? Explica brevemente em Português Europeu.",
+        ),
+    ]
+    out: list[dict[str, Any]] = []
+    for pid, q in prompts:
+        resp = client.chat(
+            messages=[
+                {"role": "system", "content": DEFAULT_PT_PT_SYSTEM_PROMPT},
+                {"role": "user", "content": q},
+            ],
+            temperature=0.0,
+            max_tokens=1536,
+        )
+        closed = "</think>" in resp.raw_content
+        det = analyze_text(resp.content) if resp.content else None
+        out.append(
+            {
+                "id": pid,
+                "closed_think_tag": closed,
+                "reasoning_chars": len(resp.reasoning_content or ""),
+                "visible_chars": len(resp.content),
+                "pt_br_score": round(det.pt_br_score, 4) if det else None,
+                "visible": resp.content,
+                "latency_s": round(resp.latency_s, 3),
+            }
+        )
+    return out
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Avaliação GPU justa (adapter OFF vs adapter ON)")
+    parser.add_argument("--adapter-dir", type=Path, required=True)
+    parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument("--label", type=str, default="CAMOES-v0.2-SFT")
+    parser.add_argument("--max-seq-length", type=int, default=2048)
+    parser.add_argument("--load-in-4bit", action="store_true")
+    parser.add_argument("--eval-base-tools", action="store_true", help="Correr tool_calling_pt também com adapter OFF.")
+    parser.add_argument("--n-mcq", type=int, default=30, help="Amostra para pt_exams, alba_mcq e cultura_viva.")
+    parser.add_argument("--n-p3b3", type=int, default=15, help="Amostra para p3b3.")
+    parser.add_argument("--n-math", type=int, default=10, help="Amostra para math_500_pt.")
+    return parser.parse_args()
+
+
+def main() -> int:
+    args = parse_args()
+    import torch
+    from unsloth import FastLanguageModel  # type: ignore[import-not-found]
+
+    bf16_ok = torch.cuda.is_available() and torch.cuda.is_bf16_supported()
+    vram_gb = (
+        torch.cuda.get_device_properties(0).total_memory / (1024**3)
+        if torch.cuda.is_available()
+        else 0.0
+    )
+    load_in_4bit = bool(args.load_in_4bit) or (vram_gb < 32.0)
+
+    model, tokenizer = FastLanguageModel.from_pretrained(
+        model_name=str(args.adapter_dir),
+        max_seq_length=args.max_seq_length,
+        dtype=torch.bfloat16 if bf16_ok else None,
+        load_in_4bit=load_in_4bit,
+    )
+    FastLanguageModel.for_inference(model)
+
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    traces_dir = args.output_dir / "traces"
+    scoreboard: dict[str, Any] = {
+        "label": args.label,
+        "adapter_dir": str(args.adapter_dir),
+        "load_in_4bit": load_in_4bit,
+        "benchmarks": {},
+    }
+
+    def flush_scoreboard() -> None:
+        (args.output_dir / "scoreboard.json").write_text(
+            json.dumps(scoreboard, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+
+    # 1. Comparação justa de tool_calling_pt (20/20): adapter OFF vs adapter ON
+    if args.eval_base_tools:
+        print("==> [Base adapter OFF] tool_calling_pt (20/20)...")
+        with model.disable_adapter():
+            base_tc_client = LocalHFClient(model, tokenizer, name="Qwen3.5-9B Base (adapter OFF)", max_tokens=384)
+            res_base_tc = eval_tool_calling_pt(base_tc_client, limit=None)
+        scoreboard["base_tool_calling_pt"] = res_base_tc.summary_dict()
+        _save_traces(traces_dir / "tool_calling_pt_base.jsonl", res_base_tc.traces)
+        flush_scoreboard()
+        print("    Base tool_calling_pt:", res_base_tc.metrics)
+
+    print(f"==> [{args.label}] tool_calling_pt (20/20)...")
+    tc_client = LocalHFClient(model, tokenizer, name=args.label, max_tokens=384)
+    res_tc = eval_tool_calling_pt(tc_client, limit=None)
+    # Contar quantas chamadas pararam limpas sem alucinar <tool_response>
+    clean_stop = sum(
+        1
+        for tr in res_tc.traces
+        if tr.get("expected_tool") is not None and "<tool_response>" not in (tr.get("response") or "")
+    )
+    res_tc.metrics["clean_stop_without_hallucinated_tool_response"] = clean_stop
+    scoreboard["benchmarks"]["tool_calling_pt"] = res_tc.summary_dict()
+    _save_traces(traces_dir / "tool_calling_pt.jsonl", res_tc.traces)
+    flush_scoreboard()
+    print("    CAMÕES tool_calling_pt:", res_tc.metrics)
+
+    # 2. Suite pt-PT (MCQ max_new_tokens=256, P3B3 max_new_tokens=320)
+    mcq_client = LocalHFClient(model, tokenizer, name=args.label, max_tokens=256)
+    for bname, fn, lim in [
+        ("pt_c", eval_pt_c, None),
+        ("pt_exams", eval_pt_exams, args.n_mcq),
+        ("alba_mcq", eval_alba_mcq, args.n_mcq),
+        ("cultura_viva", eval_cultura_viva, args.n_mcq),
+    ]:
+        print(f"==> [{args.label}] {bname} (limit={lim})...")
+        res = fn(mcq_client, limit=lim)
+        scoreboard["benchmarks"][bname] = res.summary_dict()
+        _save_traces(traces_dir / f"{bname}.jsonl", res.traces)
+        flush_scoreboard()
+        print(f"    {bname}:", res.metrics)
+
+    print(f"==> [{args.label}] p3b3 (limit={args.n_p3b3})...")
+    p3_client = LocalHFClient(model, tokenizer, name=args.label, max_tokens=320)
+    res_p3 = eval_p3b3(p3_client, limit=args.n_p3b3)
+    scoreboard["benchmarks"]["p3b3"] = res_p3.summary_dict()
+    _save_traces(traces_dir / "p3b3.jsonl", res_p3.traces)
+    flush_scoreboard()
+    print("    p3b3:", res_p3.metrics)
+
+    # 3. Regra 2 — Matemática (max_new_tokens=1536) + Thinking sanity
+    print(f"==> [{args.label}] math_500_pt (limit={args.n_math})...")
+    math_client = LocalHFClient(model, tokenizer, name=args.label, max_tokens=1536)
+    res_math = eval_math_500_pt(math_client, limit=args.n_math)
+    scoreboard["benchmarks"]["math_500_pt"] = res_math.summary_dict()
+    _save_traces(traces_dir / "math_500_pt.jsonl", res_math.traces)
+    flush_scoreboard()
+    print("    math_500_pt:", res_math.metrics)
+
+    print(f"==> [{args.label}] thinking_sanity (n=2, max_new_tokens=1536)...")
+    think_traces = _run_thinking_sanity(model, tokenizer, args.label)
+    scoreboard["thinking_sanity"] = think_traces
+    _save_traces(traces_dir / "thinking_sanity.jsonl", think_traces)
+    flush_scoreboard()
+
+    print("\n=== SCOREBOARD FINAL ===")
+    print(json.dumps(scoreboard, ensure_ascii=False, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
