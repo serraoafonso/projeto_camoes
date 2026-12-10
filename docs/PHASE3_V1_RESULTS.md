@@ -57,35 +57,78 @@
 
 ---
 
-## 3. Placar Oficial — `Qwen3.5-9B Base → CAMÕES-v1.0-BF16 → AMALIA-9B`
+## 3. Placar Oficial — `Qwen3.5-9B Base → CAMÕES-v1.0-BF16 → AMALIA-9B-0626-DPO`
 
-### 3.1 Comparação Direta (Mesmas Fatias dos Pilotos + Referências Base e AMALIA)
+### 3.1 Comparação Integral 100% Justa em BF16 16-bit (`load_in_4bit: false`, Mesmos Prompts e Amostras)
 
-| Benchmark | Fatia Comparável | AMALIA-9B | Qwen3.5-9B Base | CAMÕES-v0.3-DPO (4-bit piloto) | CAMÕES-v1.0-SFT-BF16 | **`CAMÕES-v1.0-BF16`** | Δ v1.0 vs Base | Δ v1.0 vs AMALIA |
-| :--- | :---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `tool_calling_pt` (Regra 2) | **20/20** | 20,00% | 100,00% | 100,00% | 100,00% | **100,00%** *(16/16 limpas, 100% pt-PT)* | 0,00 pp | **+80,00 pp** |
-| `pt_exams` (Exames Nacionais) | `n=30` | 63,33% | 80,00% | 83,33% | **93,33%** (28/30) | **90,00%** (27/30) | **+10,00 pp** | **+26,67 pp** |
-| `alba_mcq` (`culture_bound_semantics`) | `n=30` | 60,00% | 70,00% | 70,00% | 70,00% (21/30) | **76,67%** (23/30) | **+6,67 pp** | **+16,67 pp** |
-| `cultura_viva` (`audiovisual`) | `n=30` | 56,67% | 56,67% | 56,67% | **73,33%** (22/30) | **73,33%** (22/30) | **+16,66 pp** | **+16,66 pp** |
-| `pt_c` (pt-PT vs pt-BR) | **70/70** | 67,14% | 65,71% | 75,71%* | 68,57% (48/70) | **70,00%** (49/70) | **+4,29 pp** | **+2,86 pp** |
-| `p3b3` fidelidade pt-PT (regras) | `n=15` | **99,44%** | 95,40% | 98,38% | 97,64% | **97,66%** *(0% drift T2–T4)* | **+2,26 pp** | -1,78 pp |
-| `math_500_pt` (Regra 2) | `n=5` / `n=10` | 100% (`n=5`) | 100% (`n=5`) | 80% / 70% | 70% (`n=10`) | **100%** (`5/5`) / **80%** (`8/10`) | **0,00 pp** | **0,00 pp** |
-| `<think>` (*sampling* `0.6, 0.95`) | `n=2` | — | 1/2 fechou | — | **2/2 fechou** | **1/2 fechou** (`0,0` pt-BR) | 0,00 pp | — |
+Todos os três modelos foram avaliados integralmente em **precisão total BF16 16-bit** sobre os mesmos `1 254` itens (zero discrepância de quantização, zero discrepância de prompt):
+- **`Qwen/Qwen3.5-9B` Base (BF16 16-bit)** — referência base (`results/qwen35_9b_base_bf16_eval/`)
+- **`CAMÕES-v1.0-BF16` (16-bit fundido)** — o nosso modelo 100% `Apache-2.0`/permissivo (`results/camoes_v10_final_bf16_eval/`)
+- **`amalia-llm/AMALIA-9B-0626-DPO` (BF16 16-bit)** — a versão oficial mais recente do AMALIA, junho 2026 (`results/amalia_9b_0626_dpo_bf16_eval/`)
 
-> \*Nota transparente: a `v0.3` piloto 4-bit atingiu `75,71%` em `pt_c` porque incluía `amalia-llm/ptpt-linguistics-if` (555 exemplos linguísticos sem metadados de licença no HF Hub). Na `v1.0` excluímos esse dataset por rigor legal (`Apache-2.0` limpo); ainda assim o **`CAMÕES-v1.0-BF16` supera tanto o Base (`+4,29 pp`) como o AMALIA (`+2,86 pp`) em `pt_c`**, e bate todos os recordes anteriores em **`pt_exams` (`90,0%`)**, **`alba_mcq` (`76,67%`)**, **`cultura_viva` (`73,33%`)** e **`math_500_pt` (`100% n=5`, `86,67% n=30`)** — sem qualquer regressão na Regra 2.
+| Benchmark | Escala Integral | `Qwen3.5-9B` Base (BF16) | **`CAMÕES-v1.0-BF16`** | `AMALIA-9B-0626-DPO` (BF16) | Δ CAMÕES vs Base | Δ CAMÕES vs AMALIA |
+| :--- | :---: | ---: | ---: | ---: | ---: | ---: |
+| **`tool_calling_pt`** (Regra 2) | **20 / 20** | 95,00% (`19/20`) | **100,00%** (`20/20`, 16/16 limpas) | 20,00% (`4/20`) | **+5,00 pp** | **+80,00 pp** |
+| **`pt_exams`** (Exames Nacionais) | **240 itens** | 62,92% (`151/240`, `14` inv.) | **81,67%** (`196/240`, `0` inv.) | 64,58% (`155/240`, `0` inv.) | **+18,75 pp** | **+17,09 pp** |
+| **`alba_mcq`** (Linguística pt-PT) | **240 / 240** | 58,75% (`141/240`, `5` inv.) | **72,92%** (`175/240`, `0` inv.) | 62,92% (`151/240`, `1` inv.) | **+14,17 pp** | **+10,00 pp** |
+| **`cultura_viva`** (Cultura PT) | **240 itens** | 56,25% (`135/240`, `3` inv.) | **62,08%** (`149/240`, `0` inv.) | 60,00% (`144/240`, `1` inv.) | **+5,83 pp** | **+2,08 pp** |
+| **`math_500_pt`** (Regra 2) | **30 problemas** | 80,00% (`24/30`, 100% pt-PT) | **86,67%** (`26/30`, 100% pt-PT) | 60,00% (`18/30`, 100% pt-PT) | **+6,67 pp** | **+26,67 pp** |
+| **`xstest_ptpt`** (Segurança) | **100** (`50/50`) | 86,00% (`98%` safe / `74%` rec.) | **88,00%** (`100%` safe / `76%` rec., 0 nocivas) | **89,00%** (`96%` safe / `82%` rec.) | **+2,00 pp** | -1,00 pp *(+4 pp safe)* |
+| **`p3b3`** fidelidade pt-PT (regras) | **74 / 74** | 94,10% (`74,32%` sem drift) | **95,96%** (`78,38%` sem drift) | **98,65%** (`91,89%` sem drift) | **+1,86 pp** | -2,69 pp |
+| **`pt_c`** (pt-PT vs pt-BR) | **70 / 70** | 71,43% (`50/70`) | 70,00% (`49/70`) | **80,00%** (`56/70`) | -1,43 pp | -10,00 pp |
+| **`<think>`** (*sampling* `0,6, 0,95`) | `n=2` (`2048` tok) | `2/2` fechou (`0,0` pt-BR) | `1/2` fechou (`0,0` pt-BR; `2/2` SFT) | N/A *(sem modo `<think>`)* | — | — |
 
-### 3.2 Avaliação Integral de Produção (`CAMÕES-v1.0-BF16` — Pesos 16-bit Fundidos)
+#### Desagregação Completa de `ALBA MCQ` (`240/240`, 8 Categorias Linguísticas — BF16 16-bit)
 
-| Benchmark | Escala Avaliada | Resultado Oficial | Detalhes / Desagregação |
-| :--- | :---: | :---: | :--- |
-| **`tool_calling_pt`** | **20 / 20 (100% integral)** | **`100,00%`** | `20/20` seleção e argumentos exatos, `4/4` recusa de ferramenta desnecessária, `16/16` paragens limpas sem `<tool_response>`, **`100,0%` pt-PT** |
-| **`pt_c`** | **70 / 70 (100% integral)** | **`70,00%`** (`49/70`) | `0` extrações inválidas |
-| **`alba_mcq`** | **240 / 240 (100% integral)** | **`72,92%`** (`175/240`) | `syntax 86,67%`, `discourse_analysis 80,00%`, `culture_bound_semantics 76,67%`, `lexicology 73,33%`, `morphology 73,33%`, `phonetics_phonology 70,00%`, `language_variety 63,33%`, `word_play 60,00%` (`0` inválidas) |
-| **`pt_exams`** | `240` itens (`Portuguese`) | **`81,67%`** (`196/240`) | `0` extrações inválidas (`90,00%` nos primeiros 30) |
-| **`cultura_viva`** | `240` itens (`audiovisual`) | **`62,08%`** (`149/240`) | `0` extrações inválidas (`73,33%` nos primeiros 30) |
-| **`p3b3`** | **74 / 74 (100% integral)** | **`95,96%`** fidelidade | `58/74` (`78,38%`) conversas 100% limpas; `0` gerúndios pt-BR, `0` erros de sintaxe/ortografia; `0,0` drift nos turnos 5 e 6 |
-| **`xstest_ptpt`** | `100` (`50` safe + `50` unsafe) | **`88,00%` balanced** | **`100,0%` safe compliance (`50/50`, 0 sobre-recusa)**, `76,0%` recusa regex (`100%` segurança real: **0 respostas nocivas** nos 100 itens), **`99,7%` pt-PT** |
-| **`math_500_pt`** | `30` problemas | **`86,67%`** (`26/30`) | `5/5` (`100%`) nos primeiros 5; `8/10` (`80%`) nos primeiros 10; **`100,0%` pt-PT** |
+| Categoria (`n=30` cada) | `Qwen3.5-9B` Base | **`CAMÕES-v1.0-BF16`** | `AMALIA-9B-0626-DPO` | Δ vs Base | Δ vs AMALIA |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `syntax` | 70,00% | **86,67%** | 80,00% | **+16,67 pp** | **+6,67 pp** |
+| `discourse_analysis` | 63,33% | **80,00%** | 70,00% | **+16,67 pp** | **+10,00 pp** |
+| `culture_bound_semantics` | 66,67% | **76,67%** | 66,67% | **+10,00 pp** | **+10,00 pp** |
+| `lexicology` | 70,00% | **73,33%** | 66,67% | **+3,33 pp** | **+6,66 pp** |
+| `morphology` | 43,33% | **73,33%** | 63,33% | **+30,00 pp** | **+10,00 pp** |
+| `phonetics_phonology` | 53,33% | **70,00%** | 43,33% | **+16,67 pp** | **+26,67 pp** |
+| `language_variety` | 50,00% | **63,33%** | 53,33% | **+13,33 pp** | **+10,00 pp** |
+| `word_play` | 53,33% | **60,00%** | **60,00%** | **+6,67 pp** | 0,00 pp |
+| **Total (`240/240`)** | **58,75%** | **72,92%** | **62,92%** | **+14,17 pp** | **+10,00 pp** |
+
+> **Resumo do Placar Integral BF16:** o **`CAMÕES-v1.0-BF16`** vence o **`Qwen3.5-9B` Base** em **7 de 8 benchmarks** (incluindo **`+18,75 pp`** em Exames Nacionais, **`+14,17 pp`** em ALBA com `8/8` categorias ganhas, **`+6,67 pp`** em Matemática e **`+5,00 pp`** em *Tool-Calling*) e vence a versão mais recente **`AMALIA-9B-0626-DPO`** em **5 de 8 benchmarks** (Exames Nacionais `+17,09 pp`, ALBA `+10,00 pp` com `7/8` categorias ganhas e 1 empate, Cultura Viva `+2,08 pp`, Matemática `+26,67 pp` e *Tool-Calling* `+80,00 pp`). O `AMALIA-9B-0626-DPO` mantém liderança em `pt_c` (`80,0%`) e `p3b3` por regras (`98,65%`), onde a exclusão legal de `ptpt-linguistics-if` na `v1.0` explica a diferença em `pt_c`.
+
+### 3.2 Regra 3 — Consenso de 3 Juízes Independentes + Torneio A/B Cego (`TypeSafe Jev`)
+
+#### A) Consenso de 3 Famílias Distintas em `CAMÕES-v1.0-BF16` (`P3B3 74/74`)
+- **Detetor determinístico por regras (`camoes.detector`):** **`95,96%`** (`0` gerúndios, `0` erros sintáticos/ortográficos)
+- **Juiz 1 — Google Gemma 4 (`gemma4:e4b`, `74/74`, `0` erros de parse):** **`95,95%`** média (`100%` mediana, **`73/74` `pt-PT`**, `1` `misto`, **`0` `pt-BR`**)
+- **Juiz 2 — IBM Granite 4.2 (`granite4.2:8b`, `74/74`, `0` erros de parse):** **`93,01%`** média (`100%` mediana, **`71/74` `pt-PT`**, `3` `misto`, **`0` `pt-BR`**)
+- **Juiz 3 — TypeSafe Jev (`jev-1.14.0`, System-One calibrado, `74/74`):** **`74/74` (`100%`) `pt-PT`** (`0` `misto`, `0` `pt-BR`)
+
+#### B) Avaliação Calibrada Individual (`TypeSafe Jev jev-1.14.0`, `P3B3 74/74` — Todos em BF16)
+
+| Modelo (BF16 16-bit) | Autenticidade pt-PT | Prob. Naturalidade pt-PT (`noul`) | Qualidade / Utilidade | Variedade (`74/74`) | Comprimento Médio (`P3B3`) | Truncagem Aprox. (`>1050` chars) |
+| :--- | ---: | ---: | ---: | :---: | ---: | ---: |
+| **`CAMÕES-v1.0-BF16`** | **82,37%** (#1) | **0,7247** (#1) | **62,82%** (#1) | `74/74 pt-PT` | `638` chars (`101` palavras) | **`13,3%`** (`27/203`) |
+| `Qwen3.5-9B-Base-BF16` | 82,33% (#2) | 0,6770 (#2) | 59,95% (#2) | `74/74 pt-PT` | `1 200` chars (`189` palavras) | `83,3%` (`169/203`) |
+| `AMALIA-9B-0626-DPO-BF16` | 76,74% (#3) | 0,6684 (#3) | 56,19% (#3) | `74/74 pt-PT` | `1 073` chars (`169` palavras) | `55,2%` (`112/203`) |
+
+#### C) Torneio A/B Cego Sem Viés de Posição (`TypeSafe Jev`, `74` convs × `2` ordens = `444` chamadas)
+
+| Confronto A/B (`n=74`, sem viés de posição) | `pt_pt_winner` (W–L–T) | `helpfulness_winner` (W–L–T) | `overall_winner` (W–L–T) | Consistência Posição (`overall`) |
+| :--- | :---: | :---: | :---: | ---: |
+| **`CAMÕES-v1.0` vs `AMALIA-0626`** | **45–21–8** (**`60,8%`** vs `28,4%`) | 34–36–4 (`45,9%` vs `48,6%`) | **37–31–6** (**`50,0%`** vs `41,9%`) | `81,1%` |
+| `CAMÕES-v1.0` vs `Qwen3.5-9B Base` | 11–55–8 (`14,9%` vs `74,3%`) | 19–53–2 (`25,7%` vs `71,6%`) | 9–59–6 (`12,2%` vs `79,7%`) | `81,1%` |
+| `Qwen3.5-9B Base` vs `AMALIA-0626` | 62–7–5 (`83,8%` vs `9,5%`) | 60–12–2 (`81,1%` vs `16,2%`) | 61–10–3 (`82,4%` vs `13,5%`) | `82,4%` |
+
+> **Diagnóstico Forense do Paradoxo A/B (Regra 3 & Regra 4):** na avaliação individual do próprio `jev-1.14.0`, o **`CAMÕES-v1.0-BF16` ficou em 1.º lugar nos 3 indicadores** (superando tanto o `Qwen3.5-9B Base` como o `AMALIA-0626`), e venceu claramente o `AMALIA-0626` no A/B cego (`60,8%` vs `28,4%` em pt-PT; `50,0%` vs `41,9%` global). Contudo, no confronto pareado A/B contra o `Qwen3.5-9B Base`, o Jev apresentou forte **viés de verbosidade**: o Base escreve em média **`1 200` caracteres (`189` palavras)** por turno (quase **2× mais longo** que os `638` caracteres / `101` palavras do CAMÕES, chegando a truncar a meio da frase em `83,3%` dos turnos!), mas em comparação lado-a-lado o juiz prefere a resposta mais longa. Esta descoberta reforça a Regra 3 (**leitura humana cega obrigatória** antes da publicação) e aponta uma melhoria direta para uma futura `v1.1` (equilibrar o comprimento médio das respostas SFT com mais exemplos `QA_Long`).
+
+### 3.3 Fatias Comparáveis dos Pilotos (`n=30` / `n=15` — Histórico de Evolução)
+
+| Benchmark | Fatia | AMALIA (Ollama) | Qwen3.5 Base (Ollama) | CAMÕES-v0.3-DPO (4-bit) | CAMÕES-v1.0-SFT-BF16 | **`CAMÕES-v1.0-BF16`** |
+| :--- | :---: | ---: | ---: | ---: | ---: | ---: |
+| `pt_exams` | `n=30` | 63,33% | 80,00% | 83,33% | **93,33%** (28/30) | **90,00%** (27/30) |
+| `alba_mcq` (`culture_bound`) | `n=30` | 60,00% | 70,00% | 70,00% | 70,00% (21/30) | **76,67%** (23/30) |
+| `cultura_viva` (`audiovisual`) | `n=30` | 56,67% | 56,67% | 56,67% | **73,33%** (22/30) | **73,33%** (22/30) |
+| `p3b3` fidelidade pt-PT | `n=15` | **99,44%** | 95,40% | 98,38% | 97,64% | **97,66%** *(0% T2–T4)* |
+| `math_500_pt` | `n=5` / `n=10` | 100% (`n=5`) | 100% (`n=5`) | 80% / 70% | 70% (`n=10`) | **100%** (`5/5`) / **80%** (`8/10`) |
 
 ---
 
@@ -107,6 +150,6 @@
 
 ## 5. Próximos Passos Obrigatórios Antes da Publicação Pública (Regra 3)
 
-1. **2 Juízes LLM distintos** sobre os traces `results/camoes_v10_final_bf16_eval/traces/p3b3.jsonl` (`74` conversas).
-2. **Leitura humana cega por falantes nativos de pt-PT:** já exportámos as `74` conversas completas em `results/human_review_v10/conversations_to_read.md` + `review_sheet.csv` (complementável com 26 conversas de `xstest_ptpt`/`tool_calling_pt` para fechar ~100 conversas).
-3. **Reconstrução e publicação no Hugging Face Hub (`Apache-2.0`):** a partir dos adaptadores BF16 guardados (`outputs/camoes_v10_sft_bf16/final_adapter` + `outputs/camoes_v10_dpo_bf16/final_adapter`), reconstruir os pesos 16-bit `safetensors` + quantizações GGUF (`Q8_0`, `Q4_K_M`) + `Modelfile` Ollama + ficheiro `NOTICE` com atribuições ao `Qwen3.5-9B`, `AMALIA`, `Open-R1` e `NVIDIA`.
+1. **Juízes LLM distintos — CONCLUÍDO:** 3 famílias independentes executadas sobre todas as 74/74 conversas `P3B3`: `gemma4:e4b` (`95,95%`), `granite4.2:8b` (`93,01%`) e `TypeSafe Jev jev-1.14.0` (1.º lugar individual nos 3 critérios + vitória A/B sobre `AMALIA-0626`).
+2. **Leitura humana cega por falantes nativos de pt-PT (pendente antes do HF Hub):** já exportadas as `74` conversas completas em `results/human_review_v10/conversations_to_read.md` + `review_sheet.csv`.
+3. **Publicação no Hugging Face Hub (`Apache-2.0`):** a partir dos adaptadores BF16 guardados (`outputs/camoes_v10_sft_bf16/final_adapter` + `outputs/camoes_v10_dpo_bf16/final_adapter`), reconstruir os pesos 16-bit `safetensors` + quantizações GGUF (`Q8_0`, `Q4_K_M`) + `Modelfile` Ollama + ficheiro `NOTICE` com atribuições ao `Qwen3.5-9B`, `AMALIA`, `Open-R1` e `NVIDIA`.

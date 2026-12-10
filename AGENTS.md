@@ -29,13 +29,13 @@ O **Projeto CAMÕES** (*open-source* sob licença `Apache-2.0`) tem dois objetiv
 ## 3. Mapa do Repositório
 
 - `src/camoes/detector/` — Detetor determinístico de pt-BR por regras (`rules.py`, `analyzer.py`) e recompensa GRPO (`pt_pt_grpo_reward`). Ignora blocos de código e `<think>`.
-- `src/camoes/eval/` — Placar unificado (`benchmarks.py`, `runner.py`, `extractors.py`, `prompts.py`, `judge.py`).
+- `src/camoes/eval/` — Placar unificado (`benchmarks.py`, `runner.py`, `extractors.py`, `prompts.py`, `judge.py`, `jev_judge.py` para juiz A/B calibrado TypeSafe Jev).
 - `src/camoes/data/` — Loaders Hugging Face (`loaders.py`, incl. `xstest_ptpt`), laboratório de mistura Fase 1 (`phase1_lab.py`), carregadores/auditoria `Apache-2.0` limpa para a `v1.0` (`v10_clean.py`), construtor DPO (`dpo_builder.py`), catálogo de *self-replay* (`self_replay_catalog.py`) e descontaminador de *13-grams* (`decontamination.py`).
 - `src/camoes/clients/` — Cliente OpenAI-compatible unificado para Ollama, vLLM e OpenRouter (`llm.py`).
 - `src/camoes/cli.py` — CLI `camoes` (`detect`, `benchmarks`, `eval`, `compare`, `decontaminate`).
 - `configs/models/` — Perfis YAML de inferência dos modelos avaliados.
 - `configs/train/` — Hiperparâmetros versionados de treino (`layer1_sft.yaml`, `layer1_sft_v02_pilot.yaml`, `layer1_sft_v10_bf16.yaml`, `layer2_dpo.yaml`, `layer2_dpo_v03_pilot.yaml`, `layer2_dpo_v10_bf16.yaml`).
-- `scripts/` — Pipelines executáveis: `build_phase1_datasets.py`, `build_v02_pilot_dataset.py`, `build_v03_dpo_dataset.py`, `build_v10_sft_dataset.py`, `build_v10_dpo_dataset.py`, `generate_self_replay.py`, `generate_multiturn_dpo.py`, `train_layer1_sft.py`, `train_layer2_dpo.py`, `train_layer3_grpo.py`, `eval_adapter_gpu.py`, `verify_unsloth_trl.py`, `ingest_iave_pdf.py`, `export_human_review.py`.
+- `scripts/` — Pipelines executáveis: `build_phase1_datasets.py`, `build_v02_pilot_dataset.py`, `build_v03_dpo_dataset.py`, `build_v10_sft_dataset.py`, `build_v10_dpo_dataset.py`, `generate_self_replay.py`, `generate_multiturn_dpo.py`, `train_layer1_sft.py`, `train_layer2_dpo.py`, `train_layer3_grpo.py`, `eval_adapter_gpu.py`, `run_llm_judges.py`, `run_jev_ab_judge.py`, `verify_unsloth_trl.py`, `ingest_iave_pdf.py`, `export_human_review.py`.
 - `data/benchmarks/` — Suites locais (`tool_calling_pt/tasks.jsonl`, `iave_2024_2026/`, `tuguesice/`).
 - `data/seeds/` — Sementes multi-turno (`multiturn_dpo_seeds.jsonl`, `everyday_pt_v10_seeds.jsonl`).
 - `docs/` — Documentação viva, auditoria legal (`DATA_PROVENANCE.md`) e relatórios oficiais de cada fase/ciclo (`PHASE0_PLAYBOOK.md`, `PHASE0_INITIAL_RESULTS.md`, `PHASE2_CYCLE1_RESULTS.md`, `PHASE2_CYCLE2_RESULTS.md`, `PHASE2_CYCLE3_RESULTS.md`, `PHASE3_V1_RESULTS.md`).

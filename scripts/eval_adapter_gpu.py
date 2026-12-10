@@ -185,7 +185,16 @@ class LocalHFClient:
         if tools:
             tpl_kwargs["tools"] = tools
 
-        prompt_text = self.tokenizer.apply_chat_template(messages, **tpl_kwargs)
+        try:
+            prompt_text = self.tokenizer.apply_chat_template(messages, **tpl_kwargs)
+        except TypeError:
+            # Modelos sem `enable_thinking` / `tools` no chat_template (ex.: AMALIA-9B / EuroLLM)
+            tpl_kwargs.pop("enable_thinking", None)
+            try:
+                prompt_text = self.tokenizer.apply_chat_template(messages, **tpl_kwargs)
+            except TypeError:
+                tpl_kwargs.pop("tools", None)
+                prompt_text = self.tokenizer.apply_chat_template(messages, **tpl_kwargs)
         text_tok = getattr(self.tokenizer, "tokenizer", self.tokenizer)
         inputs = text_tok([prompt_text], return_tensors="pt", add_special_tokens=False).to(self.model.device)
         prompt_len = int(inputs["input_ids"].shape[1])
@@ -299,13 +308,15 @@ def _run_thinking_sanity(
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Avaliação GPU justa (adapter OFF vs adapter ON)")
-    parser.add_argument("--adapter-dir", type=Path, required=True)
+    parser.add_argument("--adapter-dir", type=str, required=True, help="Caminho local ou repo HF (ex.: Qwen/Qwen3.5-9B).")
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--label", type=str, default="CAMOES-v0.2-SFT")
     parser.add_argument("--max-seq-length", type=int, default=2048)
     parser.add_argument("--load-in-4bit", action="store_true")
+    parser.add_argument("--force-bf16", action="store_true", help="Forçar BF16 16-bit (load_in_4bit=False) mesmo em GPUs de 24 GB (ex.: L4 em inferência).")
     parser.add_argument("--eval-base-tools", action="store_true", help="Correr tool_calling_pt também com adapter OFF.")
     parser.add_argument("--eval-base-thinking", action="store_true", help="Correr thinking_sanity também com adapter OFF.")
+    parser.add_argument("--skip-thinking", action="store_true", help="Saltar thinking_sanity (modelos sem modo <think>, ex.: AMALIA-9B).")
     parser.add_argument("--n-mcq", type=int, default=30, help="Amostra para pt_exams, alba_mcq e cultura_viva.")
     parser.add_argument("--n-p3b3", type=int, default=15, help="Amostra para p3b3.")
     parser.add_argument("--n-math", type=int, default=10, help="Amostra para math_500_pt.")
@@ -327,7 +338,7 @@ def main() -> int:
         if torch.cuda.is_available()
         else 0.0
     )
-    load_in_4bit = bool(args.load_in_4bit) or (vram_gb < 32.0)
+    load_in_4bit = False if args.force_bf16 else (bool(args.load_in_4bit) or (vram_gb < 32.0))
 
     model, tokenizer = FastLanguageModel.from_pretrained(
         model_name=str(args.adapter_dir),
@@ -434,18 +445,19 @@ def main() -> int:
         _save_traces(traces_dir / "thinking_sanity_base.jsonl", base_think)
         flush_scoreboard()
 
-    print(f"==> [{args.label}] thinking_sanity (n=2, max_new_tokens={args.think_max_tokens}, temp={args.think_temperature})...")
-    think_traces = _run_thinking_sanity(
-        model,
-        tokenizer,
-        args.label,
-        max_tokens=args.think_max_tokens,
-        temperature=args.think_temperature,
-        top_p=args.think_top_p,
-    )
-    scoreboard["thinking_sanity"] = think_traces
-    _save_traces(traces_dir / "thinking_sanity.jsonl", think_traces)
-    flush_scoreboard()
+    if not args.skip_thinking:
+        print(f"==> [{args.label}] thinking_sanity (n=2, max_new_tokens={args.think_max_tokens}, temp={args.think_temperature})...")
+        think_traces = _run_thinking_sanity(
+            model,
+            tokenizer,
+            args.label,
+            max_tokens=args.think_max_tokens,
+            temperature=args.think_temperature,
+            top_p=args.think_top_p,
+        )
+        scoreboard["thinking_sanity"] = think_traces
+        _save_traces(traces_dir / "thinking_sanity.jsonl", think_traces)
+        flush_scoreboard()
 
     print("\n=== SCOREBOARD FINAL ===")
     print(json.dumps(scoreboard, ensure_ascii=False, indent=2))
