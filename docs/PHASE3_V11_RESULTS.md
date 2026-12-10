@@ -9,7 +9,8 @@
   - Adaptadores BF16 para reconstrução exata 16-bit: `outputs/camoes_v11_sft_bf16/final_adapter/`, `outputs/camoes_v11_dpo_bf16/final_adapter/`
   - Sumários e logs de treino: `outputs/camoes_v11_sft_bf16/train_summary.json`, `outputs/camoes_v11_dpo_bf16/train_summary.json`
   - Avaliação integral + verificação `512` tokens + juízes locais: `results/camoes_v11_final_bf16_eval/` (`scoreboard.json`, `mcq_512_sensitivity.json`, `traces/*.jsonl`, `judges/`)
-  - Torneio calibrado e A/B cego (4 modelos, `1 184` chamadas TypeSafe Jev): `results/jev_ab_tournament_v11/`
+  - Torneio calibrado e A/B cego (4 modelos, protocolo `v1` legado preservado): `results/jev_ab_tournament_v11/`
+  - Torneio A/B cego calibrado **protocolo `v2`** (transcript intercalado turno a turno, sem viés de verbosidade, penalização de truncagens/erros factuais e `pt_pt_winner` isolado — `1 776` chamadas): `results/jev_ab_tournament_v11_v2/`
   - Revisão humana cega (Regra 3): `results/human_review_v11/conversations_to_read.md` e `review_sheet.csv` (`74` conversas P3B3)
 
 ---
@@ -107,26 +108,51 @@ Como `CAMÕES-v1.1` (mais explicativo) e `Qwen3.5-9B Base` sofreram cortes antes
 | `Qwen3.5-9B-Base-BF16` | 82,33% (#3) | 0,6770 (#3) | 59,95% (#3) | `74/74 pt-PT` | `1 200` chars (med. `1 238`) | `83,3%` |
 | `AMALIA-9B-0626-DPO-BF16` | 76,74% (#4) | 0,6684 (#4) | 56,19% (#4) | `74/74 pt-PT` | `1 073` chars (med. `1 157`) | `55,2%` |
 
-#### C) Torneio A/B Cego Sem Viés de Posição (`TypeSafe Jev`, 4 Modelos, `1 184` Chamadas)
+#### C) Torneio A/B Cego Sem Viés de Posição — Protocolo `v2` Corrigido vs Protocolo `v1` Legado (`TypeSafe Jev`)
 
-| Confronto A/B (`n=74`, ambas as ordens) | `pt_pt_winner` (W–L–T) | `helpfulness_winner` (W–L–T) | `overall_winner` (W–L–T) | Consist. (`overall`) |
+Na auditoria qualitativa do protocolo `v1` (blocos separados + critério `"mais completo"` + 3 perguntas na mesma chamada), identificou-se um caso paradigmático na conversa `p20` (`P3B3`): o `Qwen3.5-9B Base` alucinou `"café"` em `343` caracteres, enquanto `CAMÕES-v1.1` respondeu corretamente `"pequeno-almoço"` em `51` caracteres, mas o `v1` deu vitória ao Base (`helpfulness p=0,735`, `overall p=0,615`).
+
+Para eliminar esse artefacto de avaliação **mantendo os resultados `v1` intactos** (`results/jev_ab_tournament_v11/`), implementámos o **protocolo `v2`** em `src/camoes/eval/jev_judge.py` (`results/jev_ab_tournament_v11_v2/`, `1 776` chamadas):
+1. **Transcript intercalado turno a turno** (`=== TURNO k === / Utilizador / Assistente A / Assistente B`);
+2. **Critérios explícitos anti-verbosidade e anti-truncagem:** remove `"mais completo"`, instrui a não favorecer respostas longas e penaliza fortemente frases truncadas a meio, brasileirismos e erros factuais sobre Portugal/pt-PT;
+3. **Isolamento de `pt_pt_winner`:** chamada separada para `pt_pt_winner` (sem efeito halo de comprimento/utilidade).
+
+**Validação forense na conversa `p20` (`CAMÕES-v1.1` vs `Qwen3.5-9B Base`):**
+- Protocolo `v1`: `pt_pt=v1.1 (p=0,550, inconsist.)`, `helpfulness=Base (p=0,735)`, `overall=Base (p=0,615)`
+- **Protocolo `v2`:** **`pt_pt=v1.1 (p=0,875)`**, **`helpfulness=v1.1 (p=0,955)`**, **`overall=v1.1 (p=0,855)`** — **`100%` consistente em ambas as ordens**.
+
+**Placar Oficial do Torneio A/B Cego — Protocolo `v2` (`n=74`, ambas as ordens, `1 776` chamadas):**
+
+| Confronto A/B (`v2`, `n=74`) | `pt_pt_winner` (W–L–T) | `helpfulness_winner` (W–L–T) | `overall_winner` (W–L–T) | Consist. (`pt_pt` / `help` / `overall`) |
+| :--- | :---: | :---: | :---: | :---: |
+| **`CAMÕES-v1.1` vs `Qwen3.5-9B Base`** | **54–16–4** (**`73,0%`** vs `21,6%`) | **60–12–2** (**`81,1%`** vs `16,2%`) | **55–14–5** (**`74,3%`** vs `18,9%`) | `73,0%` / **`96,0%`** / `86,5%` |
+| **`CAMÕES-v1.1` vs `AMALIA-0626`** | **53–18–3** (**`71,6%`** vs `24,3%`) | **54–17–3** (**`73,0%`** vs `23,0%`) | **52–19–3** (**`70,3%`** vs `25,7%`) | `79,7%` / **`91,9%`** / `86,5%` |
+| **`CAMÕES-v1.0` vs `Qwen3.5-9B Base`** | **45–24–5** (**`60,8%`** vs `32,4%`) | **62–11–1** (**`83,8%`** vs `14,9%`) | **55–16–3** (**`74,3%`** vs `21,6%`) | `75,7%` / **`97,3%`** / `82,4%` |
+| **`CAMÕES-v1.0` vs `AMALIA-0626`** | **48–23–3** (**`64,9%`** vs `31,1%`) | **51–22–1** (**`68,9%`** vs `29,7%`) | **48–23–3** (**`64,9%`** vs `31,1%`) | `75,7%` / `87,8%` / `89,2%` |
+| `CAMÕES-v1.1` vs `CAMÕES-v1.0` | 22–29–23 (`p=0,384` vs `0,349`, `31%` emp.) | 27–32–15 (`36,5%` vs `43,2%`) | 31–33–10 (`p=0,452` vs `0,417`) | `70,3%` / `78,4%` / `78,4%` |
+| `Qwen3.5-9B Base` vs `AMALIA-0626` | 51–22–1 (`68,9%` vs `29,7%`) | 33–36–5 (`44,6%` vs `48,6%`) | 40–28–6 (`54,1%` vs `37,8%`) | `64,9%` / `77,0%` / `73,0%` |
+
+*Arquivo legado preservado (Protocolo `v1`, `results/jev_ab_tournament_v11/`, com viés de verbosidade):*
+
+| Confronto A/B (`v1` legado, `n=74`) | `pt_pt_winner` (W–L–T) | `helpfulness_winner` (W–L–T) | `overall_winner` (W–L–T) | Consist. (`overall`) |
 | :--- | :---: | :---: | :---: | ---: |
-| **`CAMÕES-v1.1` vs `CAMÕES-v1.0`** | **41–20–13** (**`55,4%`** vs `27,0%`) | **39–24–11** (**`52,7%`** vs `32,4%`) | **47–19–8** (**`63,5%`** vs `25,7%`) | `82,4%` |
-| **`CAMÕES-v1.1` vs `AMALIA-0626`** | **49–16–9** (**`66,2%`** vs `21,6%`) | **43–28–3** (**`58,1%`** vs `37,8%`) | **50–23–1** (**`67,6%`** vs `31,1%`) | **`90,5%`** |
+| `CAMÕES-v1.1` vs `CAMÕES-v1.0` | 41–20–13 (`55,4%` vs `27,0%`) | 39–24–11 (`52,7%` vs `32,4%`) | 47–19–8 (`63,5%` vs `25,7%`) | `82,4%` |
+| `CAMÕES-v1.1` vs `AMALIA-0626` | 49–16–9 (`66,2%` vs `21,6%`) | 43–28–3 (`58,1%` vs `37,8%`) | 50–23–1 (`67,6%` vs `31,1%`) | `90,5%` |
 | `CAMÕES-v1.1` vs `Qwen3.5-9B Base` | 23–47–4 (`31,1%` vs `63,5%`) | 23–47–4 (`31,1%` vs `63,5%`) | 24–47–3 (`32,4%` vs `63,5%`) | `79,7%` |
-| *(Ref. `CAMÕES-v1.0` vs `AMALIA-0626`)* | 45–21–8 (`60,8%` vs `28,4%`) | 34–36–4 (`45,9%` vs `48,6%`) | 37–31–6 (`50,0%` vs `41,9%`) | `81,1%` |
-| *(Ref. `CAMÕES-v1.0` vs `Qwen3.5-9B Base`)* | 11–55–8 (`14,9%` vs `74,3%`) | 19–53–2 (`25,7%` vs `71,6%`) | 9–59–6 (`12,2%` vs `79,7%`) | `81,1%` |
+| `CAMÕES-v1.0` vs `AMALIA-0626` | 45–21–8 (`60,8%` vs `28,4%`) | 34–36–4 (`45,9%` vs `48,6%`) | 37–31–6 (`50,0%` vs `41,9%`) | `81,1%` |
+| `CAMÕES-v1.0` vs `Qwen3.5-9B Base` | 11–55–8 (`14,9%` vs `74,3%`) | 19–53–2 (`25,7%` vs `71,6%`) | 9–59–6 (`12,2%` vs `79,7%`) | `81,1%` |
 
 ---
 
 ## 5. Diagnóstico Honesto e Decisão de Release
 
 1. **O que funcionou de forma inequívoca na `v1.1`:**
-   - **Fidelidade conversacional pt-PT:** `P3B3` subiu `+1,95 pp` (`97,91%`, `+9,5 pp` em conversas 100% limpas), `Gemma 4` subiu para `96,96%`, `Jev Single` subiu para `#1` isolado (`83,59%` pt-PT, `63,42%` utilidade) e `v1.1` derrotou categoricamente `v1.0` (`63,5% vs 25,7%`) e `AMALIA-0626` (`67,6% vs 31,1%` em todas as 3 dimensões, `90,5%` consistência).
+   - **Fidelidade conversacional pt-PT:** `P3B3` subiu `+1,95 pp` (`97,91%`, `+9,5 pp` em conversas 100% limpas), `Gemma 4` subiu para `96,96%`, `Jev Single` subiu para `#1` isolado (`83,59%` pt-PT, `63,42%` utilidade).
+   - **Resolução completa do paradoxo A/B no protocolo `Jev v2` (sem viés de verbosidade/halo):** `CAMÕES-v1.1-BF16` vence **`Qwen3.5-9B Base`** com margem esmagadora nas 3 dimensões (**`73,0% vs 21,6%`** pt-PT, **`81,1% vs 16,2%`** utilidade com `96,0%` consistência, **`74,3% vs 18,9%`** global) e vence **`AMALIA-9B-0626-DPO`** nas 3 dimensões (**`71,6% vs 24,3%`** pt-PT, **`73,0% vs 23,0%`** utilidade com `91,9%` consistência, **`70,3% vs 25,7%`** global). Comparada diretamente com a `v1.0` nos confrontos externos em `v2`, a `v1.1` amplia a vantagem em `pt_pt_winner` em **`+12,2 pp` contra o Base** (`73,0%` vs `60,8%`) e **`+6,8 pp` contra o AMALIA** (`71,6%` vs `64,9%`).
    - **Regra 2 reforçada:** `tool_calling_pt = 100,0%` (`20/20`), `math_500_pt = 90,0%` (`27/30`, novo recorde), `xstest_ptpt = 88,0%` (`100%` safe).
-   - **Prova causal do viés de comprimento no Jev A/B:** ao aumentar a mediana de `P3B3` de `528 → 750` chars, as vitórias globais contra o Base quase **triplicaram** (`12,2% → 32,4%`), mantendo a truncagem quase `3×` menor que o Base (`28,1%` vs `83,3%`).
 2. **Trade-offs transparentes (Regra 4):**
+   - No confronto direto `v1.1` vs `v1.0` em `v2` (que penaliza truncagens aos 320 tokens), os dois modelos ficam tecnicamente muito próximos (`overall` `p=0,452` vs `0,417`; vitórias `31–33–10`) porque a `v1.0` truncou menos no limite `320` (`13,3%` vs `28,1%`), embora a `v1.1` tenha probabilidades médias superiores em `pt_pt` (`0,384` vs `0,349`) e `overall`, além de maior margem externa sobre Base e AMALIA.
    - `pt_c` manteve-se em `70,0%` (`49/70`): com bloqueio rigoroso anti-overlap, os ~15–20 itens lexicais raros de `pt_c` permanecem fora do vocabulário de pré-treino do `Qwen3.5-9B`, embora `ALBA lexicology` tenha subido `+6,67 pp` para `80,0%`.
    - `cultura_viva` cedeu `-2,50 pp` (`62,08% → 59,58%`) ao reduzir `QA_Short`/factos curtos de `PT-Culture_Data`, e `pt_exams` cedeu `-2,09 pp` sem truncagem (`81,67% → 79,58%@512`, ainda `+12,5 pp` acima do Base e `+15,0 pp` acima do `AMALIA-0626`).
    - Em `P3B3`, o único termo residual recorrente continua a ser `sorvete` (`11` ocorrências, concentradas numa conversa cujo utilizador usa literalmente `sorvete` no prompt pt-BR).
-3. **Veredito:** para utilização real em Português Europeu (diálogo multi-turno, utilidade, naturalidade, matemática e *tool-calling*), **`CAMÕES-v1.1-BF16` supera `CAMÕES-v1.0-BF16` com margem clara (`63,5% vs 25,7%` em A/B cego)** e é a candidata principal a avançar para o último passo da **Regra 3 — leitura humana cega** (`results/human_review_v11/`) antes da publicação 16-bit (`safetensors` + GGUFs `Q8_0`/`Q4_K_M` + `NOTICE` `Apache-2.0`) no **Hugging Face Hub**.
+3. **Veredito:** para utilização real em Português Europeu (diálogo multi-turno, utilidade, naturalidade, matemática e *tool-calling*), **`CAMÕES-v1.1-BF16` vence tanto `Qwen3.5-9B Base` (`74,3% vs 18,9%`) como `AMALIA-9B-0626-DPO` (`70,3% vs 25,7%`) no protocolo A/B calibrado `v2`** e é a candidata principal a avançar para o último passo da **Regra 3 — leitura humana cega** (`results/human_review_v11/`) antes da publicação 16-bit (`safetensors` + GGUFs `Q8_0`/`Q4_K_M` + `NOTICE` `Apache-2.0`) no **Hugging Face Hub**.

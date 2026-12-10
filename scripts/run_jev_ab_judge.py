@@ -69,6 +69,13 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--jev-model", type=str, default=DEFAULT_JEV_MODEL)
+    parser.add_argument(
+        "--protocol",
+        type=str,
+        choices=["v2", "v1"],
+        default="v2",
+        help="Protocolo A/B: v2 (intercalado, anti-verbosidade, pt_pt isolado) ou v1 (legado).",
+    )
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--skip-single", action="store_true")
@@ -105,6 +112,7 @@ def main() -> int:
     lock = threading.Lock()
     summary: dict[str, Any] = {
         "jev_model": args.jev_model,
+        "ab_protocol": args.protocol,
         "models": [n for n, _ in model_entries],
         "num_conversations": len(common_ids),
         "single_model": {},
@@ -177,6 +185,7 @@ def main() -> int:
                     list(rx.get("user_turns") or []),
                     list(rx.get("assistant_turns") or []),
                     list(ry.get("assistant_turns") or []),
+                    protocol=args.protocol,
                 )
                 rec = {"id": cid, "model_x": mx, "model_y": my, **res}
                 _append_jsonl(cache_path, rec, lock)

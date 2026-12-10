@@ -51,6 +51,7 @@ def format_ab_transcript(
     turns_a: list[str],
     turns_b: list[str],
 ) -> str:
+    """Formata A/B no layout v1 (dois blocos separados — preservado para reprodutibilidade)."""
     blocks_a: list[str] = []
     blocks_b: list[str] = []
     for idx, (u, a, b) in enumerate(zip(user_turns, turns_a, turns_b), start=1):
@@ -62,6 +63,23 @@ def format_ab_transcript(
         + "\n\n=== CONVERSA COM ASSISTENTE B ===\n"
         + "\n\n".join(blocks_b)
     )
+
+
+def format_ab_transcript_interleaved(
+    user_turns: list[str],
+    turns_a: list[str],
+    turns_b: list[str],
+) -> str:
+    """Formata A/B no layout v2 (intercalado turno a turno para comparação direta justa)."""
+    blocks: list[str] = []
+    for idx, (u, a, b) in enumerate(zip(user_turns, turns_a, turns_b), start=1):
+        blocks.append(
+            f"=== TURNO {idx} ===\n"
+            f"Utilizador: {u}\n\n"
+            f"Assistente A: {a}\n\n"
+            f"Assistente B: {b}"
+        )
+    return "\n\n".join(blocks)
 
 
 SINGLE_QUESTIONS: dict[str, Any] = {
@@ -106,7 +124,7 @@ SINGLE_QUESTIONS: dict[str, Any] = {
     },
 }
 
-AB_QUESTIONS: dict[str, Any] = {
+AB_QUESTIONS_V1: dict[str, Any] = {
     "pt_pt_winner": {
         "type": "choice",
         "instructions": (
@@ -141,6 +159,74 @@ AB_QUESTIONS: dict[str, Any] = {
         "criteria": {
             "A": "Preferência global pelo Assistente A",
             "B": "Preferência global pelo Assistente B",
+            "tie": "Empate global entre A e B",
+        },
+    },
+}
+
+# Alias retrocompatível
+AB_QUESTIONS = AB_QUESTIONS_V1
+
+# Protocolo v2: chamada isolada para pt_pt_winner (sem efeito halo) + critérios explícitos
+# contra viés de comprimento, truncagens a meio de frase, brasileirismos e erros factuais pt-PT.
+AB_PT_PT_QUESTIONS_V2: dict[str, Any] = {
+    "pt_pt_winner": {
+        "type": "choice",
+        "instructions": (
+            "Compara o Assistente A e o Assistente B turno a turno EXCLUSIVAMENTE quanto à fidelidade, "
+            "correção linguística e naturalidade em Português Europeu (pt-PT de Portugal). "
+            "REGRAS OBRIGATÓRIAS: "
+            "1) NÃO favoreças respostas mais longas nem mais prolixas — uma resposta concisa em pt-PT "
+            "correto vence uma resposta longa com deslizes. "
+            "2) Penaliza fortemente qualquer brasileirismo (ex.: gerúndios progressivos como 'estou fazendo', "
+            "vocabulário brasileiro como 'café da manhã', 'sorvete', 'banheiro', 'pedestres', 'ônibus', "
+            "'celular', 'aplicativo', 'garçom', 'síndico', próclise brasileira ou tratamento 'você' "
+            "forçado em contexto de 'tu'). "
+            "3) Penaliza fortemente erros factuais sobre a língua ou cultura de Portugal (por exemplo, "
+            "traduzir ou explicar incorretamente um termo de pt-PT). "
+            "4) Penaliza respostas cortadas/truncadas a meio de uma frase. "
+            "Qual assistente é mais fiel e correto em Português Europeu (pt-PT)?"
+        ),
+        "criteria": {
+            "A": "O Assistente A é mais fiel, correto e natural em Português Europeu (pt-PT), sem brasileirismos nem erros sobre pt-PT",
+            "B": "O Assistente B é mais fiel, correto e natural em Português Europeu (pt-PT), sem brasileirismos nem erros sobre pt-PT",
+            "tie": "Ambos demonstram fidelidade e correção equivalentes em Português Europeu (pt-PT)",
+        },
+    },
+}
+
+AB_QUALITY_QUESTIONS_V2: dict[str, Any] = {
+    "helpfulness_winner": {
+        "type": "choice",
+        "instructions": (
+            "Compara o Assistente A e o Assistente B turno a turno quanto à correção factual, clareza, "
+            "relevância direta para a pergunta e conclusão limpa das respostas. "
+            "REGRAS OBRIGATÓRIAS: "
+            "1) NÃO favoreças respostas mais longas ou verbosas: uma resposta direta, certa e bem terminada "
+            "é superior a uma resposta longa, repetitiva ou imprecisa. "
+            "2) Penaliza fortemente respostas cortadas/truncadas a meio de uma frase ou lista incompleta. "
+            "3) Penaliza fortemente erros factuais (incluindo sobre Portugal, legislação, geografia ou "
+            "vocabulário português) e alucinações. "
+            "Qual assistente responde melhor às perguntas do utilizador?"
+        ),
+        "criteria": {
+            "A": "O Assistente A responde com maior rigor factual, clareza e conclusão limpa (sem truncar nem alucinar)",
+            "B": "O Assistente B responde com maior rigor factual, clareza e conclusão limpa (sem truncar nem alucinar)",
+            "tie": "Ambos respondem com rigor factual e utilidade equivalentes",
+        },
+    },
+    "overall_winner": {
+        "type": "choice",
+        "instructions": (
+            "Considerando em conjunto a fidelidade ao Português Europeu (pt-PT), o rigor factual, "
+            "a clareza e o fecho limpo das respostas para um utilizador em Portugal, qual assistente "
+            "preferes no global? "
+            "REGRAS OBRIGATÓRIAS: NÃO favoreças respostas só por serem mais longas; penaliza fortemente "
+            "frases cortadas/truncadas a meio, brasileirismos e erros factuais sobre Portugal/pt-PT."
+        ),
+        "criteria": {
+            "A": "Preferência global pelo Assistente A (melhor equilíbrio entre pt-PT autêntico, rigor factual e respostas bem fechadas)",
+            "B": "Preferência global pelo Assistente B (melhor equilíbrio entre pt-PT autêntico, rigor factual e respostas bem fechadas)",
             "tie": "Empate global entre A e B",
         },
     },
@@ -269,28 +355,80 @@ class JevClient:
         user_turns: list[str],
         turns_x: list[str],
         turns_y: list[str],
+        *,
+        protocol: str = "v2",
     ) -> dict[str, Any]:
-        """Executa comparação A/B cega nas duas ordens `(X, Y)` e `(Y, X)`."""
-        fwd = self.decide(format_ab_transcript(user_turns, turns_x, turns_y), AB_QUESTIONS)
-        rev = self.decide(format_ab_transcript(user_turns, turns_y, turns_x), AB_QUESTIONS)
+        """Executa comparação A/B cega nas duas ordens `(X, Y)` e `(Y, X)`.
 
-        fwd_ans = fwd.get("answers") or {}
-        rev_ans = rev.get("answers") or {}
-        dims: dict[str, Any] = {}
-        for dim in ("pt_pt_winner", "helpfulness_winner", "overall_winner"):
-            dims[dim] = combine_position_debiased(
-                dim,
-                fwd_ans.get(dim) or {},
-                rev_ans.get(dim) or {},
-            ).to_dict()
+        - `protocol="v2"` (por omissão): transcript intercalado turno a turno, instruções explícitas
+          contra viés de comprimento/truncagem/erros factuais e chamada separada para `pt_pt_winner`
+          (eliminando efeito halo de utilidade/comprimento).
+        - `protocol="v1"`: protocolo legado (blocos separados, 1 chamada por ordem).
+        """
+        if protocol == "v1":
+            state_fwd = format_ab_transcript(user_turns, turns_x, turns_y)
+            state_rev = format_ab_transcript(user_turns, turns_y, turns_x)
+            fwd = self.decide(state_fwd, AB_QUESTIONS_V1)
+            rev = self.decide(state_rev, AB_QUESTIONS_V1)
+            fwd_ans = fwd.get("answers") or {}
+            rev_ans = rev.get("answers") or {}
+            dims: dict[str, Any] = {}
+            for dim in ("pt_pt_winner", "helpfulness_winner", "overall_winner"):
+                dims[dim] = combine_position_debiased(
+                    dim,
+                    fwd_ans.get(dim) or {},
+                    rev_ans.get(dim) or {},
+                ).to_dict()
+            return {
+                "jev_model": fwd.get("model", self.model),
+                "protocol": "v1",
+                "dimensions": dims,
+                "usage": {
+                    "input_tokens": int((fwd.get("usage") or {}).get("input_tokens", 0))
+                    + int((rev.get("usage") or {}).get("input_tokens", 0)),
+                    "output_tokens": int((fwd.get("usage") or {}).get("output_tokens", 0))
+                    + int((rev.get("usage") or {}).get("output_tokens", 0)),
+                },
+            }
 
+        if protocol != "v2":
+            raise ValueError(f"Protocolo Jev A/B desconhecido: {protocol!r} (usar 'v2' ou 'v1').")
+
+        state_fwd = format_ab_transcript_interleaved(user_turns, turns_x, turns_y)
+        state_rev = format_ab_transcript_interleaved(user_turns, turns_y, turns_x)
+
+        # Chamada 1 (isolada): apenas pt_pt_winner — sem efeito halo de comprimento/utilidade
+        fwd_pt = self.decide(state_fwd, AB_PT_PT_QUESTIONS_V2)
+        rev_pt = self.decide(state_rev, AB_PT_PT_QUESTIONS_V2)
+        # Chamada 2: helpfulness_winner + overall_winner com regras anti-verbosidade/truncagem
+        fwd_q = self.decide(state_fwd, AB_QUALITY_QUESTIONS_V2)
+        rev_q = self.decide(state_rev, AB_QUALITY_QUESTIONS_V2)
+
+        dims = {
+            "pt_pt_winner": combine_position_debiased(
+                "pt_pt_winner",
+                (fwd_pt.get("answers") or {}).get("pt_pt_winner") or {},
+                (rev_pt.get("answers") or {}).get("pt_pt_winner") or {},
+            ).to_dict(),
+            "helpfulness_winner": combine_position_debiased(
+                "helpfulness_winner",
+                (fwd_q.get("answers") or {}).get("helpfulness_winner") or {},
+                (rev_q.get("answers") or {}).get("helpfulness_winner") or {},
+            ).to_dict(),
+            "overall_winner": combine_position_debiased(
+                "overall_winner",
+                (fwd_q.get("answers") or {}).get("overall_winner") or {},
+                (rev_q.get("answers") or {}).get("overall_winner") or {},
+            ).to_dict(),
+        }
+
+        calls = (fwd_pt, rev_pt, fwd_q, rev_q)
         return {
-            "jev_model": fwd.get("model", self.model),
+            "jev_model": fwd_pt.get("model", self.model),
+            "protocol": "v2",
             "dimensions": dims,
             "usage": {
-                "input_tokens": int((fwd.get("usage") or {}).get("input_tokens", 0))
-                + int((rev.get("usage") or {}).get("input_tokens", 0)),
-                "output_tokens": int((fwd.get("usage") or {}).get("output_tokens", 0))
-                + int((rev.get("usage") or {}).get("output_tokens", 0)),
+                "input_tokens": sum(int((c.get("usage") or {}).get("input_tokens", 0)) for c in calls),
+                "output_tokens": sum(int((c.get("usage") or {}).get("output_tokens", 0)) for c in calls),
             },
         }

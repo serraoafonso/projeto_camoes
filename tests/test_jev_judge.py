@@ -30,8 +30,10 @@ def test_combine_position_debiased_cancels_position_bias_to_tie() -> None:
 
 def test_jev_client_single_and_ab_mock(monkeypatch: Any) -> None:
     client = JevClient(api_key="test-key")
+    seen_calls: list[tuple[str, list[str]]] = []
 
     def fake_decide(state: str, questions: dict[str, Any]) -> dict[str, Any]:
+        seen_calls.append((state, sorted(questions.keys())))
         if "pt_pt_authenticity" in questions:
             return {
                 "model": "jev-1.14.0",
@@ -47,13 +49,20 @@ def test_jev_client_single_and_ab_mock(monkeypatch: Any) -> None:
         x_is_a = "Assistente A: Estou a preparar" in state
         win = "A" if x_is_a else "B"
         probs = {"A": 0.92, "B": 0.04, "tie": 0.04} if x_is_a else {"A": 0.04, "B": 0.92, "tie": 0.04}
+        answers: dict[str, Any] = {}
+        if "pt_pt_winner" in questions:
+            answers["pt_pt_winner"] = {"type": "choice", "choice": win, "probabilities": probs}
+        if "helpfulness_winner" in questions:
+            answers["helpfulness_winner"] = {
+                "type": "choice",
+                "choice": "tie",
+                "probabilities": {"A": 0.2, "B": 0.2, "tie": 0.6},
+            }
+        if "overall_winner" in questions:
+            answers["overall_winner"] = {"type": "choice", "choice": win, "probabilities": probs}
         return {
             "model": "jev-1.14.0",
-            "answers": {
-                "pt_pt_winner": {"type": "choice", "choice": win, "probabilities": probs},
-                "helpfulness_winner": {"type": "choice", "choice": "tie", "probabilities": {"A": 0.2, "B": 0.2, "tie": 0.6}},
-                "overall_winner": {"type": "choice", "choice": win, "probabilities": probs},
-            },
+            "answers": answers,
             "usage": {"input_tokens": 200, "output_tokens": 30},
         }
 
@@ -64,12 +73,33 @@ def test_jev_client_single_and_ab_mock(monkeypatch: Any) -> None:
     assert single["helpfulness_score_pct"] == 90.0
     assert single["variety"] == "pt-PT"
 
-    ab = client.evaluate_ab_pair_debiased(
+    # Protocolo v2 (default): intercalado turno a turno e pt_pt_winner isolado (4 chamadas A/B)
+    ab_v2 = client.evaluate_ab_pair_debiased(
         ["O que fazes?"],
         ["Estou a preparar o pequeno-almoço."],
         ["Estou preparando o café da manhã."],
     )
-    assert ab["dimensions"]["pt_pt_winner"]["winner"] == "X"
-    assert ab["dimensions"]["pt_pt_winner"]["position_consistent"] is True
-    assert ab["dimensions"]["helpfulness_winner"]["winner"] == "tie"
-    assert ab["dimensions"]["overall_winner"]["winner"] == "X"
+    assert ab_v2["protocol"] == "v2"
+    assert ab_v2["dimensions"]["pt_pt_winner"]["winner"] == "X"
+    assert ab_v2["dimensions"]["pt_pt_winner"]["position_consistent"] is True
+    assert ab_v2["dimensions"]["helpfulness_winner"]["winner"] == "tie"
+    assert ab_v2["dimensions"]["overall_winner"]["winner"] == "X"
+    ab_calls = seen_calls[1:]
+    assert len(ab_calls) == 4
+    assert all("=== TURNO 1 ===" in st for st, _ in ab_calls)
+    assert [qs for _, qs in ab_calls] == [
+        ["pt_pt_winner"],
+        ["pt_pt_winner"],
+        ["helpfulness_winner", "overall_winner"],
+        ["helpfulness_winner", "overall_winner"],
+    ]
+
+    # Protocolo v1 (legado) permanece retrocompatível
+    ab_v1 = client.evaluate_ab_pair_debiased(
+        ["O que fazes?"],
+        ["Estou a preparar o pequeno-almoço."],
+        ["Estou preparando o café da manhã."],
+        protocol="v1",
+    )
+    assert ab_v1["protocol"] == "v1"
+    assert ab_v1["dimensions"]["pt_pt_winner"]["winner"] == "X"
