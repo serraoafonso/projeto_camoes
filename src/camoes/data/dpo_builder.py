@@ -38,13 +38,17 @@ MINIMAL_PT_BR_TWIN_SYSTEM = (
     "número aproximado de palavras. "
     "Substitui construções 'estar a + infinitivo' por gerúndio ('estou fazendo'), "
     "tratamento 'tu' por 'você' (quando natural no Brasil), vocabulário de Portugal por "
-    "vocabulário de Portugal por equivalentes comuns no Brasil (ex.: telemóvel->celular, "
+    "equivalentes comuns no Brasil (ex.: telemóvel->celular, "
     "autocarro->ônibus, comboio->trem, frigorífico->geladeira, casa de banho->banheiro, "
     "pequeno-almoço->café da manhã, utilizador->usuário, ecrã->tela, sumo->suco, camisola->suéter, "
     "sapatilhas->tênis, fatura->nota fiscal, registo->cadastro, aplicação->aplicativo, "
     "gelado->sorvete, peões->pedestres, passadeira->faixa de pedestres, camião->caminhão, "
     "auscultadores->fones de ouvido, empregado de mesa->garçom, administrador do condomínio->síndico, "
-    "portes de envio->frete, caixote do lixo->lixeira, ananás->abacaxi) e próclise brasileira. "
+    "portes de envio->frete, caixote do lixo->lixeira, ananás->abacaxi, sanita->vaso sanitário, "
+    "canalizador->encanador, lixívia->água sanitária, fumo->fumaça, fato de banho->maiô, "
+    "fecho éclair->zíper, courgette->abobrinha, orégãos->orégano, alho-francês->alho-poró, "
+    "berma->acostamento, travões->freios, descolagem->decolagem, aterragem->aterrissagem, "
+    "sandes->sanduíche, brócolos->brócolis) e próclise brasileira. "
     "Devolve APENAS o texto adaptado, sem explicações nem comentários."
 )
 
@@ -138,6 +142,110 @@ def render_dpo_example(
 
 def _length_diff_ratio(a: str, b: str) -> float:
     return abs(len(a) - len(b)) / max(len(a), len(b), 1)
+
+
+_HEADING_RE = re.compile(r"^\s*#{1,6}\s")
+_HRULE_RE = re.compile(r"^\s*(?:---+|___+|\*\*\*+)\s*$")
+_DANGLING_LIST_PREFIX_RE = re.compile(r"^\s*(?:[\*\-•]|\d+[.)])\s*$")
+_COMPLETE_SENTENCE_END_RE = re.compile(r"[.!?](?:[\"”»\)\]\*]*)(?:\s|$)")
+_CLEAN_TERMINATOR_RE = re.compile(
+    r"(?:[.!?…»][\"”»\)\]\*'`]*$|```$|Resposta:\s*[A-D]\s*$)",
+    re.MULTILINE,
+)
+
+
+def is_clean_ending(text: str) -> bool:
+    """Devolve True se o texto terminar numa frase/bloco completo, sem truncagem a meio."""
+    s = text.rstrip()
+    if not s:
+        return False
+    last_line = s.splitlines()[-1].rstrip()
+    if not last_line:
+        return False
+    if _HEADING_RE.match(last_line) or _HRULE_RE.match(last_line) or _DANGLING_LIST_PREFIX_RE.match(last_line):
+        return False
+    if last_line.endswith(":"):
+        return False
+    if last_line.count("**") % 2 != 0:
+        return False
+    if s.count("```") % 2 != 0:
+        return False
+    return bool(_CLEAN_TERMINATOR_RE.search(last_line))
+
+
+def trim_to_clean_ending(
+    text: str,
+    *,
+    min_chars: int = 120,
+    max_loss_ratio: float = 0.55,
+) -> str | None:
+    """Remove caudas truncadas a meio de palavra/frase/secção, preservando o último bloco completo.
+
+    Se o texto já terminar de forma limpa, devolve-o intacto. Se após limpeza ficar
+    demasiado curto (`< min_chars`) ou perder mais de `max_loss_ratio`, devolve `None`.
+    """
+    orig = text.rstrip()
+    if not orig:
+        return None
+    if is_clean_ending(orig):
+        return orig
+
+    lines = orig.splitlines()
+
+    # Fecha ou remove bloco de código truncado
+    if orig.count("```") % 2 != 0:
+        while lines:
+            line = lines.pop()
+            if line.strip().startswith("```"):
+                break
+
+    # 1. Tenta cortar a última linha na última frase completa, se não quebrar markdown
+    if lines:
+        last = lines[-1].rstrip()
+        if not is_clean_ending(last):
+            cut_done = False
+            if not _HEADING_RE.match(last) and not _DANGLING_LIST_PREFIX_RE.match(last):
+                matches = list(_COMPLETE_SENTENCE_END_RE.finditer(last))
+                for m in reversed(matches):
+                    candidate_line = last[: m.end()].rstrip()
+                    if (
+                        candidate_line
+                        and candidate_line.count("**") % 2 == 0
+                        and not candidate_line.endswith(":")
+                        and not _DANGLING_LIST_PREFIX_RE.match(candidate_line)
+                    ):
+                        lines[-1] = candidate_line
+                        cut_done = True
+                        break
+            if not cut_done:
+                lines.pop()
+
+    # 2. Remove andaimes órfãos no final (cabeçalhos sem corpo, linhas a terminar em ':', negrito aberto)
+    while lines:
+        tail = lines[-1].rstrip()
+        if not tail:
+            lines.pop()
+            continue
+        if (
+            _HEADING_RE.match(tail)
+            or _HRULE_RE.match(tail)
+            or _DANGLING_LIST_PREFIX_RE.match(tail)
+            or tail.endswith(":")
+            or tail.count("**") % 2 != 0
+            or not _CLEAN_TERMINATOR_RE.search(tail)
+        ):
+            lines.pop()
+            continue
+        break
+
+    cleaned = "\n".join(lines).rstrip()
+    if len(cleaned) < min_chars:
+        return None
+    if (len(orig) - len(cleaned)) / max(len(orig), 1) > max_loss_ratio:
+        return None
+    if not is_clean_ending(cleaned):
+        return None
+    return cleaned
 
 
 def generate_minimal_pt_rewrite(
@@ -1747,7 +1855,279 @@ CONTRASTIVE_LINGUISTIC_CATALOG: list[tuple[str, str, str, str, str, str, str]] =
         "O livro tava estragado, mas devolveram ele pra estante sem avisar.",
         "em Português Europeu o pronome átono assume a forma -no após terminação nasal.",
     ),
+    # --- 7. Expansão cirúrgica v1.2: deslizes subtis identificados pela auditoria Opus 5.5 ---
+    (
+        "v12_01",
+        "lexico",
+        "sanita",
+        "vaso sanitário",
+        "O autoclismo da sanita está a perder água e precisa de uma vedação nova.",
+        "A descarga do vaso sanitário está com vazamento e precisa de uma vedação nova.",
+        "em Português Europeu diz-se sanita e autoclismo para o equipamento da casa de banho.",
+    ),
+    (
+        "v12_02",
+        "lexico",
+        "canalizador",
+        "encanador",
+        "Tive de chamar o canalizador para substituir um tubo antigo na cozinha.",
+        "Tive que chamar o encanador para substituir um cano antigo na cozinha.",
+        "em Portugal o profissional que repara canalizações chama-se canalizador.",
+    ),
+    (
+        "v12_03",
+        "lexico",
+        "canalizações",
+        "encanamentos",
+        "Antes de remodelar o apartamento, convém inspecionar todas as canalizações.",
+        "Antes de reformar o apartamento, convém inspecionar todos os encanamentos.",
+        "em Português Europeu utiliza-se canalizações em vez de encanamentos.",
+    ),
+    (
+        "v12_04",
+        "lexico",
+        "lava-loiça",
+        "pia da cozinha",
+        "O sifão debaixo do lava-loiça ficou entupido depois do jantar.",
+        "O sifão debaixo da pia da cozinha ficou entupido depois do jantar.",
+        "em Portugal usa-se lava-loiça para o lavatório da cozinha.",
+    ),
+    (
+        "v12_05",
+        "lexico",
+        "fumo",
+        "fumaça",
+        "Abri logo as janelas da cozinha porque começou a sair fumo do forno.",
+        "Abri logo as janelas da cozinha porque começou a sair fumaça do forno.",
+        "em Português Europeu diz-se fumo e não fumaça.",
+    ),
+    (
+        "v12_06",
+        "lexico",
+        "fuga de água",
+        "vazamento",
+        "Detetámos uma fuga de água junto à máquina de lavar roupa e fechámos a torneira de segurança.",
+        "Detectamos um vazamento perto da máquina de lavar roupa e fechamos o registro.",
+        "em Portugal utiliza-se fuga de água para descrever perdas nas canalizações.",
+    ),
+    (
+        "v12_07",
+        "lexico",
+        "lixívia",
+        "água sanitária",
+        "Nunca mistures lixívia com amoníaco ao limpar a casa de banho.",
+        "Nunca misture água sanitária com amoníaco ao limpar o banheiro.",
+        "em Português Europeu o produto de limpeza desinfetante designa-se por lixívia.",
+    ),
+    (
+        "v12_08",
+        "lexico",
+        "chave de fendas",
+        "chave de fenda",
+        "Passa-me a chave de fendas pequena para apertar a dobradiça do armário.",
+        "Me passa a chave de fenda pequena para apertar a dobradiça do gabinete.",
+        "em Portugal a ferramenta designa-se no plural como chave de fendas.",
+    ),
+    (
+        "v12_09",
+        "lexico",
+        "fato de banho",
+        "maiô",
+        "Não te esqueças de meter o fato de banho e a toalha na mochila da piscina.",
+        "Não se esqueça de colocar o maiô e a toalha na mochila da piscina.",
+        "em Português Europeu utiliza-se fato de banho para a peça de vestuário de natação.",
+    ),
+    (
+        "v12_10",
+        "lexico",
+        "fecho éclair",
+        "zíper",
+        "O fecho éclair do meu casaco de inverno encravou esta manhã.",
+        "O zíper da minha jaqueta de inverno emperrou esta manhã.",
+        "em Português Europeu designa-se este fecho por fecho éclair ou simplesmente fecho.",
+    ),
+    (
+        "v12_11",
+        "lexico",
+        "fato",
+        "terno",
+        "Ele levou um fato azul-escuro e uma camisa branca para a cerimónia.",
+        "Ele levou um terno azul-escuro e uma camisa branca para a cerimônia.",
+        "em Portugal o conjunto formal de casaco e calças chama-se fato.",
+    ),
+    (
+        "v12_12",
+        "lexico",
+        "collants",
+        "meia-calça",
+        "Como estava frio em dezembro, vestiu uns collants opacos com a saia.",
+        "Como estava frio em dezembro, vestiu uma meia-calça opaca com a saia.",
+        "em Português Europeu corrente usa-se collants.",
+    ),
+    (
+        "v12_13",
+        "lexico",
+        "calções de banho",
+        "sunga",
+        "Comprei uns calções de banho novos antes das férias no Algarve.",
+        "Comprei uma sunga nova antes das férias no Algarve.",
+        "em Portugal utilizam-se calções de banho para o vestuário masculino de praia.",
+    ),
+    (
+        "v12_14",
+        "lexico",
+        "atacadores",
+        "cadarços",
+        "Ata bem os atacadores das sapatilhas antes de começares a correr.",
+        "Amarra bem os cadarços do tênis antes de começar a correr.",
+        "em Português Europeu os cordões do calçado chamam-se atacadores.",
+    ),
+    (
+        "v12_15",
+        "lexico",
+        "orégãos",
+        "orégano",
+        "Polvilha a salada de tomate e queijo fresco com azeite e orégãos secos.",
+        "Polvilha a salada de tomate e queijo fresco com azeite e orégano seco.",
+        "em Português Europeu a erva aromática escreve-se e diz-se no plural, orégãos.",
+    ),
+    (
+        "v12_16",
+        "lexico",
+        "alho-francês",
+        "alho-poró",
+        "Esta tarte salgada de alho-francês e cogumelos fica ótima para o almoço.",
+        "Esta torta salgada de alho-poró e cogumelos fica ótima para o almoço.",
+        "em Portugal designa-se este legume por alho-francês.",
+    ),
+    (
+        "v12_17",
+        "lexico",
+        "courgette",
+        "abobrinha",
+        "Cortei a courgette em rodelas finas para grelhar com azeite e alho.",
+        "Cortei a abobrinha em rodelas finas para grelhar com azeite e alho.",
+        "em Português Europeu usa-se habitualmente courgette.",
+    ),
+    (
+        "v12_18",
+        "lexico",
+        "brócolos",
+        "brócolis",
+        "Cozi os brócolos a vapor durante cinco minutos para ficarem tenros.",
+        "Cozinhei os brócolis no vapor durante cinco minutos para ficarem macios.",
+        "em Português Europeu a forma padrão é brócolos.",
+    ),
+    (
+        "v12_19",
+        "lexico",
+        "sandes",
+        "sanduíche",
+        "Preparei uma sandes de queijo e fiambre para comer durante a viagem de comboio.",
+        "Preparei um sanduíche de queijo e presunto para comer durante a viagem de trem.",
+        "em Portugal diz-se a sandes (feminino) e usa-se fiambre para o fiambre cozido de sandes.",
+    ),
+    (
+        "v12_20",
+        "lexico",
+        "berma",
+        "acostamento",
+        "Se o carro avariar na autoestrada, encosta na berma e veste o colete refletor.",
+        "Se o carro quebrar na rodovia, encosta no acostamento e veste o colete refletor.",
+        "em Português Europeu rodoviário a faixa lateral da estrada chama-se berma.",
+    ),
+    (
+        "v12_21",
+        "lexico",
+        "travar",
+        "frear",
+        "Com piso molhado, é essencial travar com suavidade e manter distância de segurança.",
+        "Com pista molhada, é essencial frear com suavidade e manter distância de segurança.",
+        "em Portugal usa-se sempre o verbo travar e o substantivo travão.",
+    ),
+    (
+        "v12_22",
+        "lexico",
+        "travões",
+        "freios",
+        "Levei a bicicleta à oficina para afinar os travões e mudar a corrente.",
+        "Levei a bicicleta na oficina para ajustar os freios e trocar a corrente.",
+        "em Português Europeu utiliza-se travões em vez de freios.",
+    ),
+    (
+        "v12_23",
+        "lexico",
+        "descolagem",
+        "decolagem",
+        "Os passageiros devem apertar o cinto de segurança antes da descolagem.",
+        "Os passageiros devem apertar o cinto de segurança antes da decolagem.",
+        "em Português Europeu usa-se descolagem e descolar na aviação.",
+    ),
+    (
+        "v12_24",
+        "lexico",
+        "aterragem",
+        "aterrissagem",
+        "A aterragem no aeroporto do Funchal foi muito suave apesar do vento.",
+        "A aterrissagem no aeroporto do Funchal foi muito suave apesar do vento.",
+        "em Portugal o termo padrão da aviação é aterragem e o verbo aterrar.",
+    ),
+    (
+        "v12_25",
+        "lexico",
+        "bagagem de porão",
+        "bagagem despachada",
+        "A tarifa inclui apenas bagagem de cabina, pelo que a bagagem de porão paga-se à parte.",
+        "A tarifa inclui apenas bagagem de mão, então a bagagem despachada paga-se à parte.",
+        "em Português Europeu de aviação utiliza-se bagagem de porão.",
+    ),
+    (
+        "v12_26",
+        "lexico",
+        "arranjar",
+        "consertar",
+        "Vou levar o relógio antigo à ourivesaria para o arranjar antes do casamento.",
+        "Vou levar o relógio antigo na joalheria para consertar antes do casamento.",
+        "em Português Europeu usa-se arranjar ou reparar em vez de consertar.",
+    ),
+    (
+        "v12_27",
+        "lexico",
+        "comummente",
+        "comumente",
+        "Este erro ortográfico ocorre comummente em textos traduzidos à pressa.",
+        "Este erro ortográfico ocorre comumente em textos traduzidos com pressa.",
+        "em Português Europeu o advérbio derivado de comum escreve-se comummente, com dois emes.",
+    ),
+    (
+        "v12_28",
+        "lexico",
+        "prolongamento",
+        "prorrogação",
+        "A final da taça terminou empatada aos noventa minutos e seguiu para prolongamento.",
+        "A final da copa terminou empatada aos noventa minutos e foi para a prorrogação.",
+        "em Português Europeu desportivo o tempo extra designa-se por prolongamento.",
+    ),
 ]
+
+
+_CHOICE_REJECTED_TEMPLATES: tuple[str, ...] = (
+    "A opção correta é a {letter}, pois «{term_br}» corresponde à formulação mais natural e frequente no registo corrente.",
+    "A opção correta é a {letter}, uma vez que o uso de «{term_br}» reflete a construção habitual da língua falada hoje.",
+    "A opção correta é a {letter}, dado que a expressão «{term_br}» soa mais fluida e idiomática no português atual.",
+    "A opção correta é a {letter}, porque a estrutura com «{term_br}» é a preferida na comunicação quotidiana moderna.",
+    "A opção correta é a {letter}, já que a variante com «{term_br}» apresenta uma sonoridade mais direta e espontânea.",
+    "A opção correta é a {letter}, visto que «{term_br}» assegura maior clareza e naturalidade neste contexto frásico.",
+)
+
+_CLOZE_REJECTED_TEMPLATES: tuple[str, ...] = (
+    "Em Português Europeu, a opção mais natural é «{term_br}», pois essa expressão corresponde ao uso mais frequente e idiomático neste contexto.\n\nResposta: {letter}",
+    "Em Português Europeu, a opção mais natural é «{term_br}», uma vez que esta escolha se adequa melhor ao registo corrente da frase apresentada.\n\nResposta: {letter}",
+    "Em Português Europeu, a opção mais natural é «{term_br}», dado que esta formulação é a mais comum e imediata na comunicação do dia a dia.\n\nResposta: {letter}",
+    "Em Português Europeu, a opção mais natural é «{term_br}», porque essa forma transmite a ideia com maior fluidez e simplicidade no português atual.\n\nResposta: {letter}",
+    "Em Português Europeu, a opção mais natural é «{term_br}», já que esta construção prevalece no vocabulário habitual usado em situações quotidianas.\n\nResposta: {letter}",
+    "Em Português Europeu, a opção mais natural é «{term_br}», visto que o emprego desta variante garante uma leitura mais espontânea e clara da frase.\n\nResposta: {letter}",
+)
 
 
 def _normalize_term(text: str) -> str:
@@ -1822,8 +2202,9 @@ def build_discriminative_pairs(
             },
         ]
         chosen_choice = f"A opção correta é a {pt_letter}, pois {reason}"
-        rejected_choice = (
-            f"A opção correta é a {br_letter}, porque essa forma soa mais natural no dia a dia."
+        rejected_choice = _CHOICE_REJECTED_TEMPLATES[h % len(_CHOICE_REJECTED_TEMPLATES)].format(
+            letter=br_letter,
+            term_br=term_br,
         )
 
         # Garante que o `chosen` tem pontuação pt-BR 0.0
@@ -1900,9 +2281,9 @@ def build_discriminative_pairs(
                     f"Em Português Europeu, a opção mais natural é «{term_pt}», pois {reason}\n\n"
                     f"Resposta: {c_pt_letter}"
                 )
-                rejected_cloze = (
-                    f"A opção «{term_br}» soa mais corrente nesta frase.\n\n"
-                    f"Resposta: {c_br_letter}"
+                rejected_cloze = _CLOZE_REJECTED_TEMPLATES[h_cloze % len(_CLOZE_REJECTED_TEMPLATES)].format(
+                    term_br=term_br,
+                    letter=c_br_letter,
                 )
                 if analyze_text(chosen_cloze).pt_br_score == 0.0:
                     pairs.append(

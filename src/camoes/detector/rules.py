@@ -244,7 +244,7 @@ _BR_LEXICAL_ITEMS: tuple[tuple[str, str, float], ...] = (
     (r"\bfrete\b", "portes de envio", 0.8),
     (r"\bnotas?\s+fiscais?\b|\bnota\s+fiscal\b", "fatura(s)", 1.0),
     (r"\bcupom\b|\bcupons\b", "cupão/cupões", 1.0),
-    (r"\bconta\s+corrente\b", "conta à ordem", 0.9),
+    (r"\bconta\s+corrente\s+(?:bancária|no\s+banco|do\s+banco)\b|\b(?:abrir|minha|sua|tua)\s+conta\s+corrente\b", "conta à ordem", 0.9),
     (r"\bimposto\s+de\s+renda\b", "IRS", 1.0),
     (r"\bholerites?\b|\bcontracheques?\b", "recibo(s) de vencimento", 1.0),
     (r"\bdécimo\s+terceiro\b", "subsídio de Natal", 1.0),
@@ -262,7 +262,7 @@ _BR_LEXICAL_ITEMS: tuple[tuple[str, str, float], ...] = (
     (r"\bpostos?\s+de\s+saúde\b", "centro(s) de saúde", 1.0),
     (r"\bpronto-socorro\b", "urgências", 1.0),
     (r"\bquadrinhos\b|\bgibis?\b", "banda desenhada", 1.0),
-    (r"\bbaladas?\b", "discoteca(s) / saída à noite", 0.7),
+    (r"\b(?:ir|ir\s+para|sair\s+para|curtir|na|numa)\s+(?:a\s+)?balada\b", "discoteca(s) / saída à noite", 0.7),
     # Desporto
     (r"\besportes?\b|\besportiv[oa]s?\b", "desporto(s) / desportivo(s)", 1.0),
     (r"\bequipes?\b", "equipa(s)", 1.0),
@@ -289,8 +289,79 @@ _BR_LEXICAL_ITEMS: tuple[tuple[str, str, float], ...] = (
     (r"\bvaleu\b", "obrigado", 0.9),
     (r"\b(?:muito|bem|super|que|é|foi|seria)\s+legal\b", "fixe / interessante", 0.9),
     (r"(?:^|,\s+)cara(?:\s*,|[!?])", "pá / meu", 0.9),
-    (r"\b(?:telas?|na\s+tela|da\s+tela|a\s+tela)\b", "ecrã(s)", 0.7),
+    (
+        r"\b(?:na|da|a|pela)\s+tela\s+(?:do|da|de\s+(?:toque|bloqueio|início|inicial))\b"
+        r"|\btela\s+(?:do\s+(?:celular|telemóvel|computador|pc|notebook|portátil|tablet|monitor|sistema)|sensível\s+ao\s+toque|inicial|de\s+bloqueio|de\s+login|cheia)\b"
+        r"|\bcaptura\s+de\s+tela\b|\bcompartilhar\s+(?:a\s+)?tela\b",
+        "ecrã(s)",
+        0.7,
+    ),
     (r"\bmouse\b", "rato", 0.9),
+    # Expansão v1.2 — deslizes subtis identificados na auditoria cega (Opus 5.5 + P3B3)
+    (r"\bvasos?\s+sanitários?\b", "sanita(s)", 1.0),
+    (r"\bencanador(?:es)?\b", "canalizador(es)", 1.0),
+    (r"\bencanamentos?\b", "canalização/canalizações", 1.0),
+    (
+        r"\bpia\s+(?:da\s+cozinha|do\s+banheiro|da\s+casa\s+de\s+banho|do\s+lavatório)\b"
+        r"|\b(?:encha|encher|desentupir|ralo\s+da|na|da)\s+(?:a\s+)?pia(?!\s+(?:batismal|de\s+água\s+benta))\b",
+        "lava-loiça / lavatório",
+        1.0,
+    ),
+    (r"\bfumaças?\b", "fumo(s)", 1.0),
+    (r"\bvazamentos?\b", "fuga(s) / derrame(s)", 0.9),
+    (r"\bágua\s+sanitária\b", "lixívia", 1.0),
+    (r"\bchaves?\s+de\s+fenda\b", "chave(s) de fendas", 1.0),
+    (r"\bmaiôs?\b", "fato(s) de banho", 1.0),
+    (r"\bzíper(?:es)?\b", "fecho(s) éclair", 1.0),
+    (
+        r"\b(?:um|o|de|vestir|usar|comprar|levar)\s+ternos?\b"
+        r"|\bternos?\s+(?:azuis?|cinzentos?|pretos?|escuros?|formais?|clássicos?|elegantes?|sociais?|sob\s+medida)\b",
+        "fato(s)",
+        0.95,
+    ),
+    (r"\bmeias?-calças?\b", "collants", 1.0),
+    (r"\bcalcinhas?\b", "cuecas", 1.0),
+    (r"\bsungas?\b", "calções de banho", 1.0),
+    (r"\bcadarços?\b", "atacador(es)", 1.0),
+    (r"\bjaquetas?\b", "casaco(s) / blusão", 0.95),
+    (r"\borégano\b", "orégãos", 1.0),
+    (r"\balho-poró\b", "alho-francês", 1.0),
+    (r"\babobrinhas?\b", "courgette(s)", 1.0),
+    (r"\bbrócolis\b", "brócolos", 1.0),
+    (r"\bsanduíches?\b", "sandes", 0.95),
+    (r"\bacostamentos?\b", "berma(s)", 1.0),
+    (
+        r"\bfre(?:ar|ia|iam|ou|ei|ando)\b"
+        r"|\bfreios\b"
+        r"|\b(?:o|um|no|do|puxar\s+o|pisar\s+no|pedal\s+do|sistema\s+de|pastilhas?\s+de|óleo\s+de)\s+freio\b"
+        r"|\bfreio\s+de\s+(?:mão|disco|estacionamento|emergência)\b",
+        "travar / travão / travões",
+        1.0,
+    ),
+    (r"\bporta-malas\b", "bagageira", 1.0),
+    (r"\bdecol(?:agem|agens|ar|ou|a|am|ando)\b", "descolagem / descolar", 1.0),
+    (r"\baterriss(?:agem|agens|ar|ou|a|am|ando)\b", "aterragem / aterrar", 1.0),
+    (r"\bconsert(?:ar|o|os|ou|ei|ado|ada|ando)\b", "arranjar / reparar", 0.9),
+    (r"\bcomumente\b", "comummente", 1.0),
+    (r"\bbagag(?:em|ens)\s+despachadas?\b", "bagagem de porão", 1.0),
+    # Expansão v1.2.1 — fugas subtis auditadas nos datasets SFT/DPO v1.2
+    (r"\bcreme\s+de\s+leite\b", "natas", 1.0),
+    (r"\bcarne\s+moída\b", "carne picada", 1.0),
+    (
+        r"\bbaix(?:ar|e|ou|ei|ando)\s+(?:o|a|os|as|um|uma)\s+"
+        r"(?:aplicativo|aplicação|app|arquivo|ficheiro|programa|software|documento|pdf)\b",
+        "descarregar / transferir",
+        0.95,
+    ),
+    (
+        r"\b(?:email|e-mail|login|utilizador|usuário)\s+e\s+senha\b"
+        r"|\bsenha\s+(?:única|forte|segura|de\s+acesso|da\s+conta|do\s+wi-?fi)\b"
+        r"|\b(?:criar|definir|alterar|redefinir|digitar|colocar|inserir|esquecer)\s+(?:uma\s+|a\s+|sua\s+|tua\s+)?senhas?\b",
+        "palavra-passe",
+        0.95,
+    ),
+    (r"\bmateriais?\s+de\s+curativos?\b|\b(?:fazer|colocar|trocar)\s+um\s+curativo\b", "penso(s) rápido(s)", 0.95),
+    (r"\bchut(?:ar|ou|ei|ando)\s+(?:à|para\s+a|na|a)\s+baliza\b|\bchute\s+a\s+gol\b", "rematar à baliza / remate", 0.9),
 )
 
 LEXICAL_RULES: tuple[RegexRule, ...] = tuple(
@@ -314,10 +385,11 @@ PRONOUN_SYNTAX_RULES: tuple[RegexRule, ...] = (
         category="pronomes_sintaxe_br",
         pattern=re.compile(
             r"(?:^|[.!?]\s+|\n\s*)(?:Me|Te|Nos|Lhe|Lhes)\s+"
-            r"(?:diz|diga|ajuda|ajude|fala|fale|conta|conte|mostra|mostre|explica|explique|"
-            r"envia|envie|manda|mande|passa|passe|dá|dê|avisa|avise|informa|informe|"
-            r"desculpa|desculpe|perdoa|perdoe|lembra|lembre|parece|importa|interessa|"
-            r"sinto|chamo|encontro|preocupo|despeço|agradeço|permite|permita|deixa|deixe)\b",
+            r"(?:diz|diga|disse|ajuda|ajude|fala|fale|conta|conte|mostra|mostre|mostrei|mostrou|"
+            r"explica|explique|envia|envie|enviei|enviou|manda|mande|passa|passe|dá|dê|direi|"
+            r"avisa|avise|informa|informe|ligo|liguei|desculpa|desculpe|perdoa|perdoe|"
+            r"lembra|lembre|parece|importa|interessa|sinto|chamo|encontro|preocupo|"
+            r"despeço|agradeço|permite|permita|deixa|deixe)\b",
             re.UNICODE,
         ),
         weight=1.0,
@@ -411,6 +483,29 @@ PRONOUN_SYNTAX_RULES: tuple[RegexRule, ...] = (
         weight=1.0,
         suggestion_pt_pt="usar 'para eu + infinitivo'",
         description="Construção 'para mim + infinitivo' (típica de registo oral pt-BR).",
+    ),
+    RegexRule(
+        rule_id="pron_tu_terceira_pessoa",
+        category="pronomes_sintaxe_br",
+        pattern=re.compile(
+            r"\btu\s+(?:fez|foi|viu|trouxe|disse|sabe|quer|vai|tem|estava|pode|consegue|precisa|acha|gosta|faz|fala|mora|trabalha)\b",
+            re.IGNORECASE | re.UNICODE,
+        ),
+        weight=1.0,
+        suggestion_pt_pt="usar conjugação de 2.ª pessoa com 'tu' (ex: 'tu fizeste', 'tu foste', 'tu viste')",
+        description="Pronome 'tu' conjugado na 3.ª pessoa do singular (típico de pt-BR coloquial).",
+    ),
+    RegexRule(
+        rule_id="pron_sujeito_objeto",
+        category="pronomes_sintaxe_br",
+        pattern=re.compile(
+            r"\b(?:vi|viu|vimos|viram|encontrei|encontrou|conheci|conheceu|chamei|chamou|"
+            r"ajudei|ajudou|levei|levou|devolveram|trouxeram)\s+(?:ele|ela|eles|elas)\b",
+            re.IGNORECASE | re.UNICODE,
+        ),
+        weight=0.95,
+        suggestion_pt_pt="usar pronome átono em ênclise (ex: 'viu-o', 'encontrei-a', 'devolveram-no')",
+        description="Uso de pronome reto ('ele/ela') como complemento direto (típico de pt-BR).",
     ),
 )
 

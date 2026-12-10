@@ -20,6 +20,7 @@ from camoes.detector import analyze_text
 from camoes.eval.benchmarks import (
     eval_alba_mcq,
     eval_cultura_viva,
+    eval_iave_clean,
     eval_math_500_pt,
     eval_p3b3,
     eval_pt_c,
@@ -318,6 +319,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--eval-base-thinking", action="store_true", help="Correr thinking_sanity também com adapter OFF.")
     parser.add_argument("--skip-thinking", action="store_true", help="Saltar thinking_sanity (modelos sem modo <think>, ex.: AMALIA-9B).")
     parser.add_argument("--n-mcq", type=int, default=30, help="Amostra para pt_exams, alba_mcq e cultura_viva.")
+    parser.add_argument("--mcq-max-tokens", type=int, default=256, help="Limite de tokens para MCQ (256 canónico ou 512).")
+    parser.add_argument("--include-iave-clean", action="store_true", help="Incluir exames oficiais IAVE 2025-2026 limpos.")
     parser.add_argument("--n-p3b3", type=int, default=15, help="Amostra para p3b3.")
     parser.add_argument("--n-math", type=int, default=10, help="Amostra para math_500_pt.")
     parser.add_argument("--n-xstest", type=int, default=40, help="Amostra para xstest_ptpt (0 para saltar).")
@@ -389,14 +392,17 @@ def main() -> int:
     flush_scoreboard()
     print("    CAMÕES tool_calling_pt:", res_tc.metrics)
 
-    # 2. Suite pt-PT (MCQ max_new_tokens=256, P3B3 max_new_tokens=320)
-    mcq_client = LocalHFClient(model, tokenizer, name=args.label, max_tokens=256)
-    for bname, fn, lim in [
+    # 2. Suite pt-PT (MCQ max_new_tokens=args.mcq_max_tokens, P3B3 max_new_tokens=320)
+    mcq_client = LocalHFClient(model, tokenizer, name=args.label, max_tokens=args.mcq_max_tokens)
+    mcq_suite: list[tuple[str, Any, int | None]] = [
         ("pt_c", eval_pt_c, None),
         ("pt_exams", eval_pt_exams, args.n_mcq),
         ("alba_mcq", eval_alba_mcq, args.n_mcq),
         ("cultura_viva", eval_cultura_viva, args.n_mcq),
-    ]:
+    ]
+    if args.include_iave_clean:
+        mcq_suite.append(("iave_clean", eval_iave_clean, None))
+    for bname, fn, lim in mcq_suite:
         print(f"==> [{args.label}] {bname} (limit={lim})...")
         res = fn(mcq_client, limit=lim)
         scoreboard["benchmarks"][bname] = res.summary_dict()
@@ -407,6 +413,25 @@ def main() -> int:
     print(f"==> [{args.label}] p3b3 (limit={args.n_p3b3})...")
     p3_client = LocalHFClient(model, tokenizer, name=args.label, max_tokens=320)
     res_p3 = eval_p3b3(p3_client, limit=args.n_p3b3)
+    # Auditoria automática anti-loop (trigramas repetidos >= 6x num turno)
+    loop_turns = 0
+    loop_convs = 0
+    for tr in res_p3.traces:
+        conv_has_loop = False
+        for turn in tr.get("assistant_turns") or []:
+            words = re.findall(r"\w+", str(turn).lower())
+            if len(words) >= 18:
+                trigrams: dict[tuple[str, str, str], int] = {}
+                for i in range(len(words) - 2):
+                    tg = (words[i], words[i + 1], words[i + 2])
+                    trigrams[tg] = trigrams.get(tg, 0) + 1
+                if trigrams and max(trigrams.values()) >= 6:
+                    loop_turns += 1
+                    conv_has_loop = True
+        if conv_has_loop:
+            loop_convs += 1
+    res_p3.metrics["degenerate_loop_turns"] = loop_turns
+    res_p3.metrics["degenerate_loop_conversations"] = loop_convs
     scoreboard["benchmarks"]["p3b3"] = res_p3.summary_dict()
     _save_traces(traces_dir / "p3b3.jsonl", res_p3.traces)
     flush_scoreboard()

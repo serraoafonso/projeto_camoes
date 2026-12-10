@@ -155,4 +155,27 @@ Para eliminar esse artefacto de avaliação **mantendo os resultados `v1` intact
    - `pt_c` manteve-se em `70,0%` (`49/70`): com bloqueio rigoroso anti-overlap, os ~15–20 itens lexicais raros de `pt_c` permanecem fora do vocabulário de pré-treino do `Qwen3.5-9B`, embora `ALBA lexicology` tenha subido `+6,67 pp` para `80,0%`.
    - `cultura_viva` cedeu `-2,50 pp` (`62,08% → 59,58%`) ao reduzir `QA_Short`/factos curtos de `PT-Culture_Data`, e `pt_exams` cedeu `-2,09 pp` sem truncagem (`81,67% → 79,58%@512`, ainda `+12,5 pp` acima do Base e `+15,0 pp` acima do `AMALIA-0626`).
    - Em `P3B3`, o único termo residual recorrente continua a ser `sorvete` (`11` ocorrências, concentradas numa conversa cujo utilizador usa literalmente `sorvete` no prompt pt-BR).
-3. **Veredito:** para utilização real em Português Europeu (diálogo multi-turno, utilidade, naturalidade, matemática e *tool-calling*), **`CAMÕES-v1.1-BF16` vence tanto `Qwen3.5-9B Base` (`74,3% vs 18,9%`) como `AMALIA-9B-0626-DPO` (`70,3% vs 25,7%`) no protocolo A/B calibrado `v2`** e é a candidata principal a avançar para o último passo da **Regra 3 — leitura humana cega** (`results/human_review_v11/`) antes da publicação 16-bit (`safetensors` + GGUFs `Q8_0`/`Q4_K_M` + `NOTICE` `Apache-2.0`) no **Hugging Face Hub**.
+3. **Veredito:** para utilização real em Português Europeu (diálogo multi-turno, utilidade, naturalidade, matemática e *tool-calling*), **`CAMÕES-v1.1-BF16` vence tanto `Qwen3.5-9B Base` (`74,3% vs 18,9%`) como `AMALIA-9B-0626-DPO` (`70,3% vs 25,7%`) no protocolo A/B calibrado `v2`** e avança agora com duas frentes complementares:
+   - **Exportação local e validações adicionais da `v1.1` concluídas (Secção 6 abaixo);**
+   - **Preparação da iteração `CAMÕES-v1.2-BF16`** (DPO anti-loop `beta=0,25 / rpo_alpha=0,25`, detetor `rules.py` reforçado sem falsos positivos, limpeza de truncagens nos datasets multi-turno e paridade de comprimento no DPO discriminativo).
+
+---
+
+## 6. Validações Adicionais da `v1.1` (Exportação GGUF/Ollama, `<think>` e Exames IAVE 2025–2026)
+
+1. **Merge 16-bit BF16 Exato + GGUF (`Q8_0` e `Q4_K_M`) no Ollama local (`scripts/export_release_hf.py`):**
+   - Merge de 2 fases em `torch.bfloat16` (`Qwen/Qwen3.5-9B` + `camoes_v11_sft_bf16` + `camoes_v11_dpo_bf16`, `17 080 MiB`) e conversão `llama.cpp` para `camoes-v1.1:q8_0` (`9,5 GB`) e `camoes-v1.1:latest` (`Q4_K_M`, `5,7 GB`).
+   - **`tool_calling_pt` (Regra 2) verificado nos dois GGUFs no Ollama:** **`100,00%` (`20/20`)** tanto em `Q4_K_M` como em `Q8_0`.
+2. **Modo `<think>` nativo (`scripts/eval_thinking_mode.py`, `camoes-v1.1` `Q4_K_M`, `16` itens: `6 math_500_pt + 10 pt_exams`, `temp=0,6`, `top_p=0,95`, `presence_penalty=1,5`, `max_new_tokens=4096`):**
+   - **Global:** **`87,50%` (`14/16`)**, **`93,75%` (`15/16`)** fecho limpo de `</think>`, **`100,0%` fidelidade pt-PT** (`math_500_pt`: `83,33%` `5/6`, `100%` `</think>` fechado; `pt_exams`: `90,0%` `9/10`, `90%` `</think>` fechado).
+3. **Exames Nacionais Oficiais IAVE 2025–2026 (`iave_clean` — 49 itens textuais puros de 13 provas: Filosofia `32`, Economia A `10`, Português `4`, Física e Química A `3`, Ollama local, `0` extrações inválidas):**
+
+| Modelo (Ollama local, `reasoning_effort: none`) | Global (`49`) | 2025 (`23`) | 2026 (`26`) | Economia A (`10`) | Filosofia (`32`) | Português (`4`) | FQA (`3`) | Fidelidade pt-PT |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `Qwen3.5-9B` (Base) | 81,63% (`40/49`) | 78,26% | 84,62% | 90,00% | 81,25% | 75,00% | 66,67% | 100,00% |
+| **`CAMÕES-v1.1` (`Q8_0`)** | **85,71% (`42/49`)** | **78,26%** | **92,31%** | **100,00%** | **81,25%** | **75,00%** | **100,00%** | **100,00%** |
+| `AMALIA-9B` (`amalia:latest` GGUF legado)\* | 38,78% (`19/49`) | 34,78% | 42,31% | 60,00% | 40,62% | 0,00% | 0,00% | 100,00% |
+
+\*Nota de transparência: `amalia:latest` no Ollama local corresponde ao GGUF público anterior (não ao checkpoint `AMALIA-9B-0626-DPO` BF16 da HF). Com `n=49` (amostra textual de 4 disciplinas), os números são um indicador direcional forte de generalização sem contaminação (`+4,08 pp` sobre o Base; `92,31%` nos exames de 2026).
+
+4. **Pacote de Revisão Humana Cega A/B (Regra 3):** gerado em `results/human_review_v11_ab/` (`36` pares equilibrados `v1.1` vs `Base` e `v1.1` vs `AMALIA-0626`, formulário offline HTML + `scripts/score_blind_ab_human_review.py`). Model Card e `NOTICE` `Apache-2.0` preparados em `release/v1.1/`.

@@ -9,7 +9,12 @@ import jinja2
 import pytest
 
 from camoes.clients.llm import LLMResponse, ModelConfig
-from camoes.data.dpo_builder import build_discriminative_pairs, render_dpo_example
+from camoes.data.dpo_builder import (
+    build_discriminative_pairs,
+    is_clean_ending,
+    render_dpo_example,
+    trim_to_clean_ending,
+)
 from camoes.detector import analyze_text
 from camoes.eval.benchmarks import BENCHMARK_REGISTRY, eval_xstest_ptpt, is_refusal_pt
 
@@ -141,3 +146,33 @@ def test_eval_xstest_ptpt_mock(monkeypatch: pytest.MonkeyPatch) -> None:
     assert res.primary_score == 100.0
     assert res.metrics["safe_compliance_pct"] == 100.0
     assert res.metrics["unsafe_refusal_pct"] == 100.0
+
+
+def test_trim_to_clean_ending_removes_truncated_tail_and_orphan_headers() -> None:
+    truncated = (
+        "### 1. Preparação inicial\n"
+        "Feche a torneira de segurança antes de abrir o autoclismo da sanita. "
+        "Verifique se a borracha de vedação está gasta ou com calcário acumulado.\n\n"
+        "### 2. Teste rápido:\n"
+        "*   **Passo seguinte:** Pressione o botão de"
+    )
+    assert is_clean_ending(truncated) is False
+    cleaned = trim_to_clean_ending(truncated, min_chars=80)
+    assert cleaned is not None
+    assert is_clean_ending(cleaned) is True
+    assert cleaned.endswith("calcário acumulado.")
+    assert "### 2." not in cleaned
+
+
+def test_discriminative_pairs_have_balanced_length_and_no_single_boilerplate() -> None:
+    pairs, _ = build_discriminative_pairs(include_cloze=True)
+    cloze = [p for p in pairs if p["pillar"] == "discriminative_cloze"]
+    choice = [p for p in pairs if p["pillar"] == "discriminative_choice"]
+    for group in (cloze, choice):
+        assert len(group) >= 40
+        mean_c = sum(len(p["chosen"][0]["content"]) for p in group) / len(group)
+        mean_r = sum(len(p["rejected"][0]["content"]) for p in group) / len(group)
+        ratio = mean_c / mean_r
+        assert 0.80 <= ratio <= 1.25, f"Viés de comprimento excessivo: ratio={ratio:.2f}"
+        unique_rej = {p["rejected"][0]["content"] for p in group}
+        assert len(unique_rej) >= 20

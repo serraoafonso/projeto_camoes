@@ -1,0 +1,50 @@
+Projeto CAMÕES — CAMÕES-v1.1-BF16
+Copyright 2026 Projeto CAMÕES Contributors
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+
+================================================================================
+THIRD-PARTY MODEL AND DATASET ATTRIBUTIONS
+================================================================================
+
+This derivative model (CAMÕES-v1.1-BF16) is built strictly on permissively
+licensed open-weight models and open datasets audited under the CAMÕES legal
+provenance policy (docs/DATA_PROVENANCE.md):
+
+1. Base Model: Qwen/Qwen3.5-9B
+   Copyright Alibaba Cloud / Qwen Team
+   License: Apache License 2.0 (https://huggingface.co/Qwen/Qwen3.5-9B)
+   Role: Base weights, native reasoning (<think>), and native tool-calling.
+
+2. European Portuguese Culture & Multi-Turn Data: amalia-llm/PT-Culture_Data
+   Projeto AMALIA (Simplício et al., PROPOR 2026 / arXiv:2603.26511)
+   License: Apache License 2.0 (https://huggingface.co/datasets/amalia-llm/PT-Culture_Data)
+   Role: Stratified Portuguese cultural QA, proverbs, and multi-turn dialogues,
+   as well as public European Portuguese evaluation suites (PT-C, ALBA MCQ,
+   Cultura Viva, PT-Exams, P3B3, MATH-500-PT, XSTest pt-PT).
+
+3. Mathematics & Reasoning Replay: open-r1/OpenR1-Math-220k
+   Hugging Face Open-R1 Team
+   License: Apache License 2.0 (https://huggingface.co/datasets/open-r1/OpenR1-Math-220k)
+   Role: Mathematical reasoning and clean </think> closure replay.
+
+4. Software Engineering Replay: nvidia/Nemotron-SFT-SWE-v2 (filtered subset)
+   NVIDIA Corporation
+   License: Filtered row-by-row strictly for permissive SPDX licenses
+   (CC-BY-4.0 / Apache-2.0 / MIT / BSD-2-Clause / BSD-3-Clause).
+   Source: https://huggingface.co/datasets/nvidia/Nemotron-SFT-SWE-v2
+
+5. Original CAMÕES Datasets (camoes_everyday_pt_qwen35, camoes_self_replay_qwen35,
+   camoes_discriminative_pt):
+   Generated strictly using Qwen/Qwen3.5-9B (Apache-2.0) and original human-authored
+   prompts/catalogs created by Projeto CAMÕES under Apache License 2.0.

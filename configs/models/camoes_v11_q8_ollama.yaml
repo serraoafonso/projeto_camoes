@@ -1,0 +1,11 @@
+name: "CAMÕES-v1.1 (Ollama local Q8_0)"
+model: "camoes-v1.1:q8_0"
+base_url: "$OLLAMA_BASE_URL"
+api_key_env: "OLLAMA_API_KEY"
+default_api_key: "ollama"
+temperature: 0.0
+max_tokens: 4096
+extra_body:
+  reasoning_effort: "none"
+supports_tools: true
+notes: "CAMÕES-v1.1-BF16 quantizado para GGUF Q8_0 (~9.5 GB, quase sem perda face a BF16) em Ollama local."

@@ -17,6 +17,13 @@ def test_clean_pt_pt_sentences_have_zero_score() -> None:
         "Tendo em conta a calçada portuguesa, o passeio até à estação foi agradável.",
         "Espero que ele controle a situação com rigor e serenidade.",
         "Ele comprou um fato novo para a festa e umas calças de fato de treino.",
+        "O canalizador arranjou a fuga de água na sanita e no lava-loiça com uma chave de fendas.",
+        "Comi uma sandes de queijo e fiambre, brócolos com alho-francês e orégãos, e vesti o fato de banho.",
+        "O avião iniciou a descolagem com a bagagem de porão e o carro parou na berma com bons travões.",
+        "Foi um gesto terno junto à pia batismal da igreja antiga.",
+        "Trocaram olhares ternos enquanto ouviam as baladas de Coimbra no concerto.",
+        "O pintor terminou a tela a óleo e verificou a conta corrente de fornecedores.",
+        "A crítica serviu de freio aos excessos; tirei uma senha no balcão da farmácia.",
     ]
     for sample in pt_pt_samples:
         res = analyze_text(sample)
@@ -87,6 +94,31 @@ def test_conversation_drift_tracking() -> None:
     assert drift.drift_delta > 0.3
     assert drift.turn_results[0].pt_br_score == 0.0
     assert drift.turn_results[2].pt_br_score > 0.3
+
+
+def test_detects_v12_subtle_pt_br_slips() -> None:
+    samples = [
+        "O encanador usou água sanitária perto do vaso sanitário e da pia da cozinha.",
+        "Guardei o maiô e a jaqueta com zíper no porta-malas e freei no acostamento.",
+        "Temperei a abobrinha, o alho-poró e os brócolis com orégano para o sanduíche.",
+        "A decolagem e a aterrissagem correram bem com a bagagem despachada.",
+    ]
+    for sample in samples:
+        res = analyze_text(sample)
+        assert res.is_pt_br is True, f"Deveria detetar pt-BR v1.2 em: {sample!r}"
+        assert res.category_counts.get("vocabulario_br", 0) >= 3
+
+
+def test_detects_v12_audit_syntax_and_lexical_gaps() -> None:
+    samples = [
+        "Tu fez o jantar com creme de leite e carne moída.",
+        "Encontrei ela depois de baixar a aplicação e criar uma senha forte.",
+        "Te disse para chutar à baliza e fazer um curativo no joelho.",
+    ]
+    for sample in samples:
+        res = analyze_text(sample)
+        assert res.is_pt_br is True, f"Deveria detetar lacunas v1.2.1 em: {sample!r}"
+        assert res.hit_count >= 2
 
 
 def test_grpo_reward_prefers_pt_pt() -> None:
