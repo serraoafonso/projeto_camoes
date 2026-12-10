@@ -109,3 +109,38 @@ def test_v11_bf16_train_configs_and_cloze_pairs() -> None:
     for p in cloze[:30]:
         assert "Resposta:" in p["chosen"][0]["content"]
         assert analyze_text(p["chosen"][0]["content"]).pt_br_score == 0.0
+
+
+def test_concise_pt_catalog_is_clean_apache2_and_well_calibrated() -> None:
+    from camoes.data.concise_pt_catalog import (
+        build_concise_everyday_dialogues,
+        build_concise_selective_dpo_pairs,
+    )
+    from camoes.detector import analyze_text
+
+    dialogues = build_concise_everyday_dialogues()
+    assert len(dialogues) >= 30
+    for row in dialogues:
+        assert_v10_record_compliant(row)
+        asst_msgs = [m["content"] for m in row["messages"] if m["role"] == "assistant"]
+        assert len(asst_msgs) >= 2
+        for txt in asst_msgs:
+            assert len(txt.split()) < 55
+            assert "\n-" not in txt and "\n*" not in txt
+            assert analyze_text(txt, rule_scope="core").pt_br_score == 0.0
+            assert analyze_text(txt, rule_scope="held_out").pt_br_score == 0.0
+
+    dpo_pairs = build_concise_selective_dpo_pairs()
+    assert len(dpo_pairs) >= 30
+    for pair in dpo_pairs:
+        assert_v10_record_compliant(pair)
+        assert pair["pillar"] == "concise_selective"
+        ch = pair["chosen"][0]["content"]
+        rj = pair["rejected"][0]["content"]
+        assert len(ch.split()) < 55
+        assert len(rj.split()) >= 100
+        assert "\n-" not in ch and "###" not in ch
+        assert "###" in rj and "\n-" in rj
+        assert analyze_text(ch, rule_scope="core").pt_br_score == 0.0
+        assert analyze_text(ch, rule_scope="held_out").pt_br_score == 0.0
+        assert analyze_text(rj, rule_scope="core").pt_br_score == 0.0

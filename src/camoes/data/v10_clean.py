@@ -76,6 +76,11 @@ V10_SOURCE_METADATA: dict[str, dict[str, str]] = {
         "attribution": "Projeto CAMÕES — catálogo contrastivo original pt-PT vs pt-BR (Apache-2.0)",
         "upstream_repo": "https://github.com/serraoafonso/projeto_camoes",
     },
+    "camoes_concise_pt": {
+        "license": "apache-2.0",
+        "attribution": "Projeto CAMÕES — catálogo original de diálogos curtos e concisão seletiva em pt-PT (Apache-2.0)",
+        "upstream_repo": "https://github.com/serraoafonso/projeto_camoes",
+    },
 }
 
 

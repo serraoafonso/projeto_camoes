@@ -27,6 +27,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+from camoes.data.concise_pt_catalog import build_concise_everyday_dialogues
 from camoes.data.dpo_builder import build_discriminative_pairs, trim_to_clean_ending
 from camoes.data.loaders import load_alba_mcq, load_pt_c, load_xstest_ptpt
 from camoes.data.phase1_lab import (
@@ -214,10 +215,17 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--output", type=Path, default=Path("data/phase1/camoes_sft_v12_bf16.jsonl"))
     parser.add_argument("--n-culture-rich", type=int, default=600)
     parser.add_argument("--n-culture-short-facts", type=int, default=160)
+    parser.add_argument("--short-facts-min-chars", type=int, default=60)
+    parser.add_argument("--short-facts-max-chars", type=int, default=5800)
     parser.add_argument("--n-culture-multiturn", type=int, default=370)
     parser.add_argument("--n-culture-proverbs", type=int, default=40)
     parser.add_argument("--min-culture-single-chars", type=int, default=450)
     parser.add_argument("--min-culture-mt-chars", type=int, default=360)
+    parser.add_argument(
+        "--include-concise-everyday",
+        action="store_true",
+        help="Incluir os 36 diálogos quotidianos curtos e naturais em pt-PT (camoes_concise_pt, 25–50 palavras, 0 bullets).",
+    )
     parser.add_argument("--n-math", type=int, default=250)
     parser.add_argument("--n-swe", type=int, default=200)
     parser.add_argument("--max-chars", type=int, default=5800)
@@ -264,13 +272,13 @@ def main() -> int:
     stats_report.append(st_cult_rich.to_dict())
 
     raw_culture_facts = load_pt_culture_stratified(
-        n_single_turn=args.n_culture_short_facts + 60,
+        n_single_turn=args.n_culture_short_facts + 80,
         n_multiturn=0,
         include_v1_proverbs=False,
-        max_chars=args.max_chars,
+        max_chars=args.short_facts_max_chars,
         seed=args.seed + 17,
-        preferred_task_types=("QA_Short", "Verification"),
-        min_assistant_chars=60,
+        preferred_task_types=("QA_Short", "Verification", "QA"),
+        min_assistant_chars=args.short_facts_min_chars,
     )
     clean_culture_facts, st_cult_facts = filter_sft_records(
         raw_culture_facts,
@@ -324,6 +332,18 @@ def main() -> int:
     all_clean.extend(clean_everyday)
     stats_report.append(st_everyday.to_dict())
 
+    clean_concise: list[dict[str, Any]] = []
+    if args.include_concise_everyday:
+        raw_concise = build_concise_everyday_dialogues()
+        clean_concise, st_concise = filter_sft_records(
+            raw_concise,
+            source_name="camoes_concise_pt",
+            bench_ngrams=bench_ngrams,
+            max_pt_br_score=0.0,
+        )
+        all_clean.extend(clean_concise)
+        stats_report.append(st_concise.to_dict())
+
     raw_contrastive, disc_skipped = _build_contrastive_sft_examples(seed=args.seed)
     clean_contrastive, st_contrastive = filter_sft_records(
         raw_contrastive,
@@ -335,6 +355,7 @@ def main() -> int:
     stats_report.append(st_contrastive.to_dict())
     print(
         f"    Everyday Qwen3.5 mantidos: {len(clean_everyday)} (raw={len(raw_everyday)}) | "
+        f"Quotidianos curtos pt-PT: {len(clean_concise)} | "
         f"Contrastivos originais: {len(clean_contrastive)} (skipped overlap={len(disc_skipped)})",
         flush=True,
     )
@@ -419,7 +440,7 @@ def main() -> int:
     pt_asst_lens = [
         len(str(m.get("content") or ""))
         for r in all_clean
-        if r.get("source") in {"amalia-llm/PT-Culture_Data", "camoes_everyday_pt_qwen35"}
+        if r.get("source") in {"amalia-llm/PT-Culture_Data", "camoes_everyday_pt_qwen35", "camoes_concise_pt"}
         for m in r.get("messages", [])
         if m.get("role") == "assistant" and m.get("content")
     ]

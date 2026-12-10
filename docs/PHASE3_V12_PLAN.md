@@ -121,9 +121,10 @@ python scripts/eval_adapter_gpu.py \
 ## 5. Receita Corrigida e Ordem de Execução — `CAMÕES-v1.2b-BF16`
 
 Ajustes aplicados antes da nova sessão A100-80GB:
-- **Balanço por tokens de assistente (`data/phase1/camoes_sft_v12b_bf16.jsonl`, `1 853` ex.):** `75,6%` pt-PT (`PT-Culture` `55,2%`, `everyday` `18,3%`, `discriminative` `2,1%`), `12,2%` *tool-calling* (`226` ex.), `14,4%` replay técnico (`57` Math `<= 3 600` chars + `90` SWE `<= 2 800` chars).
+- **Balanço por tokens + concisão seletiva (`data/phase1/camoes_sft_v12b_bf16.jsonl`, `1 879` ex.):** `74,05%` chars de assistente em pt-PT (`PT-Culture` `51,22%` [820 ricos + 300 factos naturais curtos], `everyday` `19,52%`, `discriminative` `2,23%`, `concise_pt` `1,08%` [36 diálogos curtos sem bullets]), **`22,1%`** dos turnos conversacionais pt-PT com `< 50` palavras (vs `10,8%` antes), `12,03%` *tool-calling* (`226` ex.), `15,29%` replay técnico (`57` Math + `90` SWE), `0` hits `core` pt-BR e `0` contaminação *13-grams*.
+- **DPO com concisão seletiva (`data/phase1/camoes_dpo_v12b_bf16.jsonl`, `515` pares, 100% Apache-2.0):** mantém intactos e neutros em comprimento os `479` pares de contraste pt-PT vs pt-BR e acrescenta `36` pares `concise_selective` apenas em perguntas simples/diretas (`chosen` natural `2–4` frases, `med=38w`, `0` bullets vs `rejected` prolixo em pt-PT com subtítulos/listas, `med=138,5w`).
 - **Zero truncagem de `<|im_end|>` no SFT:** `max_seq_length: 3072` em `configs/train/layer1_sft_v12b_bf16.yaml` e proteção automática em `sft_masking.py` (`mask_truncated_turn=True`) + registo de `truncated_assistant_turns` em `train_summary.json`.
-- **Gradientes estáveis sem `packing`:** `per_device_train_batch_size: 1` (zero padding no `GatedDeltaNet`) + `gradient_accumulation_steps: 16` (`~156` passos em `1,35` épocas a `lr=5.0e-5`).
+- **Gradientes estáveis sem `packing`:** `per_device_train_batch_size: 1` (zero padding no `GatedDeltaNet`) + `gradient_accumulation_steps: 16` (`~158` passos em `1,35` épocas a `lr=5.0e-5`).
 - **Avaliação blindada em `batch=1` (`scripts/eval_adapter_gpu.py`):** gravação incremental conversa a conversa no `P3B3` com `--resume`, flag `--only-p3b3` para baselines `P3B3@1024`, `--p3b3-repetition-penalty` e registo de `generation_mode` no `scoreboard.json`.
 
 ```bash
@@ -145,7 +146,7 @@ python scripts/eval_adapter_gpu.py \
 #    (confirmar no log inicial que `ignored_config_keys` não inclui `rpo_alpha`)
 python scripts/train_layer2_dpo.py \
   --config configs/train/layer2_dpo_v12b_bf16.yaml \
-  --dataset data/phase1/camoes_dpo_v12_bf16.jsonl \
+  --dataset data/phase1/camoes_dpo_v12b_bf16.jsonl \
   --output-dir outputs/camoes_v12b_dpo_bf16 \
   --merge-16bit-dir outputs/camoes_v12b_dpo_bf16/merged_16bit
 

@@ -30,7 +30,7 @@ O **Projeto CAMÕES** (*open-source* sob licença `Apache-2.0`) tem dois objetiv
 
 - `src/camoes/detector/` — Detetor determinístico de pt-BR por regras (`rules.py`, `analyzer.py`, `v0.2.0` com separação `CORE_RULES` vs `HELD_OUT_RULES` anti-Goodhart) e recompensa GRPO (`pt_pt_grpo_reward`, apenas `core`). Ignora blocos de código e `<think>`.
 - `src/camoes/eval/` — Placar unificado (`benchmarks.py`, `runner.py`, `stats.py` para loops/truncagem/Wilson/McNemar, `extractors.py`, `prompts.py`, `judge.py`, `jev_judge.py` para juiz A/B calibrado TypeSafe Jev).
-- `src/camoes/data/` — Loaders Hugging Face (`loaders.py`, incl. `xstest_ptpt`), laboratório de mistura Fase 1 (`phase1_lab.py`), carregadores/auditoria `Apache-2.0` limpa para a `v1.0` (`v10_clean.py`), construtor DPO (`dpo_builder.py`), máscara SFT *assistant-only* e metadados de reprodutibilidade (`sft_masking.py`), catálogo de *self-replay* (`self_replay_catalog.py`) e descontaminador de *13-grams* (`decontamination.py`).
+- `src/camoes/data/` — Loaders Hugging Face (`loaders.py`, incl. `xstest_ptpt`), laboratório de mistura Fase 1 (`phase1_lab.py`), carregadores/auditoria `Apache-2.0` limpa para a `v1.0` (`v10_clean.py`), construtor DPO (`dpo_builder.py`), catálogo de concisão seletiva e diálogos curtos pt-PT (`concise_pt_catalog.py`), máscara SFT *assistant-only* e metadados de reprodutibilidade (`sft_masking.py`), catálogo de *self-replay* (`self_replay_catalog.py`) e descontaminador de *13-grams* (`decontamination.py`).
 - `src/camoes/clients/` — Cliente OpenAI-compatible unificado para Ollama, vLLM e OpenRouter (`llm.py`).
 - `src/camoes/cli.py` — CLI `camoes` (`detect`, `benchmarks`, `eval`, `compare`, `decontaminate`).
 - `configs/models/` — Perfis YAML de inferência dos modelos avaliados.
