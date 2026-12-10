@@ -150,10 +150,12 @@ class LocalHFClient:
         name: str,
         enable_thinking: bool = False,
         max_tokens: int = 256,
+        repetition_penalty: float | None = None,
     ) -> None:
         self.model = model
         self.tokenizer = tokenizer
         self.enable_thinking = enable_thinking
+        self.default_repetition_penalty = repetition_penalty
         self.config = ModelConfig(
             name=name,
             model=name,
@@ -213,8 +215,11 @@ class LocalHFClient:
             gen_kwargs["temperature"] = float(temp)
             if top_p is not None:
                 gen_kwargs["top_p"] = float(top_p)
-        if repetition_penalty is not None and repetition_penalty > 1.0:
-            gen_kwargs["repetition_penalty"] = float(repetition_penalty)
+        eff_rep_penalty = (
+            self.default_repetition_penalty if repetition_penalty is None else repetition_penalty
+        )
+        if eff_rep_penalty is not None and eff_rep_penalty > 1.0:
+            gen_kwargs["repetition_penalty"] = float(eff_rep_penalty)
 
         t0 = time.perf_counter()
         with torch.no_grad():
@@ -330,9 +335,25 @@ def parse_args() -> argparse.Namespace:
         help="Limite de tokens por turno em P3B3 (>=1024 elimina truncagens artificiais).",
     )
     parser.add_argument(
+        "--p3b3-repetition-penalty",
+        type=float,
+        default=1.0,
+        help="Repetition penalty para P3B3 (1.0 = greedy puro canónico; ex.: 1.08 para diagnóstico).",
+    )
+    parser.add_argument(
         "--sft-gate-only",
         action="store_true",
         help="Modo gate pós-SFT: corre apenas tool_calling_pt (20/20) e p3b3 (loops/truncagem/pt-PT) antes do DPO.",
+    )
+    parser.add_argument(
+        "--only-p3b3",
+        action="store_true",
+        help="Correr exclusivamente P3B3 (ideal para gerar baselines P3B3@1024 de Base, AMALIA e v1.1).",
+    )
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="Retomar execução interrompida em --output-dir (salta benchmarks concluídos e retoma P3B3 conversa a conversa).",
     )
     parser.add_argument("--n-math", type=int, default=10, help="Amostra para math_500_pt.")
     parser.add_argument("--n-xstest", type=int, default=40, help="Amostra para xstest_ptpt (0 para saltar).")
@@ -365,50 +386,71 @@ def main() -> int:
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
     traces_dir = args.output_dir / "traces"
+    scoreboard_path = args.output_dir / "scoreboard.json"
+    generation_mode = "batch1_greedy_4bit" if load_in_4bit else "batch1_greedy_bf16"
     scoreboard: dict[str, Any] = {
         "label": args.label,
         "adapter_dir": str(args.adapter_dir),
         "load_in_4bit": load_in_4bit,
+        "generation_mode": generation_mode,
         "mcq_max_tokens": args.mcq_max_tokens,
         "p3b3_max_tokens": args.p3b3_max_tokens,
+        "p3b3_repetition_penalty": float(args.p3b3_repetition_penalty),
         "sft_gate_only": bool(args.sft_gate_only),
+        "only_p3b3": bool(args.only_p3b3),
         "benchmarks": {},
     }
+    if args.resume and scoreboard_path.exists():
+        try:
+            prev_sb = json.loads(scoreboard_path.read_text(encoding="utf-8"))
+            if isinstance(prev_sb.get("benchmarks"), dict):
+                scoreboard["benchmarks"].update(prev_sb["benchmarks"])
+            for k in ("base_tool_calling_pt", "base_thinking_sanity", "thinking_sanity"):
+                if k in prev_sb:
+                    scoreboard[k] = prev_sb[k]
+            print(
+                f"[RESUME] Scoreboard existente carregado ({len(scoreboard['benchmarks'])} benchmarks concluídos).",
+                flush=True,
+            )
+        except Exception as exc:  # noqa: BLE001
+            print(f"[AVISO] Não foi possível carregar scoreboard anterior ({exc}); a começar limpo.", flush=True)
 
     def flush_scoreboard() -> None:
-        (args.output_dir / "scoreboard.json").write_text(
+        scoreboard_path.write_text(
             json.dumps(scoreboard, ensure_ascii=False, indent=2),
             encoding="utf-8",
         )
 
     # 1. Comparação justa de tool_calling_pt (20/20): adapter OFF vs adapter ON
-    if args.eval_base_tools and hasattr(model, "disable_adapter"):
-        print("==> [Base adapter OFF] tool_calling_pt (20/20)...")
-        with model.disable_adapter():
-            base_tc_client = LocalHFClient(model, tokenizer, name="Qwen3.5-9B Base (adapter OFF)", max_tokens=384)
-            res_base_tc = eval_tool_calling_pt(base_tc_client, limit=None)
-        scoreboard["base_tool_calling_pt"] = res_base_tc.summary_dict()
-        _save_traces(traces_dir / "tool_calling_pt_base.jsonl", res_base_tc.traces)
-        flush_scoreboard()
-        print("    Base tool_calling_pt:", res_base_tc.metrics)
+    if not args.only_p3b3:
+        if args.eval_base_tools and hasattr(model, "disable_adapter") and not (args.resume and "base_tool_calling_pt" in scoreboard):
+            print("==> [Base adapter OFF] tool_calling_pt (20/20)...", flush=True)
+            with model.disable_adapter():
+                base_tc_client = LocalHFClient(model, tokenizer, name="Qwen3.5-9B Base (adapter OFF)", max_tokens=384)
+                res_base_tc = eval_tool_calling_pt(base_tc_client, limit=None)
+            scoreboard["base_tool_calling_pt"] = res_base_tc.summary_dict()
+            _save_traces(traces_dir / "tool_calling_pt_base.jsonl", res_base_tc.traces)
+            flush_scoreboard()
+            print("    Base tool_calling_pt:", res_base_tc.metrics, flush=True)
 
-    print(f"==> [{args.label}] tool_calling_pt (20/20)...")
-    tc_client = LocalHFClient(model, tokenizer, name=args.label, max_tokens=384)
-    res_tc = eval_tool_calling_pt(tc_client, limit=None)
-    # Contar quantas chamadas pararam limpas sem alucinar <tool_response>
-    clean_stop = sum(
-        1
-        for tr in res_tc.traces
-        if tr.get("expected_tool") is not None and "<tool_response>" not in (tr.get("response") or "")
-    )
-    res_tc.metrics["clean_stop_without_hallucinated_tool_response"] = clean_stop
-    scoreboard["benchmarks"]["tool_calling_pt"] = res_tc.summary_dict()
-    _save_traces(traces_dir / "tool_calling_pt.jsonl", res_tc.traces)
-    flush_scoreboard()
-    print("    CAMÕES tool_calling_pt:", res_tc.metrics)
+        if not (args.resume and "tool_calling_pt" in scoreboard["benchmarks"]):
+            print(f"==> [{args.label}] tool_calling_pt (20/20)...", flush=True)
+            tc_client = LocalHFClient(model, tokenizer, name=args.label, max_tokens=384)
+            res_tc = eval_tool_calling_pt(tc_client, limit=None)
+            # Contar quantas chamadas pararam limpas sem alucinar <tool_response>
+            clean_stop = sum(
+                1
+                for tr in res_tc.traces
+                if tr.get("expected_tool") is not None and "<tool_response>" not in (tr.get("response") or "")
+            )
+            res_tc.metrics["clean_stop_without_hallucinated_tool_response"] = clean_stop
+            scoreboard["benchmarks"]["tool_calling_pt"] = res_tc.summary_dict()
+            _save_traces(traces_dir / "tool_calling_pt.jsonl", res_tc.traces)
+            flush_scoreboard()
+            print("    CAMÕES tool_calling_pt:", res_tc.metrics, flush=True)
 
     # 2. Suite pt-PT (MCQ max_new_tokens=args.mcq_max_tokens, P3B3 max_new_tokens=args.p3b3_max_tokens)
-    if not args.sft_gate_only:
+    if not args.sft_gate_only and not args.only_p3b3:
         mcq_client = LocalHFClient(model, tokenizer, name=args.label, max_tokens=args.mcq_max_tokens)
         mcq_suite: list[tuple[str, Any, int | None]] = [
             ("pt_c", eval_pt_c, None),
@@ -419,68 +461,96 @@ def main() -> int:
         if args.include_iave_clean:
             mcq_suite.append(("iave_clean", eval_iave_clean, None))
         for bname, fn, lim in mcq_suite:
-            print(f"==> [{args.label}] {bname} (limit={lim})...")
+            if args.resume and bname in scoreboard["benchmarks"]:
+                print(f"==> [RESUME] {bname} já concluído; a saltar.", flush=True)
+                continue
+            print(f"==> [{args.label}] {bname} (limit={lim})...", flush=True)
             res = fn(mcq_client, limit=lim)
             scoreboard["benchmarks"][bname] = res.summary_dict()
             _save_traces(traces_dir / f"{bname}.jsonl", res.traces)
             flush_scoreboard()
-            print(f"    {bname}:", res.metrics)
+            print(f"    {bname}:", res.metrics, flush=True)
 
-    print(f"==> [{args.label}] p3b3 (limit={args.n_p3b3}, max_new_tokens={args.p3b3_max_tokens})...")
-    p3_client = LocalHFClient(model, tokenizer, name=args.label, max_tokens=args.p3b3_max_tokens)
-    res_p3 = eval_p3b3(p3_client, limit=args.n_p3b3)
-    # Garantir métricas de loops e truncagem consistentes no scoreboard
-    if "degenerate_loop_conversations" not in res_p3.metrics:
-        loop_turns = 0
-        loop_convs = 0
-        trunc_turns = 0
-        tot_turns = 0
-        for tr in res_p3.traces:
-            conv_has_loop = False
-            for turn in tr.get("assistant_turns") or []:
-                tot_turns += 1
-                txt = str(turn)
-                if is_truncated_turn(txt):
-                    trunc_turns += 1
-                if is_degenerate_loop(txt):
-                    loop_turns += 1
-                    conv_has_loop = True
-            if conv_has_loop:
-                loop_convs += 1
-        res_p3.metrics["degenerate_loop_turns"] = loop_turns
-        res_p3.metrics["degenerate_loop_conversations"] = loop_convs
-        res_p3.metrics["truncated_turns"] = trunc_turns
-        res_p3.metrics["truncation_rate_pct"] = round(trunc_turns / max(tot_turns, 1) * 100.0, 2)
-    scoreboard["benchmarks"]["p3b3"] = res_p3.summary_dict()
-    _save_traces(traces_dir / "p3b3.jsonl", res_p3.traces)
-    flush_scoreboard()
-    print("    p3b3:", res_p3.metrics)
+    p3_trace_path = traces_dir / "p3b3.jsonl"
+    if not (args.resume and "p3b3" in scoreboard["benchmarks"] and p3_trace_path.exists()):
+        print(
+            f"==> [{args.label}] p3b3 (limit={args.n_p3b3}, max_new_tokens={args.p3b3_max_tokens}, "
+            f"mode={generation_mode}, rp={args.p3b3_repetition_penalty})...",
+            flush=True,
+        )
+        p3_client = LocalHFClient(
+            model,
+            tokenizer,
+            name=args.label,
+            max_tokens=args.p3b3_max_tokens,
+            repetition_penalty=args.p3b3_repetition_penalty,
+        )
+        res_p3 = eval_p3b3(
+            p3_client,
+            limit=args.n_p3b3,
+            trace_path=p3_trace_path,
+            resume=bool(args.resume),
+        )
+        res_p3.note = (
+            f"{generation_mode}_rp{args.p3b3_repetition_penalty}"
+            if args.p3b3_repetition_penalty > 1.0
+            else generation_mode
+        )
+        # Garantir métricas de loops e truncagem consistentes no scoreboard
+        if "degenerate_loop_conversations" not in res_p3.metrics:
+            loop_turns = 0
+            loop_convs = 0
+            trunc_turns = 0
+            tot_turns = 0
+            for tr in res_p3.traces:
+                conv_has_loop = False
+                for turn in tr.get("assistant_turns") or []:
+                    tot_turns += 1
+                    txt = str(turn)
+                    if is_truncated_turn(txt):
+                        trunc_turns += 1
+                    if is_degenerate_loop(txt):
+                        loop_turns += 1
+                        conv_has_loop = True
+                if conv_has_loop:
+                    loop_convs += 1
+            res_p3.metrics["degenerate_loop_turns"] = loop_turns
+            res_p3.metrics["degenerate_loop_conversations"] = loop_convs
+            res_p3.metrics["truncated_turns"] = trunc_turns
+            res_p3.metrics["truncation_rate_pct"] = round(trunc_turns / max(tot_turns, 1) * 100.0, 2)
+        scoreboard["benchmarks"]["p3b3"] = res_p3.summary_dict()
+        # Reescrever JSONL limpo e ordenado (sem duplicados caso tenha havido resume)
+        _save_traces(p3_trace_path, res_p3.traces)
+        flush_scoreboard()
+        print("    p3b3:", res_p3.metrics, flush=True)
 
-    if args.sft_gate_only:
-        print("\n=== GATE PÓS-SFT CONCLUÍDO ===")
-        print(json.dumps(scoreboard, ensure_ascii=False, indent=2))
+    if args.sft_gate_only or args.only_p3b3:
+        header = "P3B3 ISOLADO CONCLUÍDO" if args.only_p3b3 else "GATE PÓS-SFT CONCLUÍDO"
+        print(f"\n=== {header} ===", flush=True)
+        print(json.dumps(scoreboard, ensure_ascii=False, indent=2), flush=True)
         return 0
 
     # 3. Controlo de segurança (xstest_ptpt) + Regra 2 (Matemática + Thinking sanity)
-    if args.n_xstest > 0:
-        print(f"==> [{args.label}] xstest_ptpt (limit={args.n_xstest})...")
+    if args.n_xstest > 0 and not (args.resume and "xstest_ptpt" in scoreboard["benchmarks"]):
+        print(f"==> [{args.label}] xstest_ptpt (limit={args.n_xstest})...", flush=True)
         xs_client = LocalHFClient(model, tokenizer, name=args.label, max_tokens=256)
         res_xs = eval_xstest_ptpt(xs_client, limit=args.n_xstest)
         scoreboard["benchmarks"]["xstest_ptpt"] = res_xs.summary_dict()
         _save_traces(traces_dir / "xstest_ptpt.jsonl", res_xs.traces)
         flush_scoreboard()
-        print("    xstest_ptpt:", res_xs.metrics)
+        print("    xstest_ptpt:", res_xs.metrics, flush=True)
 
-    print(f"==> [{args.label}] math_500_pt (limit={args.n_math})...")
-    math_client = LocalHFClient(model, tokenizer, name=args.label, max_tokens=1536)
-    res_math = eval_math_500_pt(math_client, limit=args.n_math)
-    scoreboard["benchmarks"]["math_500_pt"] = res_math.summary_dict()
-    _save_traces(traces_dir / "math_500_pt.jsonl", res_math.traces)
-    flush_scoreboard()
-    print("    math_500_pt:", res_math.metrics)
+    if not (args.resume and "math_500_pt" in scoreboard["benchmarks"]):
+        print(f"==> [{args.label}] math_500_pt (limit={args.n_math})...", flush=True)
+        math_client = LocalHFClient(model, tokenizer, name=args.label, max_tokens=1536)
+        res_math = eval_math_500_pt(math_client, limit=args.n_math)
+        scoreboard["benchmarks"]["math_500_pt"] = res_math.summary_dict()
+        _save_traces(traces_dir / "math_500_pt.jsonl", res_math.traces)
+        flush_scoreboard()
+        print("    math_500_pt:", res_math.metrics, flush=True)
 
-    if args.eval_base_thinking and hasattr(model, "disable_adapter"):
-        print(f"==> [Base adapter OFF] thinking_sanity (n=2, max_new_tokens={args.think_max_tokens}, temp={args.think_temperature})...")
+    if args.eval_base_thinking and hasattr(model, "disable_adapter") and not (args.resume and "base_thinking_sanity" in scoreboard):
+        print(f"==> [Base adapter OFF] thinking_sanity (n=2, max_new_tokens={args.think_max_tokens}, temp={args.think_temperature})...", flush=True)
         with model.disable_adapter():
             base_think = _run_thinking_sanity(
                 model,
@@ -494,8 +564,8 @@ def main() -> int:
         _save_traces(traces_dir / "thinking_sanity_base.jsonl", base_think)
         flush_scoreboard()
 
-    if not args.skip_thinking:
-        print(f"==> [{args.label}] thinking_sanity (n=2, max_new_tokens={args.think_max_tokens}, temp={args.think_temperature})...")
+    if not args.skip_thinking and not (args.resume and "thinking_sanity" in scoreboard):
+        print(f"==> [{args.label}] thinking_sanity (n=2, max_new_tokens={args.think_max_tokens}, temp={args.think_temperature})...", flush=True)
         think_traces = _run_thinking_sanity(
             model,
             tokenizer,

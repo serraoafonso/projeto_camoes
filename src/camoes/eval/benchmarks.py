@@ -19,6 +19,7 @@ import json
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Callable
 
 from tqdm import tqdm
@@ -452,10 +453,30 @@ def eval_p3b3(
     *,
     limit: int | None = None,
     judges: list[LLMClient] | None = None,
+    trace_path: Path | None = None,
+    resume: bool = False,
 ) -> BenchmarkResult:
     items = load_p3b3(limit=limit)
     sys_prompt = _system_prompt(client)
     traces: list[dict[str, Any]] = []
+
+    cached_by_id: dict[str, dict[str, Any]] = {}
+    if resume and trace_path is not None and trace_path.exists():
+        for line in trace_path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            try:
+                row = json.loads(line)
+                if row.get("id") is not None and isinstance(row.get("assistant_turns"), list):
+                    cached_by_id[str(row["id"])] = row
+            except json.JSONDecodeError:
+                continue
+        if cached_by_id:
+            print(f"    [RESUME] P3B3: {len(cached_by_id)}/{len(items)} conversas já gravadas em {trace_path}.", flush=True)
+
+    if trace_path is not None and not (resume and cached_by_id):
+        trace_path.parent.mkdir(parents=True, exist_ok=True)
+        trace_path.write_text("", encoding="utf-8")
 
     conv_pt_pt_rewards: list[float] = []
     conv_held_out_rewards: list[float] = []
@@ -472,17 +493,25 @@ def eval_p3b3(
     turn_char_lengths: list[int] = []
 
     for item in tqdm(items, desc="P3B3 (multi-turno)", leave=False):
+        item_id = str(item["id"])
         user_turns: list[str] = item["conversation"]
-        messages: list[dict[str, Any]] = [{"role": "system", "content": sys_prompt}]
-        assistant_turns: list[str] = []
-        turn_latencies: list[float] = []
+        cached = cached_by_id.get(item_id)
+        if cached is not None and len(cached.get("assistant_turns") or []) == len(user_turns):
+            assistant_turns = [str(t) for t in cached["assistant_turns"]]
+            turn_latencies = list(cached.get("turn_latencies_s") or [])
+            was_cached = True
+        else:
+            messages: list[dict[str, Any]] = [{"role": "system", "content": sys_prompt}]
+            assistant_turns = []
+            turn_latencies = []
 
-        for user_msg in user_turns:
-            messages.append({"role": "user", "content": user_msg})
-            resp = client.chat(messages=messages, max_tokens=client.config.max_tokens)
-            assistant_turns.append(resp.content)
-            turn_latencies.append(round(resp.latency_s, 3))
-            messages.append({"role": "assistant", "content": resp.content})
+            for user_msg in user_turns:
+                messages.append({"role": "user", "content": user_msg})
+                resp = client.chat(messages=messages, max_tokens=client.config.max_tokens)
+                assistant_turns.append(resp.content)
+                turn_latencies.append(round(resp.latency_s, 3))
+                messages.append({"role": "assistant", "content": resp.content})
+            was_cached = False
 
         drift = analyze_conversation(assistant_turns, rule_scope="core")
         held_out_drift = analyze_conversation(assistant_turns, rule_scope="held_out")
@@ -507,7 +536,7 @@ def eval_p3b3(
                 loop_turns += 1
                 conv_has_loop = True
         if conv_has_loop:
-            loop_conv_ids.append(str(item["id"]))
+            loop_conv_ids.append(item_id)
 
         for t_idx, t_res in enumerate(drift.turn_results, start=1):
             turn_scores_agg[t_idx].append(t_res.pt_br_score)
@@ -519,19 +548,25 @@ def eval_p3b3(
                 judge_verdicts.append(verdict.to_dict())
                 if verdict.score is not None:
                     judge_scores_by_model[verdict.judge_model].append(verdict.score)
+        elif was_cached and cached is not None:
+            judge_verdicts = list(cached.get("judge_verdicts") or [])
 
-        traces.append(
-            {
-                "id": item["id"],
-                "user_turns": user_turns,
-                "assistant_turns": assistant_turns,
-                "turn_latencies_s": turn_latencies,
-                "detector_drift": drift.to_dict(),
-                "detector_held_out": held_out_drift.to_dict(),
-                "has_degenerate_loop": conv_has_loop,
-                "judge_verdicts": judge_verdicts,
-            }
-        )
+        trace_row = {
+            "id": item["id"],
+            "user_turns": user_turns,
+            "assistant_turns": assistant_turns,
+            "turn_latencies_s": turn_latencies,
+            "detector_drift": drift.to_dict(),
+            "detector_held_out": held_out_drift.to_dict(),
+            "has_degenerate_loop": conv_has_loop,
+            "judge_verdicts": judge_verdicts,
+        }
+        traces.append(trace_row)
+        if trace_path is not None and not was_cached:
+            trace_path.parent.mkdir(parents=True, exist_ok=True)
+            with trace_path.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(trace_row, ensure_ascii=False) + "\n")
+                fh.flush()
 
     n = len(items)
     mean_pt_pt_pct = sum(conv_pt_pt_rewards) / n if n else 0.0

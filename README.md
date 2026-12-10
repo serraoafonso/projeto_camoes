@@ -1,7 +1,7 @@
 # Projeto CAMÕES
 
 > **Iniciativa de I&D Open-Source (Licença Apache-2.0)**
-> **Estado atual:** `Fase 3 — CAMÕES-v1.1-BF16 exportado (GGUF Q8_0/Q4_K_M no Ollama local, 20/20 tool-calling, 85,7% em IAVE 2025–2026) e pipeline CAMÕES-v1.2-BF16 corrigida após auditoria pré-treino (SFT assistant-only, P3B3@1024, sonda held-out anti-Goodhart e Go/No-Go pré-registado; aguarda completar 21/30 sementes ev12 e treino A100)`
+> **Estado atual:** `Fase 3 — CAMÕES-v1.1-BF16 exportado (GGUF Q8_0/Q4_K_M no Ollama local, 20/20 tool-calling, 85,7% em IAVE 2025–2026); SFT v1.2 retido no Gate Pós-SFT e receita corrigida CAMÕES-v1.2b-BF16 pronta para A100 (75,6% tokens pt-PT, max_seq_length=3072 sem truncagem de <|im_end|>, grad_accum=16 e Gate em batch=1 com --resume)`
 > **Meta Principal:** Construir um modelo aberto **CAMÕES (~9B)** com fidelidade de Português Europeu (pt-PT) ao nível do **AMALIA-9B** preservando raciocínio, matemática e *tool-calling* do modelo base — deixando uma **receita aberta** e um **benchmark limpo** reutilizáveis para qualquer modelo futuro (alvo: abril de 2027).
 
 ---

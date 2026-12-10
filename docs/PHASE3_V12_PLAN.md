@@ -114,5 +114,54 @@ python scripts/eval_adapter_gpu.py \
 ### 3 Aprendizagens Técnicas Chave Deste Ciclo
 1. **Desequilíbrio de tokens sem `packing`:** com `packing: false` e `train_on_responses_only: true`, os `250` exemplos longos de `OpenR1-Math` (`~4 500` chars/resposta) + `200` `Nemotron-SWE` dominaram ~45% dos tokens de assistente e empurraram o estilo/comprimento do SFT de volta para o Base (`2 344` chars), deixando os `266` exemplos `discriminative_pt` (`128` chars) e os `70` diálogos quotidianos sub-representados em gradiente (`83,29%` pt-PT antes do DPO).
 2. **`padding_side="left"` em `batch > 1` no `Qwen3.5-9B` (GatedDeltaNet sem `causal_conv1d`):** pode induzir loops artificiais (caso `p64`: `r8=0,375` em `batch=16` vs `r8=0,000` em `batch=1`). Avaliações oficiais têm de usar `batch=1` (ou `vLLM` com kernels nativos).
-3. **Detetor de loops (`stats.py`):** `max_trigram_count >= 6` gera falsos positivos em respostas longas saudáveis (`2 000+` chars, onde um sintagma como `"o transporte público"` ocorre 6× naturalmente — 13/17 alertas foram falsos positivos); o critério fiável é `repeated_ngram_ratio(n=8) > 0,15`.
+3. **Detetor de loops (`stats.py`):** `max_trigram_count >= 6` gera falsos positivos em respostas saudáveis (enumerações curtas como `p31` ou respostas longas `2 000+` chars); `is_degenerate_loop` foi refinado (`repeated_ngram_ratio(n=8) >= 0,15`, fallback de trigramas apenas com `>= 60` palavras e `>= 8` ocorrências a densidade `>= 0,04`, ou repetição extrema `>= 12×`).
+
+---
+
+## 5. Receita Corrigida e Ordem de Execução — `CAMÕES-v1.2b-BF16`
+
+Ajustes aplicados antes da nova sessão A100-80GB:
+- **Balanço por tokens de assistente (`data/phase1/camoes_sft_v12b_bf16.jsonl`, `1 853` ex.):** `75,6%` pt-PT (`PT-Culture` `55,2%`, `everyday` `18,3%`, `discriminative` `2,1%`), `12,2%` *tool-calling* (`226` ex.), `14,4%` replay técnico (`57` Math `<= 3 600` chars + `90` SWE `<= 2 800` chars).
+- **Zero truncagem de `<|im_end|>` no SFT:** `max_seq_length: 3072` em `configs/train/layer1_sft_v12b_bf16.yaml` e proteção automática em `sft_masking.py` (`mask_truncated_turn=True`) + registo de `truncated_assistant_turns` em `train_summary.json`.
+- **Gradientes estáveis sem `packing`:** `per_device_train_batch_size: 1` (zero padding no `GatedDeltaNet`) + `gradient_accumulation_steps: 16` (`~156` passos em `1,35` épocas a `lr=5.0e-5`).
+- **Avaliação blindada em `batch=1` (`scripts/eval_adapter_gpu.py`):** gravação incremental conversa a conversa no `P3B3` com `--resume`, flag `--only-p3b3` para baselines `P3B3@1024`, `--p3b3-repetition-penalty` e registo de `generation_mode` no `scoreboard.json`.
+
+```bash
+# 1. Treinar SFT v1.2b BF16 + merge 16-bit
+python scripts/train_layer1_sft.py \
+  --config configs/train/layer1_sft_v12b_bf16.yaml \
+  --dataset data/phase1/camoes_sft_v12b_bf16.jsonl \
+  --output-dir outputs/camoes_v12b_sft_bf16 \
+  --merge-16bit-dir outputs/camoes_v12b_sft_bf16/merged_16bit
+
+# 2. GATE PÓS-SFT obrigatório em batch=1 (resiliente com --resume)
+python scripts/eval_adapter_gpu.py \
+  --adapter-dir outputs/camoes_v12b_sft_bf16/merged_16bit \
+  --output-dir results/camoes_v12b_sft_gate_eval \
+  --label CAMOES-v1.2b-SFT-BF16 \
+  --force-bf16 --sft-gate-only --n-p3b3 74 --p3b3-max-tokens 1024 --resume
+
+# 3. Apenas se o Gate Pós-SFT passar: treinar DPO v1.2b BF16 + merge 16-bit
+#    (confirmar no log inicial que `ignored_config_keys` não inclui `rpo_alpha`)
+python scripts/train_layer2_dpo.py \
+  --config configs/train/layer2_dpo_v12b_bf16.yaml \
+  --dataset data/phase1/camoes_dpo_v12_bf16.jsonl \
+  --output-dir outputs/camoes_v12b_dpo_bf16 \
+  --merge-16bit-dir outputs/camoes_v12b_dpo_bf16/merged_16bit
+
+# 4. Avaliação integral BF16 em batch=1 (+ IAVE 2025-2026) com --resume
+python scripts/eval_adapter_gpu.py \
+  --adapter-dir outputs/camoes_v12b_dpo_bf16/merged_16bit \
+  --output-dir results/camoes_v12b_final_bf16_eval \
+  --label CAMOES-v1.2b-BF16 \
+  --force-bf16 --n-mcq 240 --n-p3b3 74 --p3b3-max-tokens 1024 \
+  --n-math 30 --n-xstest 100 --include-iave-clean --resume
+
+# 5. (Opcional na mesma sessão A100) Baselines P3B3@1024 em batch=1 para A/B justo
+python scripts/eval_adapter_gpu.py \
+  --adapter-dir Qwen/Qwen3.5-9B \
+  --output-dir results/qwen35_9b_base_p3b3_1024_eval \
+  --label Qwen3.5-9B-Base \
+  --force-bf16 --only-p3b3 --n-p3b3 74 --p3b3-max-tokens 1024 --resume
+```
 

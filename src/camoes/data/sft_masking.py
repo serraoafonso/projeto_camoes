@@ -38,6 +38,8 @@ def mask_assistant_only_labels(
     input_ids: list[int],
     assistant_header_ids: list[int],
     im_end_ids: list[int],
+    *,
+    mask_truncated_turn: bool = True,
 ) -> tuple[list[int], int]:
     """Constrói `labels` com `-100` fora das respostas do assistente.
 
@@ -45,6 +47,9 @@ def mask_assistant_only_labels(
       cabeçalho `<|im_start|>assistant\n`.
     - Mantém ativos (não mascarados) o corpo da resposta do assistente **e** o marcador final
       `<|im_end|>` para que o modelo aprenda exatamente onde parar (reduzindo loops/over-generation).
+    - Quando `mask_truncated_turn=True` (por omissão), um turno de assistente truncado por
+      `max_length` (sem `<|im_end|>`) é mantido a `-100` para não ensinar o modelo a continuar
+      a gerar sem emitir token de paragem.
     - Devolve `(labels, num_unmasked_tokens)`.
     """
     n = len(input_ids)
@@ -69,13 +74,45 @@ def mask_assistant_only_labels(
                 end_pos = j + end_len
                 break
 
-        stop = end_pos if end_pos != -1 else n
+        if end_pos == -1:
+            if mask_truncated_turn:
+                continue
+            stop = n
+        else:
+            stop = end_pos
+
         for idx in range(content_start, stop):
             if labels[idx] == IGNORE_INDEX:
                 labels[idx] = input_ids[idx]
                 unmasked += 1
 
     return labels, unmasked
+
+
+def count_truncated_assistant_turns(
+    input_ids: list[int],
+    assistant_header_ids: list[int],
+    im_end_ids: list[int],
+) -> int:
+    """Conta turnos de assistente cuja sequência termina sem o respetivo `<|im_end|>`."""
+    n = len(input_ids)
+    if not assistant_header_ids or not im_end_ids:
+        return 0
+    header_len = len(assistant_header_ids)
+    end_len = len(im_end_ids)
+    truncated = 0
+    for h_start in find_subsequence_positions(input_ids, assistant_header_ids):
+        content_start = h_start + header_len
+        if content_start >= n:
+            truncated += 1
+            continue
+        found = any(
+            input_ids[j : j + end_len] == im_end_ids
+            for j in range(content_start, n - end_len + 1)
+        )
+        if not found:
+            truncated += 1
+    return truncated
 
 
 class AssistantOnlyDataCollator:

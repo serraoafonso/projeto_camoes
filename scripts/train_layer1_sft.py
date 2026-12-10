@@ -24,6 +24,7 @@ from camoes.data.sft_masking import (
     IGNORE_INDEX,
     AssistantOnlyDataCollator,
     collect_repro_metadata,
+    count_truncated_assistant_turns,
     mask_assistant_only_labels,
 )
 
@@ -136,6 +137,7 @@ def main() -> int:
         pad_id = int(getattr(text_tok, "pad_token_id", 0) or 0)
 
         truncated_no_assistant = 0
+        truncated_assistant_turns = 0
         assistant_token_fraction: float | None = None
         data_collator = None
 
@@ -168,7 +170,12 @@ def main() -> int:
                     truncation=True,
                     max_length=max_seq_len,
                 )
-                labels, unmasked = mask_assistant_only_labels(ids, assistant_header_ids, im_end_ids)
+                truncated_assistant_turns += count_truncated_assistant_turns(
+                    ids, assistant_header_ids, im_end_ids
+                )
+                labels, unmasked = mask_assistant_only_labels(
+                    ids, assistant_header_ids, im_end_ids, mask_truncated_turn=True
+                )
                 if unmasked == 0:
                     truncated_no_assistant += 1
                     continue
@@ -189,6 +196,7 @@ def main() -> int:
             print(
                 f"Dataset SFT assistant-only pronto: {len(tokenized_rows)} exemplos "
                 f"(descartados sem resposta por truncagem={truncated_no_assistant}, "
+                f"turnos truncados sem <|im_end|> mascarados={truncated_assistant_turns}, "
                 f"com <tool_call>={tool_call_rendered}, "
                 f"tokens de assistente ativos={assistant_token_fraction:.1%})"
             )
@@ -304,6 +312,7 @@ def main() -> int:
             "train_on_responses_only": train_responses_only,
             "assistant_token_fraction": assistant_token_fraction,
             "truncated_no_assistant": truncated_no_assistant,
+            "truncated_assistant_turns": truncated_assistant_turns,
             "dataset_examples": len(ds),
             "tool_call_examples_rendered": tool_call_rendered,
             "skipped_examples": skipped,

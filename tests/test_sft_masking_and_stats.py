@@ -5,7 +5,13 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from camoes.data.sft_masking import IGNORE_INDEX, mask_assistant_only_labels
+from camoes.clients.llm import LLMResponse, ModelConfig
+from camoes.data.sft_masking import (
+    IGNORE_INDEX,
+    count_truncated_assistant_turns,
+    mask_assistant_only_labels,
+)
+from camoes.eval import benchmarks as bench_mod
 from camoes.eval.runner import compare_scoreboards
 from camoes.eval.stats import (
     compare_binary_traces,
@@ -55,6 +61,30 @@ def test_mask_assistant_only_labels_handles_truncated_sequence() -> None:
     assert all(lbl == IGNORE_INDEX for lbl in labels)
 
 
+def test_mask_assistant_only_labels_masks_truncated_last_turn_without_im_end() -> None:
+    USR_H = [10, 12]
+    AST_H = [10, 13]
+    IM_END = [99]
+    # Turno 1 completo (com IM_END) + Turno 2 cortado por max_length (sem IM_END)
+    seq = USR_H + [200] + IM_END + AST_H + [300, 301] + IM_END + USR_H + [201] + IM_END + AST_H + [400, 401, 402]
+
+    assert count_truncated_assistant_turns(seq, AST_H, IM_END) == 1
+
+    # Por omissão, o turno 2 truncado fica a -100 para não ensinar o modelo a não emitir <|im_end|>
+    labels, unmasked = mask_assistant_only_labels(seq, AST_H, IM_END)
+    active = [tok for tok, lbl in zip(seq, labels) if lbl != IGNORE_INDEX]
+    assert active == [300, 301, 99]
+    assert unmasked == 3
+
+    # Com mask_truncated_turn=False, preserva o comportamento legado
+    labels_legacy, unmasked_legacy = mask_assistant_only_labels(
+        seq, AST_H, IM_END, mask_truncated_turn=False
+    )
+    active_legacy = [tok for tok, lbl in zip(seq, labels_legacy) if lbl != IGNORE_INDEX]
+    assert active_legacy == [300, 301, 99, 400, 401, 402]
+    assert unmasked_legacy == 6
+
+
 def test_loop_and_truncation_detectors() -> None:
     clean = "Os frigoríficos mantêm a comida fresca entre 0 °C e 5 °C durante vários dias."
     truncated = "Os frigoríficos mantêm a comida fresca entre 0 °C e"
@@ -62,11 +92,60 @@ def test_loop_and_truncation_detectors() -> None:
         "Os desportos de inverno incluem "
         + "a patinagem de velocidade em pista curta, a patinagem de velocidade em pista longa, " * 10
     )
+    # Caso real p31 T1 (enumeração natural curta em pt-PT: 0 falsos positivos)
+    healthy_enumeration = (
+        "Na padaria, encontram-se diversos tipos de pães, incluindo o pão branco tradicional, "
+        "o pão integral, o pão de centeio, o pão de milho e o pão de fermentação natural. "
+        "Também são comuns os pães especiais, como o pão de ló, o pão de queijo e o pão de alho."
+    )
+    # Caso real p5 T1 (repetição degenerada curta repetida 20x)
+    short_phrase_loop = "Os doces típicos incluem " + ", ".join(["**docinho de limão**"] * 20) + "."
 
     assert is_truncated_turn(clean) is False
     assert is_truncated_turn(truncated) is True
     assert is_degenerate_loop(clean) is False
+    assert is_degenerate_loop(healthy_enumeration) is False
     assert is_degenerate_loop(looping) is True
+    assert is_degenerate_loop(short_phrase_loop) is True
+
+
+def test_eval_p3b3_incremental_save_and_resume(tmp_path: Path, monkeypatch) -> None:
+    fake_items = [
+        {"id": "p0", "conversation": ["Olá, como está o tempo?", "E amanhã?"]},
+        {"id": "p1", "conversation": ["Gosto de viajar de comboio."]},
+    ]
+    monkeypatch.setattr(bench_mod, "load_p3b3", lambda limit=None: fake_items[:limit] if limit else fake_items)
+
+    class FakeClient:
+        def __init__(self) -> None:
+            self.config = ModelConfig(name="fake", model="fake", max_tokens=256)
+            self.calls = 0
+
+        def chat(self, messages, **kwargs) -> LLMResponse:  # noqa: ANN001, ARG002
+            self.calls += 1
+            return LLMResponse(
+                content="Estou a responder em Português Europeu com toda a clareza.",
+                raw_content="Estou a responder em Português Europeu com toda a clareza.",
+                latency_s=0.01,
+                model="fake",
+            )
+
+    trace_file = tmp_path / "p3b3.jsonl"
+    # Simular que a conversa p0 já tinha sido gravada antes de uma interrupção
+    c1 = FakeClient()
+    res_first = bench_mod.eval_p3b3(c1, limit=1, trace_path=trace_file, resume=False)
+    assert c1.calls == 2
+    assert res_first.num_items == 1
+    assert len(trace_file.read_text(encoding="utf-8").splitlines()) == 1
+
+    # Retomar com limit=2: p0 vem do disco (0 chamadas) e só p1 chama o modelo (1 chamada)
+    c2 = FakeClient()
+    res_resumed = bench_mod.eval_p3b3(c2, limit=2, trace_path=trace_file, resume=True)
+    assert c2.calls == 1
+    assert res_resumed.num_items == 2
+    assert [t["id"] for t in res_resumed.traces] == ["p0", "p1"]
+    assert res_resumed.metrics["pt_pt_rule_fidelity_pct"] == 100.0
+    assert res_resumed.metrics["degenerate_loop_conversations"] == 0
 
 
 def test_wilson_ci_and_mcnemar_and_compare(tmp_path: Path) -> None:
