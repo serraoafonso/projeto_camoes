@@ -114,6 +114,18 @@ def _conversation_char_length(conv: list[dict[str, Any]]) -> int:
     return total
 
 
+def _assistant_turn_lengths(conv: list[dict[str, Any]]) -> list[int]:
+    lengths: list[int] = []
+    for idx, msg in enumerate(conv):
+        if not isinstance(msg, dict):
+            continue
+        role = str(msg.get("role") or msg.get("from") or "").strip().lower()
+        is_asst = role in {"assistant", "gpt", "model"} or (not role and idx % 2 == 1)
+        if is_asst:
+            lengths.append(len(str(msg.get("content") or msg.get("value") or "")))
+    return lengths
+
+
 def load_pt_culture_stratified(
     *,
     n_single_turn: int = 800,
@@ -123,12 +135,21 @@ def load_pt_culture_stratified(
     max_chars: int = 5500,
     seed: int = 42,
     cache_dir: Path = DEFAULT_CACHE_DIR,
+    exclude_task_types: tuple[str, ...] = (),
+    preferred_task_types: tuple[str, ...] | None = None,
+    min_assistant_chars: int = 0,
+    min_multiturn_avg_chars: int = 0,
 ) -> list[dict[str, Any]]:
     """Carrega `amalia-llm/PT-Culture_Data` (Apache-2.0) estratificado por domínio cultural e multi-turno.
 
     Amostra equilibradamente todas as 9 categorias de `v2` (`Festivals`, `Holidays`, `Gastronomy`,
     `Geography`, `Heritage`, `Sports`, `Personalities`, `Literature`, `Audiovisual`), separando
     exemplos de turno único e diálogos `MultiTurn`, mais provérbios portugueses de `v1`.
+
+    Os parâmetros opcionais (`exclude_task_types`, `preferred_task_types`, `min_assistant_chars`,
+    `min_multiturn_avg_chars`) permitem na `v1.1` privilegiar respostas desenvolvidas (`QA_Long`,
+    `Cultural_Context`, `Comparison`) em detrimento de `QA_Short` / `Verification`, mantendo
+    retrocompatibilidade total com a `v1.0` quando omitidos.
     """
     rng = random.Random(seed)
     v2_path = _download_hf_file(
@@ -137,7 +158,11 @@ def load_pt_culture_stratified(
         cache_dir=cache_dir,
     )
 
-    single_by_cat: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    excluded = {t.strip() for t in exclude_task_types if t.strip()}
+    preferred = {t.strip() for t in preferred_task_types} if preferred_task_types else None
+
+    single_preferred_by_cat: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    single_fallback_by_cat: dict[str, list[dict[str, Any]]] = defaultdict(list)
     multi_by_cat: dict[str, list[dict[str, Any]]] = defaultdict(list)
 
     with v2_path.open("r", encoding="utf-8") as fh:
@@ -151,12 +176,27 @@ def load_pt_culture_stratified(
             cat = str(row.get("category") or "Other")
             task = str(row.get("_task_type") or "")
             is_mt = task == "MultiTurn" or len(conv) >= 4
+            if not is_mt and task in excluded:
+                continue
+
+            asst_lens = _assistant_turn_lengths(conv)
+            if not asst_lens:
+                continue
+            avg_asst = sum(asst_lens) / len(asst_lens)
+
             row["license"] = "apache-2.0"
             row["source"] = f"PT-Culture_Data:v2:{cat}:{'MultiTurn' if is_mt else task or 'Single'}"
             if is_mt:
+                if min_multiturn_avg_chars > 0 and avg_asst < min_multiturn_avg_chars:
+                    continue
                 multi_by_cat[cat].append(row)
             else:
-                single_by_cat[cat].append(row)
+                if min_assistant_chars > 0 and avg_asst < min_assistant_chars:
+                    continue
+                if preferred is None or task in preferred:
+                    single_preferred_by_cat[cat].append(row)
+                else:
+                    single_fallback_by_cat[cat].append(row)
 
     def _stratified_sample(buckets: dict[str, list[dict[str, Any]]], target: int) -> list[dict[str, Any]]:
         if target <= 0 or not buckets:
@@ -182,7 +222,9 @@ def load_pt_culture_stratified(
         return picked
 
     single_target = max(n_single_turn - (n_proverbs if include_v1_proverbs else 0), 0)
-    selected = _stratified_sample(single_by_cat, single_target)
+    selected = _stratified_sample(single_preferred_by_cat, single_target)
+    if len(selected) < single_target and single_fallback_by_cat:
+        selected.extend(_stratified_sample(single_fallback_by_cat, single_target - len(selected)))
     selected.extend(_stratified_sample(multi_by_cat, n_multiturn))
 
     if include_v1_proverbs and n_proverbs > 0:

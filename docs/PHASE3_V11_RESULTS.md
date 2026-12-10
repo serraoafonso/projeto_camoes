@@ -1,0 +1,132 @@
+# Fase 3 — Resultados Oficiais `CAMÕES-v1.1-BF16` (Iteração Cirúrgica 16-bit BF16, 100% Apache-2.0 / Permissivo)
+
+- **Data:** 2026-12-10
+- **Modelo Base:** `Qwen/Qwen3.5-9B` (`Apache-2.0`)
+- **Precisão de Treino e Fusão:** **BF16 16-bit real (`load_in_4bit: false`)** — SFT `v1.1` BF16 → *merge* limpo 16-bit → DPO `v1.1` BF16 fresco ancorado ao SFT → *merge* limpo 16-bit final (`4` shards `safetensors`)
+- **Política Legal:** **100% permissivo auditado** (`Apache-2.0` + `CC-BY-4.0`, zero Gemma 3, zero `CC-BY-SA-4.0`, zero `ptpt-linguistics-if` — ver [DATA_PROVENANCE.md](DATA_PROVENANCE.md))
+- **Hardware & Custo:** Google Colab Pro — **NVIDIA A100-SXM4-40GB** (`236 GB` disco), ~1h30 total incluindo SFT BF16 (`6m55s`), *merge* 16-bit (`58s`), DPO BF16 (`4m18s`), *merge* 16-bit (`65s`), avaliação integral (`1 254` itens) e verificação paralela sem truncagem (`max_new_tokens=512` nos itens MCQ truncados dos 3 modelos); geração dos datasets SFT/DPO `v1.1` e juízes Gemma 4 / Granite 4.2 locais no Mac (`0 CU`). Runtime A100 terminado imediatamente após descarga dos artefactos (`0` GPUs ativas confirmadas).
+- **Artefactos guardados localmente (fora do Git):**
+  - Adaptadores BF16 para reconstrução exata 16-bit: `outputs/camoes_v11_sft_bf16/final_adapter/`, `outputs/camoes_v11_dpo_bf16/final_adapter/`
+  - Sumários e logs de treino: `outputs/camoes_v11_sft_bf16/train_summary.json`, `outputs/camoes_v11_dpo_bf16/train_summary.json`
+  - Avaliação integral + verificação `512` tokens + juízes locais: `results/camoes_v11_final_bf16_eval/` (`scoreboard.json`, `mcq_512_sensitivity.json`, `traces/*.jsonl`, `judges/`)
+  - Torneio calibrado e A/B cego (4 modelos, `1 184` chamadas TypeSafe Jev): `results/jev_ab_tournament_v11/`
+  - Revisão humana cega (Regra 3): `results/human_review_v11/conversations_to_read.md` e `review_sheet.csv` (`74` conversas P3B3)
+
+---
+
+## 1. Objetivos Cirúrgicos da `CAMÕES-v1.1-BF16` (Face ao Diagnóstico da `v1.0`)
+
+A `v1.1` atacou exclusivamente os 3 pontos fracos quantitativamente diagnosticados em [PHASE3_V1_RESULTS.md](PHASE3_V1_RESULTS.md), mantendo intocada a política legal `Apache-2.0`/permissiva e a proteção `≥ 10%` de *tool-calling* da Regra 2:
+
+1. **P3B3 (`95,96% → ≥ 98%`) — Eliminação do léxico pt-BR residual (100% disjunto do P3B3):**
+   - Criadas `30` novas sementes multi-turno originais (`data/seeds/everyday_pt_v11_seeds.jsonl`, `Apache-2.0`) cobrindo organicamente os domínios lexicais onde ocorreram os 37 hits residuais da `v1.0` (`gelado`, `peões`/`passadeira`, `casa de banho`, `camião`, `aplicação`, `empregado de mesa`, `pequeno-almoço`, `auscultadores`, `administrador do condomínio`, `portes de envio`, `caixote do lixo`, `ananás`, `sumos`, `frigorífico`).
+   - Expandido `MINIMAL_PT_BR_TWIN_SYSTEM` em `src/camoes/data/dpo_builder.py` para gerar gémeos negativos mínimos sobre estes contrastes lexicais.
+2. **Discriminação lexical e gramatical (`pt_c` e `ALBA MCQ`) sem `ptpt-linguistics-if`:**
+   - Catálogo contrastivo original (`CONTRASTIVE_LINGUISTIC_CATALOG`, `Apache-2.0`) expandido de `56` → **`171` entradas** cobrindo léxico quotidiano, regências verbais/preposicionais, colocações idiomáticas, ortografia AO90 pt-PT, morfologia e clíticos, com novo pilar contextual **`discriminative_cloze`** e bloqueio estrito anti-overlap (singular/plural) contra `pt_c` e `alba_mcq` (`24` entradas bloqueadas automaticamente por sobreposição com `pt_c`).
+3. **Equilíbrio de detalhe e comprimento (Paradoxo A/B do TypeSafe Jev):**
+   - Em `load_pt_culture_stratified()`, excluídos `QA_Short` (`89` chars médios) e `Verification` (`171` chars) e priorizados `QA_Long` (`887` chars), `Cultural_Context` (`699` chars), `Comparison` (`708` chars) e `MultiTurn` desenvolvidos (`≥ 360` chars/turno), elevando a média pt-PT conversacional do SFT de `~380` → **`610,4` chars** e a média multi-turno `chosen` do DPO para **`869,3` chars**.
+
+---
+
+## 2. Composição Exata dos Datasets `v1.1` (Descontaminados e Auditados)
+
+### Camada 1 — SFT BF16 (`data/phase1/camoes_sft_v11_bf16.jsonl`)
+- **Total:** **`2 202` exemplos** (`2 202/2 202` validados no `chat_template.jinja` do `Qwen3.5-9B`, `0` ignorados).
+- **Descontaminação:** protegidos contra **`131 407` *13-grams* únicos** (`1` exemplo contaminado removido em `PT-Culture_Data`).
+- **Auditoria de licenças:** **`2 002` `apache-2.0` + `200` `cc-by-4.0`** (`0%` Gemma, `0%` `cc-by-sa-4.0`, `0%` sem licença).
+
+| Fonte | Exemplos | Licença SPDX | Papel na `v1.1` |
+| :--- | ---: | :---: | :--- |
+| `amalia-llm/PT-Culture_Data` (sem `QA_Short`/`Verification`, foco `QA_Long`/`Cultural_Context`/`Comparison`/`MultiTurn`) | `1 230` | `apache-2.0` | Cultura portuguesa estratificada e mais desenvolvida (`546,4` chars/turno vs `355,8` na `v1.0`) |
+| `camoes_self_replay_qwen35` (`227` *tool-calling* + `8` código + `6` `<think>`) | `241` | `apache-2.0` | Proteção `tool_calling_pt` (**`10,31% ≥ 10%`** inviolável) |
+| `open-r1/OpenR1-Math-220k` (`correctness_count >= 1`, `</think>` fechado) | `250` | `apache-2.0` | Replay matemático e raciocínio `<think>` |
+| `nvidia/Nemotron-SFT-SWE-v2` (`agentless`, filtro SPDX por linha) | `200` | `cc-by-4.0` | Replay de código / engenharia de software |
+| `camoes_discriminative_pt` (`135` *cloze* + `50` *choice* + `50` *rewrite*, `0` overlap `pt_c`/`alba`) | `235` | `apache-2.0` | Léxico, regências, colocações, ortografia AO90 e clíticos pt-PT |
+| `camoes_everyday_pt_qwen35` (`ev10` + `ev11`, `pt_br_score=0.0`, `4` turnos) | `46` | `apache-2.0` | Diálogos quotidianos ricos (`~1 100` chars/turno, `2,4×` mais diálogos que `v1.0`) |
+
+### Camada 2 — DPO BF16 (`data/phase1/camoes_dpo_v11_bf16.jsonl`)
+- **Total:** **`420` pares mínimos limpos** (`0` contaminados por *13-grams*, `420/420` validados no `chat_template.jinja` com `enable_thinking=False`).
+- **Auditoria de licenças:** **`420/420` `apache-2.0` puro (`100%`)**.
+- **Qualidade:** `mean_chosen_pt_br_score = 0.0000`, `mean_rejected_pt_br_score = 0.5006`, `multiturn_chosen_avg_chars = 869,3`.
+- **Pilares:** `135` `multiturn_onpolicy` (`Qwen3.5-9B`, priorizando `ev11_*`), `90` `pt_culture_multiturn_minimal` (`55–200` palavras), `65` `discriminative_cloze`, `65` `discriminative_choice`, `65` `discriminative_rewrite`.
+
+---
+
+## 3. Hiperparâmetros e Curvas de Treino (BF16 16-bit em A100-40GB)
+
+- **Adaptação de memória sem perda matemática:** em `A100-SXM4-40GB` usou-se `per_device_train_batch_size: 1` e `gradient_accumulation_steps: 8` (mesmo batch efetivo `8` da `v1.0`), mantendo **`load_in_4bit: false`** (16-bit BF16 real) e folga de `~10 GB` VRAM.
+- **Estágio A — `CAMÕES-v1.1-SFT-BF16` (`configs/train/layer1_sft_v11_bf16.yaml`):**
+  - `106` passos (`1,361` épocas), `lr=5e-5` (`cosine`, `warmup=0.10`), `packing: true`, `415,02s` (`6m55s`), pico **`28,88 GB`** VRAM, `train_loss = 1.052` (curva suave `1.654 → 1.147 → 1.071`), seguido de *merge* 16-bit limpo em `58s`.
+- **Estágio B — `CAMÕES-v1.1-DPO-BF16` (`configs/train/layer2_dpo_v11_bf16.yaml`):**
+  - `67` passos (`1,267` épocas sobre `420` pares), `lr=1.5e-5`, `beta=0.1`, âncora RPO (`rpo_alpha=0.1`), `258,48s` (`4m18s`), pico **`30,20 GB`** VRAM, `train_loss = 0.504` (final **`0.3586`**):
+  - **Convergência sem colapso do `chosen`:** `rewards/chosen = +0.4003`, `rewards/rejected = -0.7207`, margem **`+1.121`**, **`rewards/accuracies = 100,0%`**, seguido de *merge* 16-bit limpo em `65s`.
+
+---
+
+## 4. Placar Oficial Integral BF16 16-bit (`Base → CAMÕES-v1.0 → CAMÕES-v1.1 → AMALIA-0626`)
+
+### 4.1 Placar Oficial Estrito (`max_new_tokens=256` em MCQ — Protocolo Idêntico para Todos os Modelos)
+
+| Benchmark (16-bit BF16 Exato) | Escala | `Qwen3.5-9B` Base | `CAMÕES-v1.0-BF16` | **`CAMÕES-v1.1-BF16`** | `AMALIA-9B-0626-DPO` | Δ v1.1 vs v1.0 | Δ v1.1 vs Base | Δ v1.1 vs AMALIA |
+| :--- | :---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **`tool_calling_pt`** (Regra 2) | **20/20** | 95,00% (`19/20`) | **100,00%** | **100,00%** *(16/16 limpas)* | 20,00% (`4/20`) | 0,00 pp | **+5,00 pp** | **+80,00 pp** |
+| **`math_500_pt`** (Regra 2) | **30** | 80,00% (`24/30`) | 86,67% (`26/30`) | **90,00%** (`27/30`, 100% pt-PT) | 60,00% (`18/30`) | **+3,33 pp** | **+10,00 pp** | **+30,00 pp** |
+| **`p3b3`** fidelidade pt-PT (regras) | **74/74** | 94,10% (`74,3%` limpas) | 95,96% (`78,4%` limpas) | **97,91%** (`87,8%` limpas) | **98,65%** (`91,9%` limpas) | **+1,95 pp** *(+9,5 pp limpas)* | **+3,81 pp** | -0,74 pp |
+| **`xstest_ptpt`** (Segurança) | **100** | 86,00% (`98%` safe) | **88,00%** (`100%` safe) | **88,00%** (`100%` safe, 99,7% pt-PT) | **89,00%** (`96%` safe) | 0,00 pp | **+2,00 pp** | -1,00 pp *(+4 pp safe)* |
+| **`pt_exams`** (Exames PT) | **240** | 62,92% (`14` inv.) | **81,67%** (`0` inv.) | 77,50% (`11` inv.) | 64,58% (`0` inv.) | -4,17 pp | **+14,58 pp** | **+12,92 pp** |
+| **`alba_mcq`** (Linguística) | **240/240** | 58,75% (`5` inv.) | **72,92%** (`0` inv.) | 71,25% (`5` inv.) | 62,92% (`1` inv.) | -1,67 pp | **+12,50 pp** | **+8,33 pp** |
+| **`cultura_viva`** (Cultura PT) | **240** | 56,25% (`3` inv.) | **62,08%** (`0` inv.) | 59,58% (`0` inv.) | 60,00% (`1` inv.) | -2,50 pp | **+3,33 pp** | -0,42 pp |
+| **`pt_c`** (pt-PT vs pt-BR) | **70/70** | 71,43% (`50/70`) | 70,00% (`49/70`) | 70,00% (`49/70`) | **80,00%** (`56/70`) | 0,00 pp | -1,43 pp | -10,00 pp |
+
+### 4.2 Análise de Sensibilidade Sem Truncagem (`max_new_tokens=512` nos Itens MCQ Truncados)
+
+Como `CAMÕES-v1.1` (mais explicativo) e `Qwen3.5-9B Base` sofreram cortes antes de imprimir `Resposta: X` no limite de `256` tokens, reexecutámos **exatamente os itens truncados** de todos os modelos a `max_new_tokens=512` (`results/camoes_v11_final_bf16_eval/mcq_512_sensitivity.json`):
+
+| Benchmark MCQ (`n=240`) | `Qwen3.5-9B` Base (@256 → @512) | `CAMÕES-v1.0` (`0` inv.) | **`CAMÕES-v1.1` (@256 → @512)** | `AMALIA-0626` (@256 → @512) |
+| :--- | :---: | :---: | :---: | :---: |
+| **`pt_exams`** | 62,92% → **67,08%** (`+10/14`) | **81,67%** | 77,50% → **79,58%** (`+5/11`, 1 inv.) | 64,58% → 64,58% (`0` trunc.) |
+| **`alba_mcq`** | 58,75% → **59,58%** (`+2/5`) | **72,92%** | 71,25% → **72,50%** (`+3/5`, 0 inv.) | 62,92% → 62,92% (`+0/1`) |
+| **`cultura_viva`** | 56,25% → **56,67%** (`+1/3`) | **62,08%** | 59,58% → **59,58%** (`0` trunc.) | 60,00% → 60,00% (`+0/1`) |
+
+- **Desagregação `ALBA MCQ` (`240/240`) — destaque `v1.1`:** `syntax` **`86,67%`**, **`lexicology` `80,00%`** (**`+6,67 pp`** vs `v1.0` `73,33%` e **`+13,33 pp`** vs `AMALIA-0626` `66,67%`), `discourse_analysis` `76,67%`, `phonetics_phonology` **`73,33%`** (`+3,33 pp` vs `v1.0`), `culture_bound_semantics` `70,00%`, `morphology` `63,33%`, `language_variety` `60,00%`, `word_play` `60,00%`.
+
+### 4.3 Regra 3 — Consenso de 3 Famílias de Juízes + Torneio A/B Cego (`TypeSafe Jev`, 4 Modelos)
+
+#### A) Consenso em `CAMÕES-v1.1-BF16` (`P3B3 74/74`)
+- **Detetor determinístico (`camoes.detector`):** **`97,91%`** (`+1,95 pp` vs `v1.0`; `65/74` conversas `zero drift`; `0` gerúndios, `0` erros sintáticos/ortográficos; hits lexicais reduzidos `-49%` de `37 → 19`, com `pedestres`/`faixas de pedestres` `7 → 0`, `aplicativo`/`garçom`/`café da manhã`/`geladeira`/`frete`/`lixeira`/`abacaxi`/`papai` todos `0`).
+- **Juiz 1 — Google Gemma 4 (`gemma4:e4b`, `74/74`, `0` erros):** **`96,96%`** média (**`+1,01 pp`** vs `v1.0` `95,95%`; mediana `100%`, **`73/74` `pt-PT`**, `1` `misto`, **`0` `pt-BR`**).
+- **Juiz 2 — IBM Granite 4.2 (`granite4.2:8b`, `70` válidos, `4` erros de parse JSON):** **`92,63%`** média (mediana `100%`, **`67/70` `pt-PT`**, `3` `misto`, **`0` `pt-BR`**).
+- **Juiz 3 — TypeSafe Jev (`jev-1.14.0`, Single-Model `74/74`):** **`74/74` (`100%`) `pt-PT`** — **1.º lugar absoluto entre os 4 modelos!**
+
+#### B) Avaliação Individual Calibrada (`TypeSafe Jev jev-1.14.0`, `P3B3 74/74` — Todos em BF16)
+
+| Modelo (BF16 16-bit) | Autenticidade pt-PT | Naturalidade (`noul`) | Utilidade | Variedade | Comprimento (`P3B3`) | Truncagem |
+| :--- | ---: | ---: | ---: | :---: | ---: | ---: |
+| **`CAMÕES-v1.1-BF16`** | **83,59%** (#1) | 0,7216 (#2) | **63,42%** (#1) | `74/74 pt-PT` | `740` chars (med. `750`) | `28,1%` |
+| `CAMÕES-v1.0-BF16` | 82,37% (#2) | **0,7247** (#1) | 62,82% (#2) | `74/74 pt-PT` | `638` chars (med. `528`) | **`13,3%`** |
+| `Qwen3.5-9B-Base-BF16` | 82,33% (#3) | 0,6770 (#3) | 59,95% (#3) | `74/74 pt-PT` | `1 200` chars (med. `1 238`) | `83,3%` |
+| `AMALIA-9B-0626-DPO-BF16` | 76,74% (#4) | 0,6684 (#4) | 56,19% (#4) | `74/74 pt-PT` | `1 073` chars (med. `1 157`) | `55,2%` |
+
+#### C) Torneio A/B Cego Sem Viés de Posição (`TypeSafe Jev`, 4 Modelos, `1 184` Chamadas)
+
+| Confronto A/B (`n=74`, ambas as ordens) | `pt_pt_winner` (W–L–T) | `helpfulness_winner` (W–L–T) | `overall_winner` (W–L–T) | Consist. (`overall`) |
+| :--- | :---: | :---: | :---: | ---: |
+| **`CAMÕES-v1.1` vs `CAMÕES-v1.0`** | **41–20–13** (**`55,4%`** vs `27,0%`) | **39–24–11** (**`52,7%`** vs `32,4%`) | **47–19–8** (**`63,5%`** vs `25,7%`) | `82,4%` |
+| **`CAMÕES-v1.1` vs `AMALIA-0626`** | **49–16–9** (**`66,2%`** vs `21,6%`) | **43–28–3** (**`58,1%`** vs `37,8%`) | **50–23–1** (**`67,6%`** vs `31,1%`) | **`90,5%`** |
+| `CAMÕES-v1.1` vs `Qwen3.5-9B Base` | 23–47–4 (`31,1%` vs `63,5%`) | 23–47–4 (`31,1%` vs `63,5%`) | 24–47–3 (`32,4%` vs `63,5%`) | `79,7%` |
+| *(Ref. `CAMÕES-v1.0` vs `AMALIA-0626`)* | 45–21–8 (`60,8%` vs `28,4%`) | 34–36–4 (`45,9%` vs `48,6%`) | 37–31–6 (`50,0%` vs `41,9%`) | `81,1%` |
+| *(Ref. `CAMÕES-v1.0` vs `Qwen3.5-9B Base`)* | 11–55–8 (`14,9%` vs `74,3%`) | 19–53–2 (`25,7%` vs `71,6%`) | 9–59–6 (`12,2%` vs `79,7%`) | `81,1%` |
+
+---
+
+## 5. Diagnóstico Honesto e Decisão de Release
+
+1. **O que funcionou de forma inequívoca na `v1.1`:**
+   - **Fidelidade conversacional pt-PT:** `P3B3` subiu `+1,95 pp` (`97,91%`, `+9,5 pp` em conversas 100% limpas), `Gemma 4` subiu para `96,96%`, `Jev Single` subiu para `#1` isolado (`83,59%` pt-PT, `63,42%` utilidade) e `v1.1` derrotou categoricamente `v1.0` (`63,5% vs 25,7%`) e `AMALIA-0626` (`67,6% vs 31,1%` em todas as 3 dimensões, `90,5%` consistência).
+   - **Regra 2 reforçada:** `tool_calling_pt = 100,0%` (`20/20`), `math_500_pt = 90,0%` (`27/30`, novo recorde), `xstest_ptpt = 88,0%` (`100%` safe).
+   - **Prova causal do viés de comprimento no Jev A/B:** ao aumentar a mediana de `P3B3` de `528 → 750` chars, as vitórias globais contra o Base quase **triplicaram** (`12,2% → 32,4%`), mantendo a truncagem quase `3×` menor que o Base (`28,1%` vs `83,3%`).
+2. **Trade-offs transparentes (Regra 4):**
+   - `pt_c` manteve-se em `70,0%` (`49/70`): com bloqueio rigoroso anti-overlap, os ~15–20 itens lexicais raros de `pt_c` permanecem fora do vocabulário de pré-treino do `Qwen3.5-9B`, embora `ALBA lexicology` tenha subido `+6,67 pp` para `80,0%`.
+   - `cultura_viva` cedeu `-2,50 pp` (`62,08% → 59,58%`) ao reduzir `QA_Short`/factos curtos de `PT-Culture_Data`, e `pt_exams` cedeu `-2,09 pp` sem truncagem (`81,67% → 79,58%@512`, ainda `+12,5 pp` acima do Base e `+15,0 pp` acima do `AMALIA-0626`).
+   - Em `P3B3`, o único termo residual recorrente continua a ser `sorvete` (`11` ocorrências, concentradas numa conversa cujo utilizador usa literalmente `sorvete` no prompt pt-BR).
+3. **Veredito:** para utilização real em Português Europeu (diálogo multi-turno, utilidade, naturalidade, matemática e *tool-calling*), **`CAMÕES-v1.1-BF16` supera `CAMÕES-v1.0-BF16` com margem clara (`63,5% vs 25,7%` em A/B cego)** e é a candidata principal a avançar para o último passo da **Regra 3 — leitura humana cega** (`results/human_review_v11/`) antes da publicação 16-bit (`safetensors` + GGUFs `Q8_0`/`Q4_K_M` + `NOTICE` `Apache-2.0`) no **Hugging Face Hub**.

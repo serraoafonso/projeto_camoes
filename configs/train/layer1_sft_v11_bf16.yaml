@@ -1,0 +1,32 @@
+# Fase 3 — CAMÕES-v1.1-SFT (Produção cirúrgica BF16 16-bit em A100, 100% Apache-2.0 / permissivo)
+# Dataset: `data/phase1/camoes_sft_v11_bf16.jsonl`
+# - Prioriza PT-Culture_Data rico (`QA_Long`, `Cultural_Context`, `Comparison`, `MultiTurn` >= 360 chars)
+# - 70 sementes quotidianas pt-PT (`ev10` + `ev11` focadas no léxico residual de P3B3)
+# - Catálogo contrastivo expandido (`cloze` + `choice` + `rewrite`, 0 overlap com pt_c / alba_mcq)
+# - >= 10% self-replay tool-calling (`227` exemplos) + OpenR1-Math (250) + Nemotron-SWE-v2 (200)
+# - Merge limpo 16-bit (`--merge-16bit-dir`) antes da Camada 2 (DPO)
+base_model: "Qwen/Qwen3.5-9B"
+max_seq_length: 2048
+load_in_4bit: false
+lora_r: 16
+lora_alpha: 16
+lora_dropout: 0.0
+target_modules:
+  - q_proj
+  - k_proj
+  - v_proj
+  - o_proj
+  - gate_proj
+  - up_proj
+  - down_proj
+num_train_epochs: 1.35
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 8
+learning_rate: 5.0e-5
+lr_scheduler_type: "cosine"
+warmup_ratio: 0.10
+weight_decay: 0.01
+logging_steps: 10
+save_steps: 100
+packing: true
+seed: 42

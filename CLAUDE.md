@@ -34,11 +34,11 @@ O **Projeto CAMÕES** (*open-source* sob licença `Apache-2.0`) tem dois objetiv
 - `src/camoes/clients/` — Cliente OpenAI-compatible unificado para Ollama, vLLM e OpenRouter (`llm.py`).
 - `src/camoes/cli.py` — CLI `camoes` (`detect`, `benchmarks`, `eval`, `compare`, `decontaminate`).
 - `configs/models/` — Perfis YAML de inferência dos modelos avaliados.
-- `configs/train/` — Hiperparâmetros versionados de treino (`layer1_sft.yaml`, `layer1_sft_v02_pilot.yaml`, `layer1_sft_v10_bf16.yaml`, `layer2_dpo.yaml`, `layer2_dpo_v03_pilot.yaml`, `layer2_dpo_v10_bf16.yaml`).
-- `scripts/` — Pipelines executáveis: `build_phase1_datasets.py`, `build_v02_pilot_dataset.py`, `build_v03_dpo_dataset.py`, `build_v10_sft_dataset.py`, `build_v10_dpo_dataset.py`, `generate_self_replay.py`, `generate_multiturn_dpo.py`, `train_layer1_sft.py`, `train_layer2_dpo.py`, `train_layer3_grpo.py`, `eval_adapter_gpu.py`, `run_llm_judges.py`, `run_jev_ab_judge.py`, `verify_unsloth_trl.py`, `ingest_iave_pdf.py`, `export_human_review.py`.
+- `configs/train/` — Hiperparâmetros versionados de treino (`layer1_sft.yaml`, `layer1_sft_v02_pilot.yaml`, `layer1_sft_v10_bf16.yaml`, `layer1_sft_v11_bf16.yaml`, `layer2_dpo.yaml`, `layer2_dpo_v03_pilot.yaml`, `layer2_dpo_v10_bf16.yaml`, `layer2_dpo_v11_bf16.yaml`).
+- `scripts/` — Pipelines executáveis: `build_phase1_datasets.py`, `build_v02_pilot_dataset.py`, `build_v03_dpo_dataset.py`, `build_v10_sft_dataset.py`, `build_v10_dpo_dataset.py`, `build_v11_sft_dataset.py`, `build_v11_dpo_dataset.py`, `generate_self_replay.py`, `generate_multiturn_dpo.py`, `train_layer1_sft.py`, `train_layer2_dpo.py`, `train_layer3_grpo.py`, `eval_adapter_gpu.py`, `run_llm_judges.py`, `run_jev_ab_judge.py`, `verify_unsloth_trl.py`, `ingest_iave_pdf.py`, `export_human_review.py`.
 - `data/benchmarks/` — Suites locais (`tool_calling_pt/tasks.jsonl`, `iave_2024_2026/`, `tuguesice/`).
-- `data/seeds/` — Sementes multi-turno (`multiturn_dpo_seeds.jsonl`, `everyday_pt_v10_seeds.jsonl`).
-- `docs/` — Documentação viva, auditoria legal (`DATA_PROVENANCE.md`) e relatórios oficiais de cada fase/ciclo (`PHASE0_PLAYBOOK.md`, `PHASE0_INITIAL_RESULTS.md`, `PHASE2_CYCLE1_RESULTS.md`, `PHASE2_CYCLE2_RESULTS.md`, `PHASE2_CYCLE3_RESULTS.md`, `PHASE3_V1_RESULTS.md`).
+- `data/seeds/` — Sementes multi-turno (`multiturn_dpo_seeds.jsonl`, `everyday_pt_v10_seeds.jsonl`, `everyday_pt_v11_seeds.jsonl`).
+- `docs/` — Documentação viva, auditoria legal (`DATA_PROVENANCE.md`) e relatórios oficiais de cada fase/ciclo (`PHASE0_PLAYBOOK.md`, `PHASE0_INITIAL_RESULTS.md`, `PHASE2_CYCLE1_RESULTS.md`, `PHASE2_CYCLE2_RESULTS.md`, `PHASE2_CYCLE3_RESULTS.md`, `PHASE3_V1_RESULTS.md`, `PHASE3_V11_RESULTS.md`).
 - `notebooks/` — Notebook reprodutível para Google Colab GPU (`camoes_colab_gpu.ipynb`).
 - `tests/` — Testes unitários (`pytest`).
 

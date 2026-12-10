@@ -87,3 +87,25 @@ def test_v10_bf16_train_configs_enforce_16bit() -> None:
     assert dpo_cfg["max_seq_length"] == 2048
     assert dpo_cfg["beta"] == 0.1
     assert dpo_cfg["rpo_alpha"] == 0.1
+
+
+def test_v11_bf16_train_configs_and_cloze_pairs() -> None:
+    from camoes.data.dpo_builder import build_discriminative_pairs
+    from camoes.detector import analyze_text
+
+    sft_cfg = yaml.safe_load(Path("configs/train/layer1_sft_v11_bf16.yaml").read_text(encoding="utf-8"))
+    dpo_cfg = yaml.safe_load(Path("configs/train/layer2_dpo_v11_bf16.yaml").read_text(encoding="utf-8"))
+    assert sft_cfg["load_in_4bit"] is False
+    assert dpo_cfg["load_in_4bit"] is False
+    assert dpo_cfg["rpo_alpha"] == 0.1
+
+    fake_pt_c = [{"text": "...", "pt-pt": "gelado", "pt-br": "sorvete"}]
+    pairs, skipped = build_discriminative_pairs(pt_c_items=fake_pt_c, include_cloze=True)
+    # Bloqueia singular e plural de termo em pt_c
+    assert any(s.startswith("lex_35:pt_c_term_overlap") for s in skipped)
+    assert any(s.startswith("lex_36:pt_c_term_overlap") for s in skipped)
+    cloze = [p for p in pairs if p["pillar"] == "discriminative_cloze"]
+    assert len(cloze) >= 100
+    for p in cloze[:30]:
+        assert "Resposta:" in p["chosen"][0]["content"]
+        assert analyze_text(p["chosen"][0]["content"]).pt_br_score == 0.0

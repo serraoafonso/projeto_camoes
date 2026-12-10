@@ -1,0 +1,31 @@
+# Fase 3 — CAMÕES-v1.1-DPO (Produção cirúrgica BF16 16-bit em A100, 100% Apache-2.0 limpo)
+# Treinado sobre o modelo SFT v1.1 16-bit fundido (`merged_16bit`) com LoRA BF16 fresco.
+# Com ~400 pares (vs 264 na v1.0), `num_train_epochs: 1.25` equivale a ~62 steps com
+# `lr=1.5e-5`, `beta=0.1` e âncora RPO `rpo_alpha=0.1` (regime ótimo comprovado na v1.0).
+init_model: "outputs/camoes_v11_sft_bf16/merged_16bit"
+max_seq_length: 2048
+max_prompt_length: 1280
+load_in_4bit: false
+anchor_to_sft_ref: false
+lora_r: 16
+lora_alpha: 16
+lora_dropout: 0.0
+target_modules:
+  - q_proj
+  - k_proj
+  - v_proj
+  - o_proj
+  - gate_proj
+  - up_proj
+  - down_proj
+beta: 0.1
+rpo_alpha: 0.1
+num_train_epochs: 1.25
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 8
+learning_rate: 1.5e-5
+lr_scheduler_type: "cosine"
+warmup_ratio: 0.10
+logging_steps: 5
+save_steps: 50
+seed: 42
