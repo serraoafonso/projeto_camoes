@@ -1,0 +1,36 @@
+# Fase 3 — CAMÕES-v1.2b-SFT (Balanço por tokens de assistente, BF16 16-bit em A100, 100% Apache-2.0/permissivo)
+# Dataset: `data/phase1/camoes_sft_v12b_bf16.jsonl`
+# Correção face à `v1.2` (onde OpenR1-Math + Nemotron-SWE consumiam 50,5% dos tokens de assistente):
+# - Replay técnico limitado por tokens (`90` Math <= 3 600 chars + `90` SWE <= 2 800 chars ≈ ~18–20% dos tokens)
+# - Português Europeu (`PT-Culture_Data` + `everyday_pt` + `discriminative_pt` + self-replay PT) passa a ~74–76% dos tokens
+# - `tool_calling` sobe para ~12,0% (>= 10% inviolável)
+# - `train_on_responses_only: true` e `packing: false` (validado no 1.º batch)
+# - `lr=5.0e-5`, `1.35` épocas (~318 steps na A100) + Gate Pós-SFT em `batch=1` antes do DPO
+base_model: "Qwen/Qwen3.5-9B"
+max_seq_length: 2048
+load_in_4bit: false
+train_on_responses_only: true
+response_part: "<|im_start|>assistant\n"
+im_end_token: "<|im_end|>"
+lora_r: 16
+lora_alpha: 16
+lora_dropout: 0.0
+target_modules:
+  - q_proj
+  - k_proj
+  - v_proj
+  - o_proj
+  - gate_proj
+  - up_proj
+  - down_proj
+num_train_epochs: 1.35
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 8
+learning_rate: 5.0e-5
+lr_scheduler_type: "cosine"
+warmup_ratio: 0.10
+weight_decay: 0.01
+logging_steps: 10
+save_steps: 100
+packing: false
+seed: 42

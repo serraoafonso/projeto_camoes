@@ -49,8 +49,8 @@ Correr `scripts/eval_adapter_gpu.py --sft-gate-only --n-p3b3 74 --p3b3-max-token
 
 ```bash
 # 1. Completar as 21/30 sementes ev12 em falta (respostas 80–150 palavras) e reconstruir datasets v1.2
-python scripts/generate_v12_data_gpu.py --batch-size 6
-python scripts/build_v12_sft_dataset.py --cache-only-everyday
+python scripts/generate_v12_data_gpu.py --batch-size 4 --max-new-tokens 480
+python scripts/build_v12_sft_dataset.py
 python scripts/build_v12_dpo_dataset.py
 
 # 2. Reavaliar P3B3@1024 (sem truncagem) nos modelos de referência (Base, AMALIA-0626, v1.1)
@@ -85,3 +85,34 @@ python scripts/eval_adapter_gpu.py \
   --force-bf16 --n-mcq 240 --n-p3b3 74 --p3b3-max-tokens 1024 \
   --n-math 30 --n-xstest 100 --include-iave-clean
 ```
+
+---
+
+## 4. Registo Real da Execução SFT `v1.2` e Resultado do Gate Pós-SFT (2026-12-10)
+
+> **Regra 4 (Transparência Total):** o Gate Pós-SFT pré-registado **funcionou como previsto** — detetou falhas antes de gastar GPU no DPO, todos os artefactos foram descarregados localmente (`outputs/camoes_v12_sft_bf16/`, `results/camoes_v12_sft_gate_eval/`) e o runtime **NVIDIA A100-SXM4-80GB** foi terminado imediatamente (`0` GPUs ativas confirmadas).
+
+### Dados & Treino SFT `v1.2` (`CAMÕES-v1.2-SFT-BF16`)
+- **Dataset final reconstruído após completar `ev12` em BF16 na L4 (`22` diálogos SFT + `103` pares DPO em `v12_cache/`):**
+  - `data/phase1/camoes_sft_v12_bf16.jsonl`: **`2 156` exemplos** (`70` diálogos quotidianos pt-PT, `10,48%` *tool-calling* = `226` exemplos, `133 479` *13-grams* protegidos, 100% Apache-2.0/CC-BY-4.0).
+  - `data/phase1/camoes_dpo_v12_bf16.jsonl`: **`479` pares** (`164` multi-turno *on-policy*, `mean_chosen_pt_br_score = 0.0`, `mean_rejected_pt_br_score = 0.5687`, `0` contaminados, 100% Apache-2.0 puro).
+- **Treino SFT BF16 (`A100-SXM4-80GB`, `train_on_responses_only: true`, `packing: false`):**
+  - `338` passos (`1,25` épocas), `595s` (`9m55s`), `train_loss = 0,8375`, pico **`28,11 GB`** VRAM, `assistant_token_fraction = 65,43%`, verificação no 1.º batch `[OK] masked=43, active=46 (51,7%)`, `ignored_config_keys = []`, merge 16-bit em `64s`.
+
+### Veredito do Gate Pós-SFT (`tool_calling_pt` + `P3B3@1024`, `74/74`)
+- **`tool_calling_pt` (Regra 2):** **`100,0%` (`20/20`)**, **`16/16` paragens limpas**, **`100,0%` pt-PT** — **PASSOU** ✅
+- **Loops reais (`repeated_ngram_ratio(8) > 0,15`) em `P3B3@1024`:**
+  - Os loops históricos **`p13`, `p27` (`"o patinagem..."`), `p31`, `p60` desapareceram todos** (`r8 = 0,000`, limpos e coerentes!).
+  - No *run* batched (`batch=16`, `padding_side='left'`) surgiram **`4/74`** loops reais (`p22`, `p36`, `p47`, `p64`).
+  - **Diagnóstico forense em `batch=1` (`rp=1,0` vs `rp=1,08`):**
+    - `p64` (`batch=1, rp=1,0`): **`r8 = 0,000` (ZERO loop!)** — provando que `padding_side='left'` em `batch=16` com o fallback PyTorch do `GatedDeltaNet` (`Qwen3.5`) introduz artefactos de loop que não existem em `batch=1`!
+    - `p36` (`batch=1, rp=1,0`): **`r8 = 0,731` (LOOP REAL em *greedy* puro)** — auto-correção geográfica em ciclo (`"não estão no Fundão, mas sim no Fundão..."`), **eliminado a `r8 = 0,000` com `repetition_penalty = 1,08`**.
+- **Fidelidade pt-PT & Comprimento em `P3B3@1024` (antes do DPO):**
+  - `pt_pt_rule_fidelity_pct (core v0.2.0)` = **`83,29%`** (`20× sorvete`, `13× geladeira`, `6× banheiro`), `pt_pt_held_out_fidelity_pct` = **`98,39%`** (`11` hits, superior à `v1.1` `97,58%`), `truncation_rate_pct` = **`11,82%`** (`24/203` turnos), `median_turn_chars` = **`2 344`** chars (nota: no `Base@1024`, `p0 T1` tem `3 700` chars e `p64 T1` tem `1 939` chars).
+- **Decisão:** **Gate Pós-SFT retido (`NO-GO` para DPO automático)** — GPU A100 desligada imediatamente sem gastar CUs no DPO até decidir a correção de causa raiz abaixo.
+
+### 3 Aprendizagens Técnicas Chave Deste Ciclo
+1. **Desequilíbrio de tokens sem `packing`:** com `packing: false` e `train_on_responses_only: true`, os `250` exemplos longos de `OpenR1-Math` (`~4 500` chars/resposta) + `200` `Nemotron-SWE` dominaram ~45% dos tokens de assistente e empurraram o estilo/comprimento do SFT de volta para o Base (`2 344` chars), deixando os `266` exemplos `discriminative_pt` (`128` chars) e os `70` diálogos quotidianos sub-representados em gradiente (`83,29%` pt-PT antes do DPO).
+2. **`padding_side="left"` em `batch > 1` no `Qwen3.5-9B` (GatedDeltaNet sem `causal_conv1d`):** pode induzir loops artificiais (caso `p64`: `r8=0,375` em `batch=16` vs `r8=0,000` em `batch=1`). Avaliações oficiais têm de usar `batch=1` (ou `vLLM` com kernels nativos).
+3. **Detetor de loops (`stats.py`):** `max_trigram_count >= 6` gera falsos positivos em respostas longas saudáveis (`2 000+` chars, onde um sintagma como `"o transporte público"` ocorre 6× naturalmente — 13/17 alertas foram falsos positivos); o critério fiável é `repeated_ngram_ratio(n=8) > 0,15`.
+

@@ -221,6 +221,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--n-math", type=int, default=250)
     parser.add_argument("--n-swe", type=int, default=200)
     parser.add_argument("--max-chars", type=int, default=5800)
+    parser.add_argument("--max-math-chars", type=int, default=None, help="Limite específico de chars para OpenR1-Math (evita domínio excessivo de tokens).")
+    parser.add_argument("--max-swe-chars", type=int, default=None, help="Limite específico de chars para Nemotron-SWE.")
     parser.add_argument("--seed", type=int, default=42)
     return parser.parse_args()
 
@@ -358,7 +360,9 @@ def main() -> int:
     print(f"    Self-replay mantidos: {len(clean_sr)}", flush=True)
 
     print("==> 5/6: A carregar Replay técnico limpo (OpenR1-Math Apache-2.0 + Nemotron-SWE-v2 permissivo)...", flush=True)
-    raw_math = load_openr1_math_apache2(max_rows=args.n_math + 30, max_chars=args.max_chars)
+    math_cap = args.max_math_chars or args.max_chars
+    swe_cap = args.max_swe_chars or args.max_chars
+    raw_math = load_openr1_math_apache2(max_rows=args.n_math + 30, max_chars=math_cap)
     clean_math, st_math = filter_sft_records(
         raw_math,
         source_name="open-r1/OpenR1-Math-220k",
@@ -369,7 +373,7 @@ def main() -> int:
     all_clean.extend(clean_math)
     stats_report.append(st_math.to_dict())
 
-    raw_swe = load_nemotron_swe_permissive(max_rows=args.n_swe + 30, max_chars=args.max_chars)
+    raw_swe = load_nemotron_swe_permissive(max_rows=args.n_swe + 30, max_chars=swe_cap)
     clean_swe, st_swe = filter_sft_records(
         raw_swe,
         source_name="nvidia/Nemotron-SFT-SWE-v2",
@@ -420,12 +424,27 @@ def main() -> int:
         if m.get("role") == "assistant" and m.get("content")
     ]
 
+    by_source_asst_chars: Counter[str] = Counter()
+    for r in all_clean:
+        src_k = str(r.get("source"))
+        for m in r.get("messages", []):
+            if m.get("role") == "assistant":
+                c = str(m.get("content") or "")
+                tc = json.dumps(m.get("tool_calls") or [], ensure_ascii=False) if m.get("tool_calls") else ""
+                by_source_asst_chars[src_k] += len(c) + len(tc)
+    total_asst_chars = max(sum(by_source_asst_chars.values()), 1)
+    assistant_char_share_pct = {
+        k: round(v / total_asst_chars * 100.0, 2)
+        for k, v in by_source_asst_chars.most_common()
+    }
+
     manifest = {
         "version": "CAMOES-v1.2-SFT-BF16",
         "license_policy": "Apache-2.0 / permissive-only (0% Gemma, 0% CC-BY-SA, 0% unlicensed)",
         "output": str(args.output),
         "total_examples": len(all_clean),
         "by_source": dict(by_source),
+        "assistant_char_share_pct": assistant_char_share_pct,
         "by_license": dict(by_license),
         "tool_examples_with_schema": tool_examples,
         "tool_examples_pct": round(tool_pct, 2),

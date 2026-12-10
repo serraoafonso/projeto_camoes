@@ -1,0 +1,30 @@
+# Fase 3 — CAMÕES-v1.2b-DPO (Produção BF16 16-bit em A100, 100% Apache-2.0 puro)
+# Treinado sobre `outputs/camoes_v12b_sft_bf16/merged_16bit` APENAS após passar o Gate Pós-SFT em `batch=1`.
+# Dataset: `data/phase1/camoes_dpo_v12_bf16.jsonl` (`479` pares limpos, `mean_chosen_pt_br=0.0`, `mean_rejected=0.5687`).
+init_model: "outputs/camoes_v12b_sft_bf16/merged_16bit"
+max_seq_length: 2304
+max_prompt_length: 1536
+load_in_4bit: false
+anchor_to_sft_ref: false
+lora_r: 16
+lora_alpha: 16
+lora_dropout: 0.0
+target_modules:
+  - q_proj
+  - k_proj
+  - v_proj
+  - o_proj
+  - gate_proj
+  - up_proj
+  - down_proj
+beta: 0.20
+rpo_alpha: 0.20
+num_train_epochs: 1.0
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 8
+learning_rate: 1.2e-5
+lr_scheduler_type: "cosine"
+warmup_ratio: 0.10
+logging_steps: 5
+save_steps: 50
+seed: 42

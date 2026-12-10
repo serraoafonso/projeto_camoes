@@ -47,12 +47,20 @@ def is_degenerate_loop(
     ngram_n: int = 8,
     ngram_threshold: float = 0.15,
     trigram_threshold: int = 6,
+    trigram_min_density: float = 0.04,
 ) -> bool:
-    """True se a resposta entrar em loop repetitivo degenerado."""
+    """True se a resposta entrar em loop repetitivo degenerado.
+
+    Evita falsos positivos em respostas longas saudáveis (ex.: sintagma temático repetido 6x
+    num texto de 500 palavras) exigindo densidade mínima quando se usa o fallback de trigramas.
+    """
     if repeated_ngram_ratio(text, n=ngram_n) > ngram_threshold:
         return True
-    if max_trigram_count(text) >= trigram_threshold:
-        return True
+    words = _WORD_RE.findall(text.lower())
+    if len(words) >= 18:
+        max_tg = max_trigram_count(text)
+        if max_tg >= trigram_threshold and (max_tg / len(words)) >= trigram_min_density:
+            return True
     return False
 
 
