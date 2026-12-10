@@ -6,11 +6,12 @@ import math
 import re
 from collections import Counter
 from dataclasses import asdict, dataclass, field
-from typing import Any
+from typing import Any, Literal
 
-from camoes.detector.rules import ALL_RULES, NON_GERUND_WORDS
+from camoes.detector.rules import CORE_RULES, FULL_EVAL_RULES, HELD_OUT_RULES, NON_GERUND_WORDS
 
-DETECTOR_VERSION = "0.1.0"
+DETECTOR_VERSION = "0.2.0"
+RuleScope = Literal["core", "held_out", "all"]
 
 _FENCED_CODE_RE = re.compile(r"```[\s\S]*?```", re.MULTILINE)
 _INLINE_CODE_RE = re.compile(r"`[^`\n]+`")
@@ -95,11 +96,22 @@ def strip_non_prose(text: str, *, strip_thinking: bool = True) -> str:
     return cleaned
 
 
+def _select_rules(rule_scope: RuleScope):
+    if rule_scope == "core":
+        return CORE_RULES
+    if rule_scope == "held_out":
+        return HELD_OUT_RULES
+    if rule_scope == "all":
+        return FULL_EVAL_RULES
+    raise ValueError(f"rule_scope inválido: {rule_scope!r} (esperado: 'core', 'held_out' ou 'all')")
+
+
 def analyze_text(
     text: str,
     *,
     strip_thinking: bool = True,
     threshold: float = 0.15,
+    rule_scope: RuleScope = "core",
 ) -> DetectionResult:
     """Analisa um texto e devolve pontuação determinística de pt-BR.
 
@@ -107,6 +119,8 @@ def analyze_text(
     - 0.0 significa nenhuma marca pt-BR detetada (pt-PT limpo).
     - Sobe suavemente com o número ponderado de marcas e respetiva densidade por 100 palavras.
     - `pt_pt_reward = 1.0 - pt_br_score`, diretamente utilizável como recompensa em GRPO.
+    - `rule_scope="core"` (por omissão) exclui `HELD_OUT_RULES`, garantindo que filtros de
+      treino/DPO e recompensas GRPO nunca otimizam contra o conjunto held-out anti-Goodhart.
     """
     prose = strip_non_prose(text, strip_thinking=strip_thinking)
     words = _WORD_RE.findall(prose)
@@ -115,7 +129,7 @@ def analyze_text(
     matches: list[RuleMatch] = []
     seen_spans: set[tuple[int, int]] = set()
 
-    for rule in ALL_RULES:
+    for rule in _select_rules(rule_scope):
         for m in rule.pattern.finditer(prose):
             # Filtrar falsos positivos de gerúndio (substantivos/adjetivos em -ando/-endo/-indo/-ondo)
             if rule.category == "gerundio_progressivo" and m.lastindex:
@@ -175,6 +189,7 @@ def analyze_conversation(
     *,
     strip_thinking: bool = True,
     threshold: float = 0.15,
+    rule_scope: RuleScope = "core",
 ) -> ConversationDriftResult:
     """Analisa uma sequência de respostas do assistente para medir drift para pt-BR."""
     if not assistant_turns:
@@ -188,7 +203,7 @@ def analyze_conversation(
         )
 
     results = [
-        analyze_text(turn, strip_thinking=strip_thinking, threshold=threshold)
+        analyze_text(turn, strip_thinking=strip_thinking, threshold=threshold, rule_scope=rule_scope)
         for turn in assistant_turns
     ]
     scores = [r.pt_br_score for r in results]

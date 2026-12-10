@@ -28,9 +28,9 @@ O **Projeto CAMÕES** (*open-source* sob licença `Apache-2.0`) tem dois objetiv
 
 ## 3. Mapa do Repositório
 
-- `src/camoes/detector/` — Detetor determinístico de pt-BR por regras (`rules.py`, `analyzer.py`) e recompensa GRPO (`pt_pt_grpo_reward`). Ignora blocos de código e `<think>`.
-- `src/camoes/eval/` — Placar unificado (`benchmarks.py`, `runner.py`, `extractors.py`, `prompts.py`, `judge.py`, `jev_judge.py` para juiz A/B calibrado TypeSafe Jev).
-- `src/camoes/data/` — Loaders Hugging Face (`loaders.py`, incl. `xstest_ptpt`), laboratório de mistura Fase 1 (`phase1_lab.py`), carregadores/auditoria `Apache-2.0` limpa para a `v1.0` (`v10_clean.py`), construtor DPO (`dpo_builder.py`), catálogo de *self-replay* (`self_replay_catalog.py`) e descontaminador de *13-grams* (`decontamination.py`).
+- `src/camoes/detector/` — Detetor determinístico de pt-BR por regras (`rules.py`, `analyzer.py`, `v0.2.0` com separação `CORE_RULES` vs `HELD_OUT_RULES` anti-Goodhart) e recompensa GRPO (`pt_pt_grpo_reward`, apenas `core`). Ignora blocos de código e `<think>`.
+- `src/camoes/eval/` — Placar unificado (`benchmarks.py`, `runner.py`, `stats.py` para loops/truncagem/Wilson/McNemar, `extractors.py`, `prompts.py`, `judge.py`, `jev_judge.py` para juiz A/B calibrado TypeSafe Jev).
+- `src/camoes/data/` — Loaders Hugging Face (`loaders.py`, incl. `xstest_ptpt`), laboratório de mistura Fase 1 (`phase1_lab.py`), carregadores/auditoria `Apache-2.0` limpa para a `v1.0` (`v10_clean.py`), construtor DPO (`dpo_builder.py`), máscara SFT *assistant-only* e metadados de reprodutibilidade (`sft_masking.py`), catálogo de *self-replay* (`self_replay_catalog.py`) e descontaminador de *13-grams* (`decontamination.py`).
 - `src/camoes/clients/` — Cliente OpenAI-compatible unificado para Ollama, vLLM e OpenRouter (`llm.py`).
 - `src/camoes/cli.py` — CLI `camoes` (`detect`, `benchmarks`, `eval`, `compare`, `decontaminate`).
 - `configs/models/` — Perfis YAML de inferência dos modelos avaliados.
@@ -39,7 +39,7 @@ O **Projeto CAMÕES** (*open-source* sob licença `Apache-2.0`) tem dois objetiv
 - `release/` — Ficheiros de distribuição pública do modelo (`release/v1.1/README.md` Model Card + `release/v1.1/NOTICE` com atribuições `Apache-2.0`).
 - `data/benchmarks/` — Suites locais (`tool_calling_pt/tasks.jsonl`, `iave_2024_2026/`, `tuguesice/`).
 - `data/seeds/` — Sementes multi-turno (`multiturn_dpo_seeds.jsonl`, `everyday_pt_v10_seeds.jsonl`, `everyday_pt_v11_seeds.jsonl`, `everyday_pt_v12_seeds.jsonl`).
-- `docs/` — Documentação viva, auditoria legal (`DATA_PROVENANCE.md`) e relatórios oficiais de cada fase/ciclo (`PHASE0_PLAYBOOK.md`, `PHASE0_INITIAL_RESULTS.md`, `PHASE2_CYCLE1_RESULTS.md`, `PHASE2_CYCLE2_RESULTS.md`, `PHASE2_CYCLE3_RESULTS.md`, `PHASE3_V1_RESULTS.md`, `PHASE3_V11_RESULTS.md`).
+- `docs/` — Documentação viva, auditoria legal (`DATA_PROVENANCE.md`), plano pré-registado (`PHASE3_V12_PLAN.md`) e relatórios oficiais de cada fase/ciclo (`PHASE0_PLAYBOOK.md`, `PHASE0_INITIAL_RESULTS.md`, `PHASE2_CYCLE1_RESULTS.md`, `PHASE2_CYCLE2_RESULTS.md`, `PHASE2_CYCLE3_RESULTS.md`, `PHASE3_V1_RESULTS.md`, `PHASE3_V11_RESULTS.md`).
 - `notebooks/` — Notebook reprodutível para Google Colab GPU (`camoes_colab_gpu.ipynb`).
 - `tests/` — Testes unitários (`pytest`).
 
@@ -73,13 +73,14 @@ Documentação desatualizada num projeto de I&D aberto equivale a trabalho perdi
 ### Treino (4-bit Piloto vs BF16 Produção)
 - **Preservar o `chat_template` nativo e `tool_calls` como `dict`:** nunca substituir nem achatar o *chat template*, tokens `<think>` ou esquema XML `<tool_call>` do `Qwen3.5-9B`. O template Jinja do `Qwen3.5-9B` itera `tool_call.arguments|items` (exige `dict`, não *string* JSON); usar sempre `render_sft_example()` em Python puro antes de `Dataset.from_list(...)` para evitar erros de schema Arrow e garantir paragens limpas `</tool_call><|im_end|>`.
 - **4-bit QLoRA é só para ciclos piloto:** usar 4-bit apenas para validar receitas rápido e barato (ex.: L4). O modelo final (`CAMÕES-v1.0`) deve ser treinado em **BF16 LoRA (16-bit)** em A100 (`load_in_4bit: false`), com ***merge* limpo em 16-bit entre SFT e DPO** para ancorar exatamente o KL do DPO ao checkpoint SFT, e publicado em 16-bit (`safetensors`) + GGUFs derivados (`Q8_0`, `Q4_K_M`).
-- **DPO em `TRL 1.15.0` com `Qwen3.5-9B`:** pré-renderizar `(prompt, chosen, rejected)` com `render_dpo_example(..., enable_thinking=False)`, desembrulhar `text_tok = getattr(tokenizer, "tokenizer", tokenizer)` para `processing_class`, e usar âncora RPO (`loss_type=["sigmoid", "sft"]`, `loss_weights=[1.0, 0.1]`) para evitar colapso de log-prob do `chosen`.
+- **SFT só nas respostas do assistente (`train_on_responses_only: true`, `packing: false`):** calcular *loss* sobre todo o texto (`system`, `# Tools`, `user`, `<tool_response>`) com `packing: true` induz loops degenerados já no SFT (`v0.2-SFT`, `v1.0-SFT`). Usar sempre `train_on_responses_only: true` (validado no 1.º batch via `sft_masking.py`) e correr o gate pós-SFT (`eval_adapter_gpu.py --sft-gate-only`) antes de iniciar o DPO.
+- **DPO em `TRL 1.15.0` com `Qwen3.5-9B`:** pré-renderizar `(prompt, chosen, rejected)` com `render_dpo_example(..., enable_thinking=False)`, desembrulhar `text_tok = getattr(tokenizer, "tokenizer", tokenizer)` para `processing_class`, usar âncora RPO (`loss_type=["sigmoid", "sft"]`, `loss_weights=[1.0, rpo_alpha]`) e verificar `effective_trainer_args` / `ignored_config_keys` no `train_summary.json`.
 - **Camada 3 (GRPO) é opcional e vigiada:** só entra se SFT + DPO multi-turno não eliminarem o *drift*; nunca otimizar só o detetor de regras sem penalização KL/controlo de naturalidade, e validar sempre com juízes LLM + humanos.
 
 ### Avaliação e Inferência
 - **Evitar truncagem silenciosa:**
   - MCQ (`pt_c`, `alba_mcq`, `cultura_viva`, `pt_exams`): `max_new_tokens >= 256` (com respostas explicativas, limites curtos cortam antes da letra final e criam falsos erros).
-  - Multi-turno (`p3b3`): `max_new_tokens >= 320`.
+  - Multi-turno (`p3b3`): **`max_new_tokens >= 1024`** (o limite antigo `320` cortava `75%` dos turnos do Base e `53%` do AMALIA, enviesando juízes A/B). Registar sempre `truncation_rate_pct`, `degenerate_loop_conversations` e `pt_pt_held_out_fidelity_pct`.
   - Matemática (`math_500_pt`): `max_new_tokens >= 1536`.
 - **Modo `<think>` do `Qwen3.5-9B`:** nunca usar descodificação *greedy* (`temperature=0.0`) com `enable_thinking=True` (causa ciclos sem fecho de `</think>` mesmo no modelo Base puro `adapter OFF`); usar *sampling* (`temperature=0.6`, `top_p=0.95`, `presence_penalty=1.5`).
 - **Processador multimodal do `Qwen3.5-9B` (`Transformers 5.x`):** ao tokenizar texto em GPU (`scripts/eval_adapter_gpu.py`), usar `text_tok = getattr(tokenizer, "tokenizer", tokenizer)` e `add_special_tokens=False` (caso contrário o `Processor` interpreta a lista de strings como `images`).

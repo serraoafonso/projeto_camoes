@@ -199,7 +199,7 @@ _BR_LEXICAL_ITEMS: tuple[tuple[str, str, float], ...] = (
     (r"\bvovô\b|\bvovó\b", "avô / avó", 1.0),
     (r"\bneném\b|\bnenéns\b", "bebé(s)", 1.0),
     (r"\bmaquiagem\b|\bmaquiagens\b", "maquilhagem", 1.0),
-    (r"\bxampu\b|\bshampoo\b", "champô", 0.9),
+    (r"\bxampus?\b|\bshampoos?\b", "champô(s)", 0.9),
     (r"\bfio\s+dental\b", "fio dentário", 1.0),
     (r"\bdesodorantes?\b", "desodorizante(s)", 1.0),
     (r"\bresfriados?\b", "constipação / constipado(s)", 0.9),
@@ -302,8 +302,8 @@ _BR_LEXICAL_ITEMS: tuple[tuple[str, str, float], ...] = (
     (r"\bencanador(?:es)?\b", "canalizador(es)", 1.0),
     (r"\bencanamentos?\b", "canalização/canalizações", 1.0),
     (
-        r"\bpia\s+(?:da\s+cozinha|do\s+banheiro|da\s+casa\s+de\s+banho|do\s+lavatório)\b"
-        r"|\b(?:encha|encher|desentupir|ralo\s+da|na|da)\s+(?:a\s+)?pia(?!\s+(?:batismal|de\s+água\s+benta))\b",
+        r"\bpias?\s+(?:da\s+cozinha|do\s+banheiro|da\s+casa\s+de\s+banho|do\s+lavatório)\b"
+        r"|\b(?:encha|encher|desentupir|ralo\s+da|na|da|nas|das)\s+(?:as?\s+)?pias?(?!\s+(?:batisma(?:l|is)|de\s+água\s+benta))\b",
         "lava-loiça / lavatório",
         1.0,
     ),
@@ -509,6 +509,99 @@ PRONOUN_SYNTAX_RULES: tuple[RegexRule, ...] = (
     ),
 )
 
-ALL_RULES: tuple[RegexRule, ...] = (
+# ---------------------------------------------------------------------------
+# 5. REGRAS HELD-OUT (SONDA ANTI-GOODHART — NUNCA USAR EM FILTROS DE TREINO/DPO)
+# ---------------------------------------------------------------------------
+_HELD_OUT_ITEMS: tuple[tuple[str, str, str, str, float], ...] = (
+    ("ho_colageno", "vocabulario_br_heldout", r"\bcolágeno\b", "colagénio", 1.0),
+    ("ho_acumulo", "vocabulario_br_heldout", r"\bacúmulos?\b", "acumulação/acumulações", 0.95),
+    (
+        "ho_apostila",
+        "vocabulario_br_heldout",
+        r"\bapostilas?(?!\s+de\s+haia\b)\b",
+        "sebenta(s) / apontamentos",
+        0.95,
+    ),
+    ("ho_jogo_velha", "vocabulario_br_heldout", r"\bjogo\s+da\s+velha\b", "jogo do galo", 1.0),
+    ("ho_fita_crepe", "vocabulario_br_heldout", r"\bfita\s+crepe\b", "fita de pintor", 1.0),
+    (
+        "ho_modo_preparo",
+        "vocabulario_br_heldout",
+        r"\bmodo\s+de\s+preparo\b",
+        "modo de preparação",
+        1.0,
+    ),
+    ("ho_usina", "vocabulario_br_heldout", r"\businas?\b", "central/centrais", 0.95),
+    (
+        "ho_fiacao",
+        "vocabulario_br_heldout",
+        r"\bfiação\s+(?:elétrica|eléctrica|da\s+casa|antiga|danificada|interna)\b"
+        r"|\b(?:a|na|da)\s+fiação(?!\s+(?:de\s+(?:algodão|lã|linho|seda)|têxtil))\b",
+        "instalação elétrica / cablagem",
+        0.9,
+    ),
+    ("ho_chassi", "vocabulario_br_heldout", r"\bchassi\b", "chassis", 0.95),
+    ("ho_rachadura", "vocabulario_br_heldout", r"\brachaduras?\b", "fissura(s) / fenda(s)", 0.85),
+    ("ho_governanca", "vocabulario_br_heldout", r"\bgovernança\b", "governação", 0.75),
+    (
+        "ho_prorrogacao_desporto",
+        "vocabulario_br_heldout",
+        r"\bprorrogação\s+(?:no\s+futebol|do\s+jogo|da\s+partida|de\s+30\s+minutos|antes\s+dos\s+penáltis|ou\s+penáltis)\b"
+        r"|\b(?:ir|vai|foram|chegou|decidido)\s+(?:para\s+a|à|na)\s+prorrogação\b",
+        "prolongamento",
+        0.95,
+    ),
+    (
+        "ho_calca_singular",
+        "vocabulario_br_heldout",
+        r"\b(?:uma|a|essa|esta|minha|sua|tua)\s+calça\b"
+        r"|\bcalça\s+(?:jeans|social|de\s+ganga|de\s+fato|preta|azul|branca|comprida|larga|justa)\b",
+        "calças (plural em pt-PT)",
+        0.95,
+    ),
+    ("ho_minivan", "vocabulario_br_heldout", r"\bminivans?\b", "monovolume(s)", 0.85),
+    (
+        "ho_condicionador_capilar",
+        "vocabulario_br_heldout",
+        r"\bcondicionador(?:es)?\s+(?:de\s+cabelo|capilar(?:es)?)\b"
+        r"|\b(?:champô|xampu|shampoo)\s+e\s+condicionador\b",
+        "amaciador(es) de cabelo",
+        0.95,
+    ),
+    (
+        "ho_esmalte_unhas",
+        "vocabulario_br_heldout",
+        r"\besmalte\s+(?:de\s+unhas|para\s+unhas|vermelho|rosa|incolor)\b"
+        r"|\b(?:passar|tirar|remover)\s+(?:o\s+)?esmalte\b",
+        "verniz das unhas",
+        0.95,
+    ),
+    (
+        "ho_concordancia_genero",
+        "concordancia_erro_heldout",
+        r"\b(?:o|um|do|no|ao)\s+(?:decolagem|descolagem|patinagem|gravata|caramelização|camioneta)\b"
+        r"|\bos\s+camionetas\b|\bo\s+coentros\b|\bo\s+sanduíche\b",
+        "corrigir concordância de género/número",
+        0.95,
+    ),
+)
+
+HELD_OUT_RULES: tuple[RegexRule, ...] = tuple(
+    RegexRule(
+        rule_id=rid,
+        category=cat,
+        pattern=re.compile(pat, re.IGNORECASE | re.UNICODE),
+        weight=weight,
+        suggestion_pt_pt=sug,
+        description=f"Regra held-out anti-Goodhart (pt-PT: {sug}).",
+    )
+    for rid, cat, pat, sug, weight in _HELD_OUT_ITEMS
+)
+
+CORE_RULES: tuple[RegexRule, ...] = (
     GERUND_RULES + ORTHOGRAPHY_RULES + LEXICAL_RULES + PRONOUN_SYNTAX_RULES
 )
+
+# Compatibilidade: `ALL_RULES` permanece igual às regras core (usadas nos filtros de treino/DPO)
+ALL_RULES: tuple[RegexRule, ...] = CORE_RULES
+FULL_EVAL_RULES: tuple[RegexRule, ...] = CORE_RULES + HELD_OUT_RULES

@@ -1,10 +1,12 @@
 # Fase 3 — CAMÕES-v1.2-DPO (Produção cirúrgica BF16 16-bit em A100, 100% Apache-2.0 limpo)
-# Treinado sobre o modelo SFT v1.2 16-bit fundido (`merged_16bit`) com LoRA BF16 fresco.
-# Regularização anti-loop cirúrgica face à `v1.1` (onde `beta=0.1, lr=1.5e-5, epochs=1.25` gerou
-# 5/74 loops degenerados em descodificação greedy `temp=0.0` em `P3B3`):
+# Treinado sobre o modelo SFT v1.2 16-bit fundido (`merged_16bit`) com LoRA BF16 fresco,
+# APENAS após o checkpoint SFT passar o gate pós-SFT (`eval_adapter_gpu.py --sft-gate-only`:
+# `tool_calling_pt = 20/20` e `degenerate_loop_conversations <= 1/74`).
+# Regularização DPO conservadora complementar ao SFT `train_on_responses_only`:
 # - `beta: 0.25` (ancoragem KL 2,5x mais forte ao checkpoint SFT 16-bit)
 # - `rpo_alpha: 0.25` (preservação NLL 2,5x mais forte de fluência e diversidade lexical)
 # - `learning_rate: 1.0e-5` e `num_train_epochs: 1.0` (sem sobre-afiamento de probabilidades)
+# Nota: `train_layer2_dpo.py` regista em `train_summary.json` se `max_prompt_length` foi aplicado ou ignorado pelo TRL.
 init_model: "outputs/camoes_v12_sft_bf16/merged_16bit"
 max_seq_length: 2304
 max_prompt_length: 1536

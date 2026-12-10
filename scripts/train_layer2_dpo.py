@@ -24,6 +24,7 @@ from pathlib import Path
 import yaml
 
 from camoes.data.dpo_builder import render_dpo_example
+from camoes.data.sft_masking import collect_repro_metadata
 
 
 def parse_args() -> argparse.Namespace:
@@ -182,15 +183,29 @@ def main() -> int:
             "hub_model_id": args.hf_repo_id,
             "report_to": "none",
         }
+        ignored_config_keys: list[str] = []
         warmup_val = float(cfg.get("warmup_ratio", 0.1))
         if "warmup_ratio" in dpo_params:
             dpo_kwargs["warmup_ratio"] = warmup_val
         elif "warmup_steps" in dpo_params:
             dpo_kwargs["warmup_steps"] = warmup_val
+        else:
+            ignored_config_keys.append("warmup_ratio")
+
         if "max_length" in dpo_params:
             dpo_kwargs["max_length"] = int(cfg["max_seq_length"])
+        else:
+            ignored_config_keys.append("max_length")
+
         if "max_prompt_length" in dpo_params:
             dpo_kwargs["max_prompt_length"] = int(cfg.get("max_prompt_length", 1024))
+        elif cfg.get("max_prompt_length") is not None:
+            ignored_config_keys.append("max_prompt_length")
+            print(
+                "[AVISO] `max_prompt_length` não existe na assinatura de `DPOConfig` desta versão "
+                "do TRL; apenas `max_length` será aplicado."
+            )
+
         if "rpo_alpha" in dpo_params and cfg.get("rpo_alpha") is not None:
             dpo_kwargs["rpo_alpha"] = float(cfg["rpo_alpha"])
         elif (
@@ -202,9 +217,20 @@ def main() -> int:
             # Em TRL >= 1.x, RPO é configurado via loss_type=["sigmoid", "sft"] + loss_weights
             dpo_kwargs["loss_type"] = ["sigmoid", "sft"]
             dpo_kwargs["loss_weights"] = [1.0, float(cfg["rpo_alpha"])]
+        elif cfg.get("rpo_alpha") is not None and float(cfg["rpo_alpha"]) > 0.0:
+            ignored_config_keys.append("rpo_alpha")
+            print(
+                "[AVISO] `rpo_alpha` / `loss_weights` não suportado por esta versão do TRL — "
+                "âncora RPO não será aplicada!"
+            )
+
         if use_sft_ref:
             dpo_kwargs["model_adapter_name"] = "default"
             dpo_kwargs["ref_adapter_name"] = "sft_ref"
+
+        print(f"[INFO] DPOConfig efetivo: {json.dumps(dpo_kwargs, ensure_ascii=False)}")
+        if ignored_config_keys:
+            print(f"[AVISO] Chaves de config ignoradas por incompatibilidade TRL: {ignored_config_keys}")
 
         trainer = DPOTrainer(
             model=model,
@@ -243,6 +269,11 @@ def main() -> int:
             )
             merged_dir_str = str(args.merge_16bit_dir)
 
+        effective_args = (
+            trainer.args.to_dict() if hasattr(trainer.args, "to_dict") else dict(dpo_kwargs)
+        )
+        log_history = list(getattr(getattr(trainer, "state", None), "log_history", []) or [])
+
         summary = {
             "config": str(args.config),
             "dataset": str(args.dataset),
@@ -266,6 +297,11 @@ def main() -> int:
             "elapsed_s": elapsed_s,
             "adapter_dir": str(adapter_dir),
             "merged_16bit_dir": merged_dir_str,
+            "dpo_kwargs_applied": dpo_kwargs,
+            "ignored_config_keys": ignored_config_keys,
+            "effective_trainer_args": effective_args,
+            "log_history": log_history,
+            "reproducibility": collect_repro_metadata(args.dataset),
         }
         args.output_dir.mkdir(parents=True, exist_ok=True)
         (args.output_dir / "train_summary.json").write_text(

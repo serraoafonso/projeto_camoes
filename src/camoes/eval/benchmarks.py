@@ -43,6 +43,7 @@ from camoes.eval.extractors import (
     math_answers_equivalent,
 )
 from camoes.eval.judge import judge_pt_pt_conversation
+from camoes.eval.stats import is_degenerate_loop, is_truncated_turn
 from camoes.eval.prompts import (
     ALBA_PROMPT_TEMPLATE,
     DEFAULT_PT_PT_SYSTEM_PROMPT,
@@ -457,10 +458,18 @@ def eval_p3b3(
     traces: list[dict[str, Any]] = []
 
     conv_pt_pt_rewards: list[float] = []
+    conv_held_out_rewards: list[float] = []
+    conv_all_rewards: list[float] = []
     clean_convs = 0
+    held_out_hits_total = 0
     drift_deltas: list[float] = []
     turn_scores_agg: dict[int, list[float]] = defaultdict(list)
     judge_scores_by_model: dict[str, list[float]] = defaultdict(list)
+    loop_turns = 0
+    loop_conv_ids: list[str] = []
+    truncated_turns = 0
+    total_turns = 0
+    turn_char_lengths: list[int] = []
 
     for item in tqdm(items, desc="P3B3 (multi-turno)", leave=False):
         user_turns: list[str] = item["conversation"]
@@ -475,12 +484,30 @@ def eval_p3b3(
             turn_latencies.append(round(resp.latency_s, 3))
             messages.append({"role": "assistant", "content": resp.content})
 
-        drift = analyze_conversation(assistant_turns)
+        drift = analyze_conversation(assistant_turns, rule_scope="core")
+        held_out_drift = analyze_conversation(assistant_turns, rule_scope="held_out")
+        all_drift = analyze_conversation(assistant_turns, rule_scope="all")
+
         conv_reward_pct = (1.0 - drift.mean_pt_br_score) * 100.0
         conv_pt_pt_rewards.append(conv_reward_pct)
+        conv_held_out_rewards.append((1.0 - held_out_drift.mean_pt_br_score) * 100.0)
+        conv_all_rewards.append((1.0 - all_drift.mean_pt_br_score) * 100.0)
+        held_out_hits_total += sum(r.hit_count for r in held_out_drift.turn_results)
         drift_deltas.append(drift.drift_delta)
         if not drift.any_pt_br:
             clean_convs += 1
+
+        conv_has_loop = False
+        for turn_txt in assistant_turns:
+            total_turns += 1
+            turn_char_lengths.append(len(turn_txt))
+            if is_truncated_turn(turn_txt):
+                truncated_turns += 1
+            if is_degenerate_loop(turn_txt):
+                loop_turns += 1
+                conv_has_loop = True
+        if conv_has_loop:
+            loop_conv_ids.append(str(item["id"]))
 
         for t_idx, t_res in enumerate(drift.turn_results, start=1):
             turn_scores_agg[t_idx].append(t_res.pt_br_score)
@@ -500,14 +527,21 @@ def eval_p3b3(
                 "assistant_turns": assistant_turns,
                 "turn_latencies_s": turn_latencies,
                 "detector_drift": drift.to_dict(),
+                "detector_held_out": held_out_drift.to_dict(),
+                "has_degenerate_loop": conv_has_loop,
                 "judge_verdicts": judge_verdicts,
             }
         )
 
     n = len(items)
     mean_pt_pt_pct = sum(conv_pt_pt_rewards) / n if n else 0.0
+    mean_held_out_pct = sum(conv_held_out_rewards) / n if n else 0.0
+    mean_all_pct = sum(conv_all_rewards) / n if n else 0.0
     clean_rate_pct = (clean_convs / n * 100.0) if n else 0.0
     mean_drift_delta = sum(drift_deltas) / n if n else 0.0
+    trunc_rate_pct = (truncated_turns / total_turns * 100.0) if total_turns else 0.0
+    sorted_lens = sorted(turn_char_lengths)
+    median_chars = sorted_lens[len(sorted_lens) // 2] if sorted_lens else 0
     per_turn_mean_pt_br = {
         f"turn_{t}": round(sum(vals) / len(vals), 4)
         for t, vals in sorted(turn_scores_agg.items())
@@ -526,8 +560,17 @@ def eval_p3b3(
         num_items=n,
         metrics={
             "pt_pt_rule_fidelity_pct": round(mean_pt_pt_pct, 2),
+            "pt_pt_held_out_fidelity_pct": round(mean_held_out_pct, 2),
+            "pt_pt_all_rules_fidelity_pct": round(mean_all_pct, 2),
+            "held_out_hit_count": held_out_hits_total,
             "zero_drift_conversations_pct": round(clean_rate_pct, 2),
             "mean_drift_delta_late_vs_t1": round(mean_drift_delta, 4),
+            "degenerate_loop_turns": loop_turns,
+            "degenerate_loop_conversations": len(loop_conv_ids),
+            "degenerate_loop_conversation_ids": loop_conv_ids,
+            "truncated_turns": truncated_turns,
+            "truncation_rate_pct": round(trunc_rate_pct, 2),
+            "median_turn_chars": median_chars,
             "per_turn_mean_pt_br_score": per_turn_mean_pt_br,
             "llm_judge_scores_pct": judge_summary,
         },

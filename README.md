@@ -1,7 +1,7 @@
 # Projeto CAMÕES
 
 > **Iniciativa de I&D Open-Source (Licença Apache-2.0)**
-> **Estado atual:** `Fase 3 — CAMÕES-v1.1-BF16 exportado (GGUF Q8_0/Q4_K_M no Ollama local, 20/20 tool-calling, 85,7% em IAVE 2025–2026, 87,5% em <think>) e datasets auditados CAMÕES-v1.2-BF16 (2 142 SFT + 437 DPO, 0 truncagens, 100% Apache-2.0) prontos para treino A100`
+> **Estado atual:** `Fase 3 — CAMÕES-v1.1-BF16 exportado (GGUF Q8_0/Q4_K_M no Ollama local, 20/20 tool-calling, 85,7% em IAVE 2025–2026) e pipeline CAMÕES-v1.2-BF16 corrigida após auditoria pré-treino (SFT assistant-only, P3B3@1024, sonda held-out anti-Goodhart e Go/No-Go pré-registado; aguarda completar 21/30 sementes ev12 e treino A100)`
 > **Meta Principal:** Construir um modelo aberto **CAMÕES (~9B)** com fidelidade de Português Europeu (pt-PT) ao nível do **AMALIA-9B** preservando raciocínio, matemática e *tool-calling* do modelo base — deixando uma **receita aberta** e um **benchmark limpo** reutilizáveis para qualquer modelo futuro (alvo: abril de 2027).
 
 ---
@@ -28,7 +28,7 @@ Nos nossos placares mostramos sempre **as duas referências**:
 | **Fase 2 — Camada 3 (GRPO Opcional)** | **Dispensada (por agora)** | SFT + DPO já zeraram o *drift* nos turnos 2–4 do `P3B3` e superaram o AMALIA em `pt_c`, `alba_mcq` e `pt_exams` sem risco de *reward hacking*. |
 | **Fase 3 — Treino Final BF16 (`CAMÕES-v1.0`)** | **Concluída** | Primeiro modelo BF16 16-bit real 100% `Apache-2.0`/permissivo ([docs/DATA_PROVENANCE.md](docs/DATA_PROVENANCE.md)). Venceu `Qwen3.5-9B Base` em 7/8 benchmarks (`pt_exams +18,75 pp`, `alba_mcq +14,17 pp`) e `AMALIA-9B-0626-DPO` em 5/8 + Jev A/B (`50,0%` vs `41,9%`). Ver [docs/PHASE3_V1_RESULTS.md](docs/PHASE3_V1_RESULTS.md). |
 | **Fase 3 — Iteração Cirúrgica (`CAMÕES-v1.1-BF16`)** | **Validada & Exportada (GGUF/Ollama)** | Otimização cirúrgica 16-bit BF16 (`2 202` SFT + `420` DPO, `100% Apache-2.0`/permissivo): **`P3B3` `97,91%`** (`zero drift` **`87,84%`**), **`math_500_pt` `90,00%`**, **`tool_calling_pt` `100,00%`** (BF16 + GGUF `Q8_0` + `Q4_K_M`), **`iave_clean` (49 itens oficiais IAVE 2025–2026) `85,71%`** (`+4,08 pp` vs Base, **`92,31%` nos exames de 2026**), **`<think>` `87,5%` (`100%` pt-PT)** e vitórias A/B cegas **`Jev v2`** sobre **`Base` (`74,3% vs 18,9%`)** e **`AMALIA-0626` (`70,3% vs 25,7%`)**. Ver [docs/PHASE3_V11_RESULTS.md](docs/PHASE3_V11_RESULTS.md). |
-| **Fase 3 — Iteração Anti-Loop & Qualidade (`CAMÕES-v1.2-BF16`)** | **Datasets Prontos (aguarda GPU A100)** | Exames oficiais IAVE 2025–2026 (`49` itens limpos) ingeridos e protegidos (`133 479` 13-grams); detetor `rules.py` reforçado (0 falsos positivos em pt-PT + cobertura de deslizes subtis); datasets reconstruídos com **`0%` truncagens** (`2 142` SFT + `437` DPO, rácio `c/r ≈ 1,0` em todos os pilares) e DPO anti-loop (`beta=0,25`, `rpo_alpha=0,25`, `max_prompt_length=1536`). |
+| **Fase 3 — Iteração Anti-Loop & Qualidade (`CAMÕES-v1.2-BF16`)** | **Plano & Código Prontos (aguarda GPU A100)** | Auditoria pré-treino concluída ([docs/PHASE3_V12_PLAN.md](docs/PHASE3_V12_PLAN.md)): SFT corrigido para *loss* **apenas nas respostas do assistente** (`train_on_responses_only: true`, `packing: false`), gate pós-SFT obrigatório (`--sft-gate-only`), `P3B3` elevado para `1024` tokens (eliminando o viés de truncagem), detetor `v0.2.0` com `17` regras `held_out` anti-Goodhart, estatística Wilson/McNemar no `camoes compare` e gerador `v1.2` ajustado para `80–150` palavras (faltam `21/30` sementes `ev12` em GPU + reconstrução final dos datasets). |
 
 ---
 
@@ -51,10 +51,10 @@ Nos nossos placares mostramos sempre **as duas referências**:
 | **Juiz 3 (`TypeSafe Jev`, Single)** | **74/74** | 82,33% / 59,95% | 82,37% / 62,82% | **83,59% pt-PT / 63,42% util. (#1)** | 76,74% / 56,19% | **+1,26 / +3,47 pp** | **+6,85 / +7,23 pp** |
 | **Juiz 3 (`TypeSafe Jev`, A/B `v2` Cego)** | **74/74** | — | vs Base: `74,3%` · vs AMALIA: `64,9%` | **vs Base: `74,3% vs 18,9%` · vs AMALIA: `70,3% vs 25,7%`** | — | **Vitória 3/3 dims** | **Vitória 3/3 dims** |
 
-- **Evolução `v1.0 → v1.1` e Protocolo `Jev A/B v2`:** `CAMÕES-v1.1-BF16` eleva `P3B3` para **`97,91%`** (`+9,5 pp` em conversas sem drift), bate recorde em `math_500_pt` (**`90,00%`**) e `ALBA lexicology` (**`80,00%`**), conquista o **1.º lugar isolado no TypeSafe Jev Single** e, no protocolo A/B corrigido **`v2`** (transcript intercalado turno a turno, sem viés de verbosidade e `pt_pt_winner` isolado), vence cegamente nas 3 dimensões tanto **`Qwen3.5-9B Base` (`73,0%` pt-PT / `81,1%` util. / `74,3%` global)** como **`AMALIA-9B-0626-DPO` (`71,6%` pt-PT / `73,0%` util. / `70,3%` global)**, preservando `tool_calling_pt = 100%`. Ver análise completa (`v1` vs `v2`, caso `p20` e sensibilidade `512` tokens) em [docs/PHASE3_V11_RESULTS.md](docs/PHASE3_V11_RESULTS.md).
-- **Último passo obrigatório antes do Hugging Face Hub (Regra 3):** leitura humana cega por falantes nativos de pt-PT (`results/human_review_v11/`).
+- **Auditoria Pré-v1.2 e Transparência (Regra 4):** uma auditoria cega complementar por **Claude Opus 5.5** (`n=36` pares equilibrados em `results/human_review_v11_ab/opus55_blind_ab_summary.json`) divergiu do `Jev v2` em `CAMÕES-v1.1` vs `AMALIA-0626` (`6–9–3` em pt-PT e `8–10` no global; vs `Base`: `12–4–2` pt-PT e `10–8` global), expondo 3 limitações tratadas para a `v1.2`: (i) o limite `320` tokens em `P3B3` cortou `75,4%` dos turnos do Base e `52,7%` do AMALIA (vs `27,6%` da `v1.1`), enviesando o `Jev v2`; (ii) os loops degenerados (`5/74` na `v1.1`) já nascem no SFT com *loss* em todo o texto; e (iii) sob o detetor reforçado `v0.2.0`, `P3B3` ficou em `91,98%` vs `95,53%` (`AMALIA-0626`), além de `P3B3` ter sobreposição temática com `ev11`/`ev12` (tratado agora como *dev*). Ver detalhes em [docs/PHASE3_V11_RESULTS.md](docs/PHASE3_V11_RESULTS.md) e plano pré-registado em [docs/PHASE3_V12_PLAN.md](docs/PHASE3_V12_PLAN.md).
+- **Último passo obrigatório antes do Hugging Face Hub (Regra 3):** leitura humana cega por falantes nativos de pt-PT (`results/human_review_v11/` e `results/human_review_v11_ab/` — **ainda pendente**, folhas vazias).
 
-Relatórios detalhados: [docs/PHASE0_INITIAL_RESULTS.md](docs/PHASE0_INITIAL_RESULTS.md) · [docs/PHASE2_CYCLE1_RESULTS.md](docs/PHASE2_CYCLE1_RESULTS.md) · [docs/PHASE2_CYCLE2_RESULTS.md](docs/PHASE2_CYCLE2_RESULTS.md) · [docs/PHASE2_CYCLE3_RESULTS.md](docs/PHASE2_CYCLE3_RESULTS.md) · [docs/PHASE3_V1_RESULTS.md](docs/PHASE3_V1_RESULTS.md) · [docs/PHASE3_V11_RESULTS.md](docs/PHASE3_V11_RESULTS.md) · [docs/DATA_PROVENANCE.md](docs/DATA_PROVENANCE.md).
+Relatórios detalhados: [docs/PHASE0_INITIAL_RESULTS.md](docs/PHASE0_INITIAL_RESULTS.md) · [docs/PHASE2_CYCLE1_RESULTS.md](docs/PHASE2_CYCLE1_RESULTS.md) · [docs/PHASE2_CYCLE2_RESULTS.md](docs/PHASE2_CYCLE2_RESULTS.md) · [docs/PHASE2_CYCLE3_RESULTS.md](docs/PHASE2_CYCLE3_RESULTS.md) · [docs/PHASE3_V1_RESULTS.md](docs/PHASE3_V1_RESULTS.md) · [docs/PHASE3_V11_RESULTS.md](docs/PHASE3_V11_RESULTS.md) · [docs/PHASE3_V12_PLAN.md](docs/PHASE3_V12_PLAN.md) · [docs/DATA_PROVENANCE.md](docs/DATA_PROVENANCE.md).
 
 ---
 
@@ -114,7 +114,8 @@ camoes compare results/<run_a> results/<run_b>
 │   ├── PHASE2_CYCLE2_RESULTS.md  # Placar oficial Fase 2 Ciclo 2 (CAMÕES-v0.2-SFT: tool_calling 100%)
 │   ├── PHASE2_CYCLE3_RESULTS.md  # Placar oficial Fase 2 Ciclo 3 (CAMÕES-v0.3-DPO: pt_c recorde + xstest + <think>)
 │   ├── PHASE3_V1_RESULTS.md      # Placar oficial Fase 3 (CAMÕES-v1.0-BF16: 16-bit, 100% Apache-2.0, avaliação integral)
-│   └── PHASE3_V11_RESULTS.md     # Placar oficial Fase 3 (CAMÕES-v1.1-BF16: iteração cirúrgica, P3B3 97,9%, Math 90%, Jev #1)
+│   ├── PHASE3_V11_RESULTS.md     # Placar oficial Fase 3 (CAMÕES-v1.1-BF16 + auditoria pré-v1.2)
+│   └── PHASE3_V12_PLAN.md        # Critérios Go/No-Go pré-registados e plano GPU da CAMÕES-v1.2-BF16
 ├── notebooks/
 │   └── camoes_colab_gpu.ipynb    # Notebook pronto para Google Colab GPU (L4/A100)
 ├── scripts/                  # Construção de datasets, self-replay, treino SFT/DPO/GRPO, IAVE e revisão humana

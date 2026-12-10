@@ -20,6 +20,12 @@ from pathlib import Path
 import yaml
 
 from camoes.data.phase1_lab import render_sft_example
+from camoes.data.sft_masking import (
+    IGNORE_INDEX,
+    AssistantOnlyDataCollator,
+    collect_repro_metadata,
+    mask_assistant_only_labels,
+)
 
 
 def parse_args() -> argparse.Namespace:
@@ -34,6 +40,11 @@ def parse_args() -> argparse.Namespace:
         help="Opcional: fundir o adaptador LoRA em pesos BF16 16-bit completos neste diretório.",
     )
     parser.add_argument("--hf-repo-id", type=str, default=None, help="Repo HF para checkpoints.")
+    parser.add_argument(
+        "--train-on-responses-only",
+        action="store_true",
+        help="Forçar cálculo da loss apenas nas respostas do assistente (sobrepõe YAML).",
+    )
     parser.add_argument("--colab-unassign", action="store_true")
     return parser.parse_args()
 
@@ -114,17 +125,86 @@ def main() -> int:
         if not rendered_rows:
             raise RuntimeError("Nenhum exemplo renderizado com sucesso.")
 
-        print(
-            f"Dataset pronto: {len(rendered_rows)} exemplos renderizados "
-            f"(com <tool_call>={tool_call_rendered}, ignorados={skipped})"
+        train_responses_only = bool(cfg.get("train_on_responses_only", False)) or bool(
+            args.train_on_responses_only
         )
-        ds = Dataset.from_list(rendered_rows)
+        effective_packing = bool(cfg.get("packing", False))
+        max_seq_len = int(cfg["max_seq_length"])
+        text_tok = getattr(tokenizer, "tokenizer", tokenizer)
+        if getattr(text_tok, "pad_token", None) is None and getattr(text_tok, "eos_token", None) is not None:
+            text_tok.pad_token = text_tok.eos_token
+        pad_id = int(getattr(text_tok, "pad_token_id", 0) or 0)
+
+        truncated_no_assistant = 0
+        assistant_token_fraction: float | None = None
+        data_collator = None
+
+        if train_responses_only:
+            if effective_packing:
+                print(
+                    "[INFO] `train_on_responses_only=true`: a desativar `packing` para evitar "
+                    "contaminação cruzada entre conversas e preservar máscaras exatas."
+                )
+                effective_packing = False
+
+            response_part = str(cfg.get("response_part", "<|im_start|>assistant\n"))
+            im_end_token = str(cfg.get("im_end_token", "<|im_end|>"))
+            assistant_header_ids = text_tok.encode(response_part, add_special_tokens=False)
+            im_end_ids = text_tok.encode(im_end_token, add_special_tokens=False)
+            if not assistant_header_ids or not im_end_ids:
+                raise RuntimeError(
+                    f"Delimitadores inválidos para máscara assistant-only: "
+                    f"response_part={response_part!r} ({assistant_header_ids}), "
+                    f"im_end={im_end_token!r} ({im_end_ids})"
+                )
+
+            tokenized_rows: list[dict[str, list[int]]] = []
+            total_tokens = 0
+            total_unmasked = 0
+            for item in rendered_rows:
+                ids = text_tok.encode(
+                    item["text"],
+                    add_special_tokens=False,
+                    truncation=True,
+                    max_length=max_seq_len,
+                )
+                labels, unmasked = mask_assistant_only_labels(ids, assistant_header_ids, im_end_ids)
+                if unmasked == 0:
+                    truncated_no_assistant += 1
+                    continue
+                tokenized_rows.append(
+                    {
+                        "input_ids": ids,
+                        "attention_mask": [1] * len(ids),
+                        "labels": labels,
+                    }
+                )
+                total_tokens += len(ids)
+                total_unmasked += unmasked
+
+            if not tokenized_rows:
+                raise RuntimeError("Nenhum exemplo válido após aplicar máscara assistant-only.")
+
+            assistant_token_fraction = round(total_unmasked / max(total_tokens, 1), 4)
+            print(
+                f"Dataset SFT assistant-only pronto: {len(tokenized_rows)} exemplos "
+                f"(descartados sem resposta por truncagem={truncated_no_assistant}, "
+                f"com <tool_call>={tool_call_rendered}, "
+                f"tokens de assistente ativos={assistant_token_fraction:.1%})"
+            )
+            ds = Dataset.from_list(tokenized_rows)
+            data_collator = AssistantOnlyDataCollator(pad_token_id=pad_id)
+        else:
+            print(
+                f"Dataset pronto: {len(rendered_rows)} exemplos renderizados "
+                f"(com <tool_call>={tool_call_rendered}, ignorados={skipped})"
+            )
+            ds = Dataset.from_list(rendered_rows)
 
         sft_kwargs: dict[str, object] = {
             "output_dir": str(args.output_dir),
-            "dataset_text_field": "text",
-            "max_length": int(cfg["max_seq_length"]),
-            "packing": bool(cfg.get("packing", False)),
+            "max_length": max_seq_len,
+            "packing": effective_packing,
             "num_train_epochs": float(cfg["num_train_epochs"]),
             "per_device_train_batch_size": int(cfg["per_device_train_batch_size"]),
             "gradient_accumulation_steps": int(cfg["gradient_accumulation_steps"]),
@@ -143,22 +223,49 @@ def main() -> int:
             "hub_strategy": "every_save",
             "report_to": "none",
         }
+        if not train_responses_only:
+            sft_kwargs["dataset_text_field"] = "text"
         sft_params = inspect.signature(SFTConfig.__init__).parameters
+        ignored_config_keys: list[str] = []
+        if train_responses_only and "remove_unused_columns" in sft_params:
+            sft_kwargs["remove_unused_columns"] = False
         warmup_val = float(cfg.get("warmup_ratio", 0.05))
         if "warmup_ratio" in sft_params:
             sft_kwargs["warmup_ratio"] = warmup_val
         elif "warmup_steps" in sft_params:
             # Em Transformers >=5.x, warmup_steps aceita float (fração) ou int
             sft_kwargs["warmup_steps"] = warmup_val
+        else:
+            ignored_config_keys.append("warmup_ratio")
         if cfg.get("max_steps") is not None:
             sft_kwargs["max_steps"] = int(cfg["max_steps"])
 
-        trainer = SFTTrainer(
-            model=model,
-            processing_class=tokenizer,
-            train_dataset=ds,
-            args=SFTConfig(**sft_kwargs),
-        )
+        trainer_kwargs: dict[str, object] = {
+            "model": model,
+            "processing_class": text_tok if train_responses_only else tokenizer,
+            "train_dataset": ds,
+            "args": SFTConfig(**sft_kwargs),
+        }
+        if data_collator is not None:
+            trainer_kwargs["data_collator"] = data_collator
+
+        trainer = SFTTrainer(**trainer_kwargs)
+
+        if train_responses_only:
+            # Verificação em runtime: garante que o TRL/Unsloth não sobrescreveu `labels`
+            first_batch = next(iter(trainer.get_train_dataloader()))
+            batch_labels = first_batch["labels"]
+            masked_cnt = int((batch_labels == IGNORE_INDEX).sum().item())
+            active_cnt = int((batch_labels != IGNORE_INDEX).sum().item())
+            if masked_cnt == 0 or active_cnt == 0:
+                raise RuntimeError(
+                    f"Verificação da máscara assistant-only falhou no 1.º batch: "
+                    f"masked={masked_cnt}, active={active_cnt}."
+                )
+            print(
+                f"[OK] Máscara assistant-only verificada no 1.º batch: "
+                f"masked={masked_cnt}, active={active_cnt} ({active_cnt / (masked_cnt + active_cnt):.1%})."
+            )
 
         t0 = time.time()
         train_result = trainer.train()
@@ -184,17 +291,25 @@ def main() -> int:
             )
             merged_dir_str = str(args.merge_16bit_dir)
 
+        effective_args = (
+            trainer.args.to_dict() if hasattr(trainer.args, "to_dict") else dict(sft_kwargs)
+        )
+        log_history = list(getattr(getattr(trainer, "state", None), "log_history", []) or [])
+
         summary = {
             "config": str(args.config),
             "dataset": str(args.dataset),
             "base_model": cfg["base_model"],
             "load_in_4bit": load_in_4bit,
-            "dataset_examples": len(rendered_rows),
+            "train_on_responses_only": train_responses_only,
+            "assistant_token_fraction": assistant_token_fraction,
+            "truncated_no_assistant": truncated_no_assistant,
+            "dataset_examples": len(ds),
             "tool_call_examples_rendered": tool_call_rendered,
             "skipped_examples": skipped,
             "composition": dict(composition),
-            "packing": bool(cfg.get("packing", False)),
-            "max_seq_length": int(cfg["max_seq_length"]),
+            "packing": effective_packing,
+            "max_seq_length": max_seq_len,
             "num_train_epochs": float(cfg["num_train_epochs"]),
             "max_steps": cfg.get("max_steps"),
             "global_step": int(getattr(train_result, "global_step", 0)),
@@ -206,6 +321,10 @@ def main() -> int:
             "elapsed_s": elapsed_s,
             "adapter_dir": str(adapter_dir),
             "merged_16bit_dir": merged_dir_str,
+            "ignored_config_keys": ignored_config_keys,
+            "effective_trainer_args": effective_args,
+            "log_history": log_history,
+            "reproducibility": collect_repro_metadata(args.dataset),
         }
         args.output_dir.mkdir(parents=True, exist_ok=True)
         (args.output_dir / "train_summary.json").write_text(

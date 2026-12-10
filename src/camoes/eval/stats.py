@@ -1,0 +1,129 @@
+"""Métricas de qualidade de geração (loops, truncagem) e estatística inferencial do Placar."""
+
+from __future__ import annotations
+
+import math
+import re
+from collections import Counter
+from typing import Any
+
+_VALID_ENDINGS = frozenset('.!?)"»:*…`]}')
+_WORD_RE = re.compile(r"\w+", re.UNICODE)
+
+
+def is_truncated_turn(text: str) -> bool:
+    """Heurística determinística para detetar turnos cortados a meio da frase."""
+    stripped = text.rstrip()
+    if not stripped:
+        return False
+    return stripped[-1] not in _VALID_ENDINGS
+
+
+def repeated_ngram_ratio(text: str, n: int = 8, min_words: int = 40) -> float:
+    """Fração de n-grams repetidos numa resposta (deteta loops degenerados longos)."""
+    words = text.split()
+    if len(words) < min_words or len(words) < n:
+        return 0.0
+    ngrams = [tuple(words[i : i + n]) for i in range(len(words) - n + 1)]
+    counts = Counter(ngrams)
+    repeated = sum(v - 1 for v in counts.values() if v > 1)
+    return repeated / len(ngrams)
+
+
+def max_trigram_count(text: str, min_words: int = 18) -> int:
+    """Número máximo de repetições do mesmo trigrama num turno."""
+    words = _WORD_RE.findall(text.lower())
+    if len(words) < min_words:
+        return 0
+    counts: Counter[tuple[str, str, str]] = Counter(
+        (words[i], words[i + 1], words[i + 2]) for i in range(len(words) - 2)
+    )
+    return max(counts.values()) if counts else 0
+
+
+def is_degenerate_loop(
+    text: str,
+    *,
+    ngram_n: int = 8,
+    ngram_threshold: float = 0.15,
+    trigram_threshold: int = 6,
+) -> bool:
+    """True se a resposta entrar em loop repetitivo degenerado."""
+    if repeated_ngram_ratio(text, n=ngram_n) > ngram_threshold:
+        return True
+    if max_trigram_count(text) >= trigram_threshold:
+        return True
+    return False
+
+
+def wilson_ci_95(successes: int, total: int, z: float = 1.959963984540054) -> tuple[float, float]:
+    """Intervalo de confiança de Wilson a 95% para uma proporção (em percentagem 0–100)."""
+    if total <= 0:
+        return (0.0, 0.0)
+    p = successes / total
+    denom = 1.0 + (z * z) / total
+    center = (p + (z * z) / (2.0 * total)) / denom
+    half = (z * math.sqrt((p * (1.0 - p) + (z * z) / (4.0 * total)) / total)) / denom
+    low = max(0.0, (center - half) * 100.0)
+    high = min(100.0, (center + half) * 100.0)
+    return (round(low, 2), round(high, 2))
+
+
+def mcnemar_exact_pvalue(b: int, c: int) -> float:
+    """Teste exato bilateral de McNemar sobre pares discordantes (b = só A acerta, c = só B acerta)."""
+    n = b + c
+    if n == 0:
+        return 1.0
+    k = min(b, c)
+    # Soma exata da cauda binomial com p = 0.5
+    tail = sum(math.comb(n, i) for i in range(k + 1)) / (2**n)
+    return min(1.0, round(2.0 * tail, 6))
+
+
+def _index_binary_traces(traces: list[dict[str, Any]]) -> dict[str, bool]:
+    """Indexa traces binários por chave única (desambiguando `category` e IDs duplicados)."""
+    out: dict[str, bool] = {}
+    seen: Counter[str] = Counter()
+    for row in traces:
+        if "correct" not in row and "passed" not in row:
+            continue
+        raw_id = str(row.get("id"))
+        cat = row.get("category")
+        base_key = f"{cat}:{raw_id}" if cat is not None else raw_id
+        occ = seen[base_key]
+        seen[base_key] += 1
+        key = base_key if occ == 0 else f"{base_key}#{occ}"
+        out[key] = bool(row["correct"]) if "correct" in row else bool(row["passed"])
+    return out
+
+
+def compare_binary_traces(
+    traces_a: list[dict[str, Any]],
+    traces_b: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    """Compara dois conjuntos de traces binários (`correct` ou `passed`) pelo mesmo item."""
+    map_a = _index_binary_traces(traces_a)
+    map_b = _index_binary_traces(traces_b)
+
+    common = sorted(set(map_a) & set(map_b))
+    if not common:
+        return None
+
+    both_ok = sum(1 for k in common if map_a[k] and map_b[k])
+    only_a = sum(1 for k in common if map_a[k] and not map_b[k])
+    only_b = sum(1 for k in common if not map_a[k] and map_b[k])
+    both_fail = sum(1 for k in common if not map_a[k] and not map_b[k])
+    n = len(common)
+    acc_a = (both_ok + only_a) / n * 100.0
+    acc_b = (both_ok + only_b) / n * 100.0
+    return {
+        "n_paired": n,
+        "acc_a_pct": round(acc_a, 2),
+        "acc_b_pct": round(acc_b, 2),
+        "delta_b_minus_a_pp": round(acc_b - acc_a, 2),
+        "ci95_a": wilson_ci_95(both_ok + only_a, n),
+        "ci95_b": wilson_ci_95(both_ok + only_b, n),
+        "only_a": only_a,
+        "only_b": only_b,
+        "mcnemar_p": mcnemar_exact_pvalue(only_a, only_b),
+    }

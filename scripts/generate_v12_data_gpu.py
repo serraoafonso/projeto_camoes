@@ -29,8 +29,9 @@ from camoes.eval.prompts import DEFAULT_PT_PT_SYSTEM_PROMPT
 
 EVERYDAY_RICH_SYSTEM_PROMPT = (
     DEFAULT_PT_PT_SYSTEM_PROMPT
-    + " Dá respostas claras, úteis e bem estruturadas em 2 a 3 parágrafos concisos (~150 a 220 palavras), "
-    "mantendo um tom natural de Portugal e concluindo sempre a frase final."
+    + " Dá respostas claras, diretas e naturais em Português de Portugal (~80 a 150 palavras; "
+    "mais concisas se a pergunta for factual e direta), sem prolixidade desnecessária e "
+    "concluindo sempre a frase final."
 )
 
 

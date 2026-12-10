@@ -24,9 +24,11 @@ def test_clean_pt_pt_sentences_have_zero_score() -> None:
         "Trocaram olhares ternos enquanto ouviam as baladas de Coimbra no concerto.",
         "O pintor terminou a tela a óleo e verificou a conta corrente de fornecedores.",
         "A crítica serviu de freio aos excessos; tirei uma senha no balcão da farmácia.",
+        "Precisei da Apostila de Haia e da prorrogação do prazo do contrato.",
+        "Ele calça o 42, trabalha na fiação de algodão e ligou o ar condicionado.",
     ]
     for sample in pt_pt_samples:
-        res = analyze_text(sample)
+        res = analyze_text(sample, rule_scope="all")
         assert res.hit_count == 0, f"Falso positivo em pt-PT: {sample!r} -> {res.matches}"
         assert res.pt_br_score == 0.0
         assert res.is_pt_br is False
@@ -131,3 +133,28 @@ def test_grpo_reward_prefers_pt_pt() -> None:
     assert len(rewards) == 2
     assert rewards[0] == 1.0
     assert rewards[1] < 0.5
+
+
+def test_held_out_rules_isolated_from_core_and_grpo() -> None:
+    sample = (
+        "O modo de preparo usa colágeno, fita crepe e apostilas; "
+        "o jogo foi para a prorrogação depois de ver a calça social e o patinagem."
+    )
+    # Core (usado nos filtros de treino e GRPO) deve ficar cego às regras held-out
+    core_res = analyze_text(sample, rule_scope="core")
+    assert core_res.hit_count == 0
+    assert pt_pt_grpo_reward([sample])[0] == 1.0
+
+    # Held-out e All devem detetar todas as marcas
+    ho_res = analyze_text(sample, rule_scope="held_out")
+    assert ho_res.is_pt_br is True
+    assert ho_res.hit_count >= 5
+
+    all_res = analyze_text(sample, rule_scope="all")
+    assert all_res.hit_count == ho_res.hit_count
+
+
+def test_core_plural_fixes_shampoos_and_pias() -> None:
+    res = analyze_text("Limpei as pias da cozinha e arrumei os shampoos no armário.", rule_scope="core")
+    assert res.is_pt_br is True
+    assert res.hit_count >= 2

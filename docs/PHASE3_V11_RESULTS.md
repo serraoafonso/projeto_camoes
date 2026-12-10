@@ -178,4 +178,28 @@ Para eliminar esse artefacto de avaliação **mantendo os resultados `v1` intact
 
 \*Nota de transparência: `amalia:latest` no Ollama local corresponde ao GGUF público anterior (não ao checkpoint `AMALIA-9B-0626-DPO` BF16 da HF). Com `n=49` (amostra textual de 4 disciplinas), os números são um indicador direcional forte de generalização sem contaminação (`+4,08 pp` sobre o Base; `92,31%` nos exames de 2026).
 
-4. **Pacote de Revisão Humana Cega A/B (Regra 3):** gerado em `results/human_review_v11_ab/` (`36` pares equilibrados `v1.1` vs `Base` e `v1.1` vs `AMALIA-0626`, formulário offline HTML + `scripts/score_blind_ab_human_review.py`). Model Card e `NOTICE` `Apache-2.0` preparados em `release/v1.1/`.
+4. **Pacote de Revisão Humana Cega A/B (Regra 3):** gerado em `results/human_review_v11_ab/` (`36` pares equilibrados `v1.1` vs `Base` e `v1.1` vs `AMALIA-0626`, formulário offline HTML + `scripts/score_blind_ab_human_review.py`). Model Card e `NOTICE` `Apache-2.0` preparados em `release/v1.1/`. **Nota de estado:** as folhas de revisão humana (`results/human_review_v11/review_sheet.csv` e `results/human_review_v11_ab/human_ab_sheet.csv`) ainda não foram preenchidas por falantes nativos — a Regra 3 continua pendente antes de publicação pública no HF Hub.
+
+---
+
+## 7. Auditoria Pré-v1.2 (Juiz Cego Opus 5.5, Viés de 320 Tokens, Origem dos Loops e Sonda Held-Out)
+
+Uma auditoria independente pré-treino `v1.2` identificou quatro achados críticos que condicionam a leitura dos números acima e motivam alterações estruturais antes de gastar nova GPU A100:
+
+1. **Contradição entre juízes LLM (`Claude Opus 5.5` vs `TypeSafe Jev v2`):**
+   - Na avaliação cega sobre os `36` pares equilibrados de `results/human_review_v11_ab/opus55_blind_ab_summary.json` (18 pares `v1.1` vs `Base` + 18 pares `v1.1` vs `AMALIA-0626`), o juiz **Claude Opus 5.5** obteve:
+     - **`CAMÕES-v1.1` vs `Qwen3.5-9B Base`:** `pt_pt` **`12–4–2` (`66,7%`)**, `overall` **`10–8–0` (`55,6%`)** (vs `74,3%` no `Jev v2`).
+     - **`CAMÕES-v1.1` vs `AMALIA-9B-0626-DPO`:** `pt_pt` **`6–9–3` (`33,3%`)**, `overall` **`8–10–0` (`44,4%`)** (vs `70,3%` no `Jev v2`).
+   - As notas qualitativas apontaram sobretudo **loops degenerados** (`p27`, `p60`, `p47`), **deslizes lexicais subtis** (`colágeno`, `calça`, `governança`, `prorrogação`, `o decolagem`, `o patinagem`) e algumas imprecisões factuais sobre Portugal.
+2. **Viés de truncagem no limite `max_new_tokens=320` em `P3B3`:**
+   - Medindo a fração de turnos sem pontuação final nos traces de `P3B3@320`: **`Qwen3.5-9B Base` = `75,4%`**, **`AMALIA-0626` = `52,7%`**, **`CAMÕES-v1.1` = `27,6%`**, **`CAMÕES-v1.0` = `16,7%`**.
+   - Como o protocolo `Jev v2` penaliza fortemente frases cortadas a meio, parte da margem A/B do `Jev v2` contra `Base` e `AMALIA` é enviesada pelo limite `320` do *harness*. O limite foi elevado para **`1024` tokens** para a próxima sessão GPU (com reavaliação dos modelos de referência).
+3. **Reavaliação retroativa com o detetor `v0.2.0` (`core` + `17` regras `held_out` anti-Goodhart) e significância estatística:**
+   - Re-pontuando exatamente os mesmos traces `P3B3` (`74/74`) com o detetor `v0.2.0`:
+     - `Qwen3.5-9B Base`: `87,74%` (`core`) · `98,40%` (`held_out`, `13` hits)
+     - `CAMÕES-v1.0-BF16`: `91,51%` (`core`) · `98,23%` (`held_out`, `7` hits)
+     - `CAMÕES-v1.1-BF16`: `91,98%` (`core`) · `97,58%` (`held_out`, `35` hits — concentrados no loop `o patinagem` em `p27`)
+     - `AMALIA-9B-0626-DPO`: `95,53%` (`core`) · `99,12%` (`held_out`, `6` hits)
+   - No teste emparelhado de McNemar (`camoes compare`) entre `v1.0` e `v1.1`, **nenhuma** variação em `pt_exams` (`p=0,174`), `cultura_viva` (`p=0,345`), `alba_mcq` (`p=0,672`), `pt_c` (`p=1,0`) ou `math_500_pt` (`p=1,0`) é estatisticamente significativa (`p < 0,05`).
+4. **Origem real dos loops degenerados (`SFT`, não apenas `DPO`):**
+   - A inspeção dos traces históricos mostrou que os loops já ocorrem logo após o SFT (`v0.2-SFT` `4/15`, `v1.0-SFT` `2/15`, com `p13` recorrente em todos os checkpoints; `0/74` no Base; `6/74` na `v1.0`; `5/74` na `v1.1`). A `v1.2` passa a usar `train_on_responses_only: true` e `packing: false` no SFT + gate obrigatório pós-SFT antes do DPO (ver [PHASE3_V12_PLAN.md](PHASE3_V12_PLAN.md)).

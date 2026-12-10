@@ -42,6 +42,11 @@ console = Console()
 def detect(
     text: Optional[str] = typer.Argument(None, help="Texto a analisar quanto a marcas de pt-BR."),
     file: Optional[Path] = typer.Option(None, "--file", "-f", help="Ficheiro de texto a analisar."),
+    scope: str = typer.Option(
+        "all",
+        "--scope",
+        help="Conjunto de regras: 'core' (usado em treino), 'held_out' (anti-Goodhart) ou 'all'.",
+    ),
     as_json: bool = typer.Option(False, "--json", help="Devolver resultado em JSON."),
 ) -> None:
     """Analisa texto com o detetor determinístico de pt-BR (custo 0€)."""
@@ -52,7 +57,7 @@ def detect(
     else:
         raise typer.BadParameter("Fornece um texto ou a opção --file.")
 
-    result = analyze_text(content)
+    result = analyze_text(content, rule_scope=scope)  # type: ignore[arg-type]
     if as_json:
         console.print_json(json.dumps(result.to_dict(), ensure_ascii=False))
         return
