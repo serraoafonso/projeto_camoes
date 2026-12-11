@@ -39,7 +39,7 @@ O **Projeto CAMÕES** (*open-source* sob licença `Apache-2.0`) tem dois objetiv
 - `release/` — Ficheiros de distribuição pública dos modelos (`release/v1.1/` e `release/v1.3/`: Model Card `README.md` + `NOTICE` com atribuições `Apache-2.0`).
 - `data/benchmarks/` — Suites locais (`tool_calling_pt/tasks.jsonl`, `iave_2024_2026/`, `tuguesice/`).
 - `data/seeds/` — Sementes multi-turno (`multiturn_dpo_seeds.jsonl`, `everyday_pt_v10_seeds.jsonl`, `everyday_pt_v11_seeds.jsonl`, `everyday_pt_v12_seeds.jsonl`).
-- `docs/` — Documentação viva, auditoria legal (`DATA_PROVENANCE.md`), plano pré-registado (`PHASE3_V12_PLAN.md`) e relatórios oficiais de cada fase/ciclo (`PHASE0_PLAYBOOK.md`, `PHASE0_INITIAL_RESULTS.md`, `PHASE2_CYCLE1_RESULTS.md`, `PHASE2_CYCLE2_RESULTS.md`, `PHASE2_CYCLE3_RESULTS.md`, `PHASE3_V1_RESULTS.md`, `PHASE3_V11_RESULTS.md`, `PHASE3_V12_RESULTS.md`, `PHASE3_V13_RESULTS.md`, `PHASE3_V13_BLIND_AUDIT.md`).
+- `docs/` — Documentação viva, auditoria legal (`DATA_PROVENANCE.md`), planos pré-registados (`PHASE3_V12_PLAN.md`, `PHASE3_V14_PLAN.md`) e relatórios oficiais de cada fase/ciclo (`PHASE0_PLAYBOOK.md`, `PHASE0_INITIAL_RESULTS.md`, `PHASE2_CYCLE1_RESULTS.md`, `PHASE2_CYCLE2_RESULTS.md`, `PHASE2_CYCLE3_RESULTS.md`, `PHASE3_V1_RESULTS.md`, `PHASE3_V11_RESULTS.md`, `PHASE3_V12_RESULTS.md`, `PHASE3_V13_RESULTS.md`, `PHASE3_V13_BLIND_AUDIT.md`).
 - `notebooks/` — Notebook reprodutível para Google Colab GPU (`camoes_colab_gpu.ipynb`).
 - `tests/` — Testes unitários (`pytest`).
 
