@@ -152,8 +152,24 @@ Eliminado o enviesamento histórico do teto `320` tokens (que cortava `75%` dos 
   1. Contra **`AMALIA-9B-0626-DPO`**, **`CAMÕES-v1.3-BF16` vence em todas as 3 dimensões** (`pt_pt` `63,5% vs 23,0%`, `helpfulness` `56,8% vs 40,5%` com `90,5%` consistência, `overall` `48,7% vs 41,9%`), mesmo sendo `3×` mais conciso e já sem a penalização artificial de truncagens do teto `320`.
   2. Contra **`Qwen3.5-9B Base`**, **`CAMÕES-v1.3-BF16` vence em `helpfulness` (`52,7% vs 40,5%`, `82,4%` consistência)** mesmo sendo **`6,4×` mais conciso** (`83w` vs `520w`) e termina `#1` em autenticidade e naturalidade na avaliação individual do próprio `Jev`. No confronto A/B de `pt_pt` e `overall`, a consistência de posição em `pt_pt` caiu para `48,65%` (quase aleatória, `p=0,434 vs 0,447`), refletindo o trade-off clássico entre respostas diretas de `83w` (`v1.3`) e respostas enciclopédicas de `520w` (`Base`, apesar de `197` hits pt-BR e `26%` truncagem).
 
-### 5.4 Revisão Humana Cega (Obrigatória Antes de Publicar no Hugging Face Hub — Regra 3)
-- **Estado:** **Pendente de validação por falante nativo de pt-PT** (nenhum peso foi enviado para o Hugging Face Hub).
+### 5.4 Auditoria A/B Cega Independente por Juiz de Fronteira (`50` Pares `P3B3@1024`) — **BLOQUEIO PRÉ-PUBLICAÇÃO (`NO-GO`)**
+
+> **Regra 3 e Regra 4 em ação:** antes de avançar para o Hugging Face Hub, os `50` pares baralhados de `results/human_review_v13_ab/blind_ab_conversations.md` (`25` vs `Qwen3.5-9B-Base@1024` + `25` vs `AMALIA-9B-0626-DPO@1024`) foram avaliados **100% cegamente** por um juiz LLM de fronteira independente (veredictos selados antes da leitura de `answer_key.json`, sem viés de posição: `24 A` vs `26 B` em *Overall*). O relatório forense completo está em **[PHASE3_V13_BLIND_AUDIT.md](PHASE3_V13_BLIND_AUDIT.md)**.
+
+| Duelo Cego (`P3B3@1024`, `n=25` cada) | Vitória **pt-PT** (`CAMÕES-v1.3`) | Vitória **Overall** (`CAMÕES-v1.3`) | Veredito |
+| :--- | :---: | :---: | :--- |
+| **`CAMÕES-v1.3-BF16` vs `Qwen3.5-9B-Base-BF16`** | **18W – 1T – 6L (`74,0%`)** | **17W – 0T – 8L (`68,0%`)** | Vitória clara sobre o Base |
+| **`CAMÕES-v1.3-BF16` vs `AMALIA-9B-0626-DPO-BF16`** | **7W – 2T – 16L (`32,0%`)** | **11W – 0T – 14L (`44,0%`)** | **Derrota em pt-PT; ligeira derrota global (`NO-GO`)** |
+
+**Causa raiz diagnosticada (invisível ao detetor por regras e aos juízes `Gemma 4` / `Granite 4.2` / `Jev`):**
+- O DPO+RPO da `v1.3` (`2,0` épocas, `lr=1.8e-5`, `beta=0,10`) atingiu uma margem extrema de **`+4,256`** (quase `4×` a margem `+1,12` da `v1.1`), provocando **distorção lexical (*DPO KL over-optimization*)**:
+  1. **Neologismos / alucinações léxicas** ausentes na `v1.1` e na `v1.2b-SFT`: `lavar-lo-dipos` e `geladoura` (`p11`), `o seio de segurança` (`p32`), `carris-ferrados` (`p34`), `Gado Vacalho` 7× e `azenha` = talho (`p22`), `Zoukorna` (`p10`), `balneário` na autoestrada (`p71`), `capelão` = exaustor (`p66`), `bigorna` = DUA (`p47`).
+  2. **Erros sistemáticos de género:** `as morangos`, `os framboesas`, `as mirtilos`, `as figos` (`p70`), `O Decolagem` / `o Aterragem` (`p9`), `o poncha` / `o sangria` / `o linguiça` (`p21`), `a rosmaninho` / `a buxo` (`p69`).
+  3. **Fugas multilingues:** `improves`, `as spores`, `volva`, `abrandando as janelas` (`p12`), `fragrance-free` (`p46`), `toallas` (`p2`), `Chou-fleur` (`p59`).
+  4. **Explosão de ortografia pré-AO90 (`26×` vs Base e `10×` vs `v1.1`):** **`78` ocorrências** (`objectos`, `directamente`, `actuar`, `electrónicos`, …) em **`32/74` conversas** (vs **`0/74`** no AMALIA, `3` no Base, `8` na `v1.1`, e apenas `4` hits no dataset DPO `v1.3`).
+
+### 5.5 Revisão Humana Cega (Obrigatória Antes de Publicar no Hugging Face Hub — Regra 3)
+- **Estado:** **Release `v1.3` RETIDA (`NO-GO` HF Hub)** na sequência da auditoria cega acima; o pacote A/B permanece disponível para validação humana independente e calibração da `v1.4` (nenhum peso foi enviado para o Hugging Face Hub).
 - **Pacote A/B Cego pronto a abrir no browser:** `results/human_review_v13_ab/blind_ab_review.html` (`50` pares baralhados: `25` vs `Qwen3.5-9B Base@1024` + `25` vs `AMALIA-9B-0626-DPO@1024`, chave selada em `results/human_review_v13_ab/answer_key.json`).
 - **Pacote Individual completo (`74` conversas):** `results/human_review_v13/conversations_to_read.md` + `review_sheet.csv`.
 - **Comando para apurar pontuação após leitura humana:**
@@ -167,11 +183,10 @@ Eliminado o enviesamento histórico do teto `320` tokens (que cortava `75%` dos 
 
 ## 6. Veredito e Próximos Passos
 
-1. **Veredito técnico:** **`CAMÕES-v1.3-BF16`** é o modelo mais equilibrado, limpo e utilizável produzido pelo Projeto CAMÕES até hoje:
-   - **Quebrou definitivamente a barreira dos loops e truncagens em `P3B3@1024`:** `0,00%` truncagem (`0/203`), apenas `1/74` loop real (vs `6/74` no Base e `7/74` no AMALIA), `0,000` pt-BR nos turnos tardios (`T4–T6`), `94,69%` `core` (`-84%` hits vs Base) e `98,57%` `held_out` (`7` hits — empatado com AMALIA).
-   - **Calibração de concisão bem-sucedida:** mediana de `83` palavras (`28,6%` respostas curtas `<50w`, `58,1%` médias `50–150w`, `7,4%` longas `>250w` quando o pedido o justifica), sem voltar ao estilo seco/telegráfico da `v1.0`.
-   - **Regra 2 preservada e reforçada:** `tool_calling_pt = 100% (20/20)`, `math_500_pt = 86,67% (100% pt-PT)`, `pt_exams = 77,50% (+14,6 pp vs Base / +12,9 pp vs AMALIA)`, `alba_mcq = 69,17% (+10,4 pp vs Base)`, `cultura_viva = 60,83%` (acima de Base, `v1.1` e AMALIA) e `pt_c = 72,86%` (recorde BF16 do CAMÕES).
-2. **Próximos passos após aprovação humana (Regra 3):**
-   1. Concluir a leitura cega em `results/human_review_v13_ab/blind_ab_review.html`.
-   2. Fundir os adaptadores locais (`outputs/camoes_v13_master_sft_bf16/final_adapter` → `outputs/camoes_v13_master_dpo_bf16/final_adapter`) em 16-bit BF16 e exportar GGUF (`Q8_0`, `Q4_K_M`) via `scripts/export_release_hf.py` usando o Model Card em [release/v1.3/README.md](../release/v1.3/README.md) e atribuições em [release/v1.3/NOTICE](../release/v1.3/NOTICE).
-   3. Revalidar `eval_thinking_mode.py` e `iave_clean` (`@1024`) no Ollama local com `presence_penalty=1.5` após gerar o GGUF.
+1. **Veredito final (`NO-GO` para publicação pública no HF Hub — avanço científico claro para `v1.4`):**
+   - **O que a `v1.3` resolveu de forma definitiva:** quebrou a barreira dos loops e truncagens (`0,00%` truncagem, `1/74` loop real vs `6/74` Base e `7/74` AMALIA), calibrou a concisão (`83w` mediana), preservou integralmente a Regra 2 (`tool_calling_pt 100%`, `math_500_pt 86,67%`, `pt_exams 77,50%`, `cultura_viva 60,83%`, `pt_c 72,86%`) e venceu claramente o `Qwen3.5-9B Base` na auditoria cega (`74,0%` pt-PT / `68,0%` Overall).
+   - **Porque foi retida antes do HF Hub:** a auditoria cega em [PHASE3_V13_BLIND_AUDIT.md](PHASE3_V13_BLIND_AUDIT.md) demonstrou *DPO over-optimization* (`2,0` épocas, margem `+4,256`), gerando neologismos (`lavar-lo-dipos`, `geladoura`, `seio de segurança`), erros de género (`as morangos`) e explosão pré-AO90 (`78` hits em `32/74` conversas vs `0` no AMALIA), fazendo a `v1.3` perder `7–16` (`32,0%`) em pt-PT contra o AMALIA sob escrutínio fino.
+2. **Próximos passos para `CAMÕES-v1.4-BF16`:**
+   1. Inspecionar nos `8` prompts sentinela (`p11, p12, p22, p34, p46, p66, p70, p71`) o checkpoint `CAMÕES-v1.3-SFT` puro e um DPO mais contido (`1,0–1,25` épocas, `lr=1.0e-5`, `beta=0,15–0,20`, `rpo_alpha=0,20–0,30`, margem alvo **`+1,0 a +1,8`**).
+   2. Acrescentar métrica automática de regressão pré-AO90 e sonda de integridade lexical ao Gate Pós-DPO (`eval_adapter_gpu.py`) antes de voltar a aprovar exportação HF/GGUF (`scripts/export_release_hf.py`).
+   3. Validar a `v1.4` com auditoria cega de fronteira + revisão humana nativa (Regra 3) e revalidar `<think>`/`iave_clean` (`@1024`) com `presence_penalty=1.5` no Ollama/vLLM.

@@ -27,10 +27,11 @@ datasets:
 
 **CAMÕES-v1.3-BF16** é um modelo aberto de ~9B parâmetros sob licença **`Apache-2.0`** criado pelo **Projeto CAMÕES**, baseado em **`Qwen/Qwen3.5-9B`**, com pós-treino reprodutível em **16-bit BF16 real** (`SFT BF16 → merge 16-bit → DPO+RPO BF16 → merge 16-bit`) para elevar a fidelidade de **Português Europeu (pt-PT)**, calibrar a concisão conversacional e eliminar loops/truncagens em diálogo multi-turno, preservando integralmente raciocínio (`<think>`), matemática e *tool-calling* nativos do modelo base.
 
-> **Estado de publicação (Regra 3):** validação automática e por 3 famílias de juízes LLM concluída; aguarda leitura humana cega por falantes nativos de pt-PT (`results/human_review_v13_ab/blind_ab_review.html`) antes da publicação de pesos no Hugging Face Hub.
+> **Estado de publicação (Regra 3 — RETIDO / `NO-GO` HF Hub):** embora a `v1.3` tenha resolvido os loops/truncagens (`0,00%` truncagem, `1/74` loop real), preservado integralmente a Regra 2 e vencido claramente o `Qwen3.5-9B Base` (`74,0%` pt-PT / `68,0%` Overall), a **auditoria A/B cega independente de `50` pares** ([docs/PHASE3_V13_BLIND_AUDIT.md](../../docs/PHASE3_V13_BLIND_AUDIT.md)) detetou *DPO over-optimization* (margem `+4,256` em `2,0` épocas: neologismos/alucinações léxicas, erros de género e `78` hits pré-AO90 em `32/74` conversas vs `0` no AMALIA; `32,0%` pt-PT / `44,0%` Overall vs AMALIA). **Esta versão fica retida para investigação e NÃO deve ser publicada no Hugging Face Hub** (em correção para `CAMÕES-v1.4`).
 
 - **Repositório da receita, código e relatórios completos:** [github.com/serraoafonso/projeto_camoes](https://github.com/serraoafonso/projeto_camoes)
 - **Relatório experimental detalhado:** [docs/PHASE3_V13_RESULTS.md](../../docs/PHASE3_V13_RESULTS.md)
+- **Auditoria A/B cega pré-publicação (`NO-GO`):** [docs/PHASE3_V13_BLIND_AUDIT.md](../../docs/PHASE3_V13_BLIND_AUDIT.md)
 - **Licença:** `Apache-2.0` (100% fontes permissivas auditadas — zero dados Gemma 3, zero `CC-BY-SA-4.0`, zero datasets sem licença; ver `NOTICE` e `docs/DATA_PROVENANCE.md`).
 - **Transparência sobre mérito:** o raciocínio e o *tool-calling* provêm do modelo base **`Qwen/Qwen3.5-9B`**; os datasets culturais e benchmarks abertos de pt-PT devem-se ao ecossistema aberto criado pelo projeto **AMALIA**. O mérito do nosso pós-treino é elevar a fidelidade de Português Europeu, a estabilidade multi-turno e a naturalidade conversacional em Portugal **sem degradar essas capacidades**.
 
@@ -117,6 +118,7 @@ print(tokenizer.decode(out[0][inputs["input_ids"].shape[1]:], skip_special_token
 ---
 
 ## Limitações Conhecidas
+- **Bloqueio de release (`DPO over-optimization`):** a margem extrema do DPO (`+4,256` em `2,0` épocas) induziu neologismos (`lavar-lo-dipos`, `geladoura`, `seio de segurança`, `carris-ferrados`), erros de concordância de género (`as morangos`, `O Decolagem`, `o poncha`), fugas multilingues ocasionais (`improves`, `volva`, `toallas`) e regressão para ortografia pré-AO90 (`78` hits em `32/74` conversas de `P3B3@1024`). Ver diagnóstico completo em [docs/PHASE3_V13_BLIND_AUDIT.md](../../docs/PHASE3_V13_BLIND_AUDIT.md).
 - Em perguntas muito abertas de listagem sob descodificação *greedy* pura (`rp=1,0`), ocorreu ainda `1/74` enumeração repetitiva (`p56` em `P3B3@1024`), embora com fecho limpo e `0%` truncagem.
 - Em modo `<think>` sob `transformers.generate()` (que não implementa `presence_penalty=1,5`), problemas longos podem exceder `3 072` tokens antes de fechar `</think>` — usar `presence_penalty=1,5` em Ollama/vLLM.
 - Em `pt_c` (`72,86%`), alguns termos regionais raros fora do pré-treino base ainda oscilam.
