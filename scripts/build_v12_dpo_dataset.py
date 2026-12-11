@@ -149,6 +149,11 @@ def parse_args() -> argparse.Namespace:
         default=0,
         help="Número de pares DPO de fecho limpo anti-enumeração (camoes_concise_pt) a incluir (ex.: 20 para v1.3).",
     )
+    parser.add_argument(
+        "--exclude-meta-pillars",
+        action="store_true",
+        help="Excluir discriminative_cloze e discriminative_choice (evita comentários meta-linguísticos 'Em PT-PT diz-se...').",
+    )
     parser.add_argument("--seed", type=int, default=42)
     return parser.parse_args()
 
@@ -171,6 +176,8 @@ def main() -> int:
 
     disc_pairs: list[dict[str, Any]] = []
     for pil in sorted(by_pil.keys()):
+        if args.exclude_meta_pillars and pil in {"discriminative_cloze", "discriminative_choice"}:
+            continue
         v12_items = [p for p in by_pil[pil] if "_v12_" in str(p.get("id", ""))]
         other_items = [p for p in by_pil[pil] if "_v12_" not in str(p.get("id", ""))]
         rng.shuffle(v12_items)
