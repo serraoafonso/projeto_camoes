@@ -23,14 +23,14 @@ target_modules:
   - gate_proj
   - up_proj
   - down_proj
-num_train_epochs: 1.0
+num_train_epochs: 1.25
 per_device_train_batch_size: 1
 gradient_accumulation_steps: 16
-learning_rate: 1.0e-5
+learning_rate: 2.5e-5
 lr_scheduler_type: "cosine"
 warmup_ratio: 0.10
 weight_decay: 0.01
 logging_steps: 10
-save_steps: 40
+save_steps: 30
 packing: false
 seed: 42

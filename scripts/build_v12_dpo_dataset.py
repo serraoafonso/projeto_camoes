@@ -33,6 +33,7 @@ from camoes.data.concise_pt_catalog import (
     build_anti_enumeration_dpo_pairs,
     build_concise_selective_dpo_pairs,
 )
+from camoes.data.natural_pt_dpo_catalog import build_natural_pt_everyday_dpo_pairs
 from camoes.data.decontamination import find_contaminated_examples
 from camoes.data.dpo_builder import build_discriminative_pairs, is_clean_ending, trim_to_clean_ending
 from camoes.data.v10_clean import V10_SOURCE_METADATA, assert_v10_record_compliant
@@ -148,6 +149,12 @@ def parse_args() -> argparse.Namespace:
         type=int,
         default=0,
         help="Número de pares DPO de fecho limpo anti-enumeração (camoes_concise_pt) a incluir (ex.: 20 para v1.3).",
+    )
+    parser.add_argument(
+        "--n-natural-pt",
+        type=int,
+        default=0,
+        help="Número de pares DPO de conversa quotidiana natural pt-PT vs pt-BR (sem meta-linguagem nem held_out).",
     )
     parser.add_argument(
         "--exclude-meta-pillars",
@@ -282,7 +289,30 @@ def main() -> int:
                 break
         print(f"    Anti-enumeração pt-PT limpos: {len(anti_enum_pairs)}", flush=True)
 
-    all_pairs = mt_pairs + cult_pairs + disc_pairs + concise_pairs + anti_enum_pairs
+    natural_pt_pairs: list[dict[str, Any]] = []
+    if args.n_natural_pt > 0:
+        for row in build_natural_pt_everyday_dpo_pairs():
+            ch_txt = str((row.get("chosen") or [{}])[0].get("content") or "")
+            rj_txt = str((row.get("rejected") or [{}])[0].get("content") or "")
+            c_det = analyze_text(ch_txt, rule_scope="core")
+            c_ho = analyze_text(ch_txt, rule_scope="held_out")
+            r_det = analyze_text(rj_txt, rule_scope="core")
+            r_ho = analyze_text(rj_txt, rule_scope="held_out")
+            if c_det.pt_br_score > 0.0 or c_ho.pt_br_score > 0.0 or r_ho.pt_br_score > 0.0 or r_det.pt_br_score < 0.08:
+                continue
+            pkey = json.dumps(row["prompt"], ensure_ascii=False, sort_keys=True)
+            if pkey in seen_prompts:
+                continue
+            seen_prompts.add(pkey)
+            row = dict(row)
+            row["chosen_pt_br_score"] = 0.0
+            row["rejected_pt_br_score"] = round(r_det.pt_br_score, 4)
+            natural_pt_pairs.append(row)
+            if len(natural_pt_pairs) >= args.n_natural_pt:
+                break
+        print(f"    Conversa quotidiana natural pt-PT vs pt-BR limpos: {len(natural_pt_pairs)}", flush=True)
+
+    all_pairs = mt_pairs + cult_pairs + disc_pairs + concise_pairs + anti_enum_pairs + natural_pt_pairs
 
     print("==> A auditar licenças v1.2 e descontaminação 13-grams contra todos os benchmarks (+ IAVE 2025-2026)...", flush=True)
     for row in all_pairs:

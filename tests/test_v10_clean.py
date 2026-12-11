@@ -160,3 +160,18 @@ def test_concise_pt_catalog_is_clean_apache2_and_well_calibrated() -> None:
         assert analyze_text(ch, rule_scope="held_out").pt_br_score == 0.0
         assert analyze_text(rj, rule_scope="core").pt_br_score == 0.0
         assert analyze_text(rj, rule_scope="held_out").pt_br_score == 0.0
+
+    from camoes.data.natural_pt_dpo_catalog import build_natural_pt_everyday_dpo_pairs
+
+    nat_pairs = build_natural_pt_everyday_dpo_pairs()
+    assert len(nat_pairs) == 48
+    for row in nat_pairs:
+        assert_v10_record_compliant(row)
+        assert row["pillar"] == "natural_everyday_pt_contrast"
+        ch = row["chosen"][0]["content"]
+        rj = row["rejected"][0]["content"]
+        assert "Em PT-PT" not in ch and "«" not in ch
+        assert analyze_text(ch, rule_scope="core").pt_br_score == 0.0
+        assert analyze_text(ch, rule_scope="held_out").pt_br_score == 0.0
+        assert analyze_text(rj, rule_scope="held_out").pt_br_score == 0.0
+        assert analyze_text(rj, rule_scope="core").pt_br_score >= 0.08

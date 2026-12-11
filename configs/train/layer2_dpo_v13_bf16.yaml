@@ -17,12 +17,12 @@ target_modules:
   - gate_proj
   - up_proj
   - down_proj
-beta: 0.15
-rpo_alpha: 0.15
-num_train_epochs: 1.2
+beta: 0.10
+rpo_alpha: 0.10
+num_train_epochs: 2.0
 per_device_train_batch_size: 1
 gradient_accumulation_steps: 8
-learning_rate: 1.2e-5
+learning_rate: 1.8e-5
 lr_scheduler_type: "cosine"
 warmup_ratio: 0.10
 logging_steps: 5
