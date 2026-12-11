@@ -144,3 +144,19 @@ def test_concise_pt_catalog_is_clean_apache2_and_well_calibrated() -> None:
         assert analyze_text(ch, rule_scope="core").pt_br_score == 0.0
         assert analyze_text(ch, rule_scope="held_out").pt_br_score == 0.0
         assert analyze_text(rj, rule_scope="core").pt_br_score == 0.0
+
+    from camoes.data.concise_pt_catalog import build_anti_enumeration_dpo_pairs
+
+    ae_pairs = build_anti_enumeration_dpo_pairs()
+    assert len(ae_pairs) == 20
+    for row in ae_pairs:
+        assert_v10_record_compliant(row)
+        assert row["pillar"] == "anti_enumeration"
+        ch = row["chosen"][0]["content"]
+        rj = row["rejected"][0]["content"]
+        assert 40 <= len(ch.split()) <= 120
+        assert len(rj.split()) >= 140
+        assert analyze_text(ch, rule_scope="core").pt_br_score == 0.0
+        assert analyze_text(ch, rule_scope="held_out").pt_br_score == 0.0
+        assert analyze_text(rj, rule_scope="core").pt_br_score == 0.0
+        assert analyze_text(rj, rule_scope="held_out").pt_br_score == 0.0

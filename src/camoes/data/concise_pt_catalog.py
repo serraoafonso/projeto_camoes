@@ -1255,3 +1255,410 @@ def build_concise_selective_dpo_pairs() -> list[dict[str, Any]]:
             }
         )
     return pairs
+
+
+def _make_repetitive_enum(intro: str, prefix: str, items: tuple[str, ...], suffix: str) -> str:
+    """Gera uma enumeração mecânica e repetitiva em pt-PT limpo para contraste DPO anti-loop."""
+    lines = [intro, ""]
+    for idx, item in enumerate(items, start=1):
+        lines.append(f"{idx}. **{prefix} {item}** ({suffix}).")
+    lines.append("")
+    lines.append(
+        "Para além destas opções, existem ainda muitas outras variantes semelhantes dependendo do contexto, "
+        "da preferência pessoal e da disponibilidade local."
+    )
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# 3. Pares DPO anti-enumeração / fecho natural em listas abertas (v1.3)
+#    `chosen`: resposta natural e equilibrada em pt-PT (4–6 exemplos bem escolhidos + fecho limpo).
+#    `rejected`: enumeração mecânica/repetitiva de 14–16 itens com o mesmo molde sintático.
+# ---------------------------------------------------------------------------
+_ANTI_ENUM_DPO_SPECS: tuple[tuple[str, str, str, str, str], ...] = (
+    (
+        "ae_01",
+        "lazer",
+        "Que atividades ao ar livre posso fazer num parque urbano ao fim de semana?",
+        "Num parque urbano podes facilmente combinar descanso com movimento: fazer uma caminhada ou corrida leve pelos trilhos, estender uma manta para ler ou fazer um piquenique, andar de bicicleta nas ciclovias ou jogar badminton e frisbee na relva. Muitos parques têm também equipamentos de manutenção física, zonas de parque infantil e quiosques para tomar um café ao sol.",
+        _make_repetitive_enum(
+            "Existem inúmeras atividades ao ar livre num parque urbano ao fim de semana:",
+            "Atividade de",
+            (
+                "caminhada matinal", "caminhada ao meio-dia", "caminhada ao fim da tarde",
+                "corrida ligeira", "corrida moderada", "corrida prolongada",
+                "passeio de bicicleta", "passeio a pé", "passeio com o cão",
+                "leitura no banco", "leitura na relva", "piquenique em família",
+                "piquenique com amigos", "alongamentos na relva", "observação de aves",
+            ),
+            "se o tempo estiver agradável e o parque tiver espaço disponível",
+        ),
+    ),
+    (
+        "ae_02",
+        "gastronomia",
+        "Que queijos tradicionais portugueses vale a pena provar numa tábua?",
+        "Para uma tábua equilibrada, combina texturas e intensidades diferentes: um Queijo da Serra da Estrela amanteigado, um Queijo de Azeitão cremoso, um Queijo de São Jorge com cura média e toque picante, um Queijo de Serpa de pasta mole e um Queijo de Nisa mais firme. Acompanha com pão alentejano, nozes e marmelada ou doce de abóbora.",
+        _make_repetitive_enum(
+            "Numa tábua de queijos tradicionais portugueses podes incluir as seguintes opções:",
+            "Queijo tradicional de",
+            (
+                "Serra da Estrela novo", "Serra da Estrela curado", "Serra da Estrela velho",
+                "Azeitão amanteigado", "Azeitão meio curado", "São Jorge três meses",
+                "São Jorge sete meses", "São Jorge doze meses", "Serpa amanteigado",
+                "Serpa curado", "Nisa curado", "Castelo Branco curado",
+                "Rabaçal curado", "Évora seco", "Cabra transmontano",
+            ),
+            "se gostares de queijos regionais portugueses para servir numa tábua",
+        ),
+    ),
+    (
+        "ae_03",
+        "viagem",
+        "Que verificações básicas devo fazer ao automóvel antes de uma viagem longa?",
+        "Antes de sair para estrada, confirma cinco pontos essenciais: a pressão e o estado do piso dos pneus (incluindo o suplente), os níveis de óleo do motor, líquido de refrigeração e limpa-para-brisas, o funcionamento de todas as luzes, o estado das escovas e a presença do triângulo e do colete refletor no habitáculo.",
+        _make_repetitive_enum(
+            "Antes de iniciar uma viagem longa de automóvel deves verificar todos os seguintes elementos:",
+            "Verificação do estado de",
+            (
+                "pneu dianteiro esquerdo", "pneu dianteiro direito", "pneu traseiro esquerdo",
+                "pneu traseiro direito", "pneu suplente", "nível de óleo do motor",
+                "nível de líquido refrigerante", "nível de líquido dos travões", "nível de água do limpa-vidros",
+                "faróis de médios", "faróis de máximos", "luzes de travagem",
+                "luzes de mudança de direção", "escova dianteira esquerda", "escova dianteira direita",
+            ),
+            "se o veículo for utilizado numa deslocação longa em autoestrada ou estrada nacional",
+        ),
+    ),
+    (
+        "ae_04",
+        "casa",
+        "Que plantas de interior são fáceis de manter num apartamento com pouca luz?",
+        "Se o apartamento recebe pouca luz direta, aposta em plantas resistentes como a zamioculca, a espada-de-são-jorge, o potos, o lírio-da-paz ou a aspidistra. Todas toleram bem zonas de meia-sombra e só precisam de regas moderadas quando a superfície do substrato estiver seca.",
+        _make_repetitive_enum(
+            "Para um apartamento com pouca luz natural existem várias plantas de interior resistentes:",
+            "Planta de interior",
+            (
+                "zamioculca verde", "zamioculca anã", "espada-de-são-jorge alta",
+                "espada-de-são-jorge anã", "potos verde", "potos dourado",
+                "potos prateado", "lírio-da-paz pequeno", "lírio-da-paz grande",
+                "aspidistra clássica", "filodendro trepador", "dracena marginal",
+                "maranta tricolor", "calateia riscada", "samambaia de interior",
+            ),
+            "se a divisão tiver iluminação natural reduzida e temperatura estável",
+        ),
+    ),
+    (
+        "ae_05",
+        "desporto",
+        "Que desportos aquáticos são bons para iniciantes durante as férias de verão?",
+        "Para quem está a começar, o stand-up paddle (SUP) e o caiaque em águas calmas são ótimas escolhas porque têm uma curva de aprendizagem rápida. Se preferires mar com ondas suaves, uma aula de iniciação ao surf ou ao bodyboard com instrutor é divertida e segura, enquanto o snorkeling permite explorar fundos marinhos quase sem equipamento técnico.",
+        _make_repetitive_enum(
+            "Durante as férias de verão existem muitos desportos aquáticos adequados a iniciantes:",
+            "Modalidade aquática de",
+            (
+                "stand-up paddle em lagoa", "stand-up paddle em rio", "stand-up paddle em baía",
+                "caiaque individual", "caiaque duplo", "canoagem de lazer",
+                "surf de iniciação", "bodyboard em praia vigiada", "snorkeling junto à costa",
+                "natação em águas abertas", "vela ligeira acompanhada", "windsurf básico",
+                "remo de passeio", "gaivota a pedais", "hidroginástica na praia",
+            ),
+            "se a pessoa estiver a experimentar desportos aquáticos pela primeira vez",
+        ),
+    ),
+    (
+        "ae_06",
+        "viagem",
+        "Que documentos convém levar numa viagem pela União Europeia?",
+        "Para viajar dentro da União Europeia, leva o Cartão de Cidadão válido (ou passaporte), o Cartão Europeu de Seguro de Doença (gratuito através da Segurança Social) e a carta de condução caso penses alugar carro. Convém também guardar os cartões de embarque e confirmações de alojamento no telemóvel, além de uma cópia digital dos documentos principais.",
+        _make_repetitive_enum(
+            "Numa viagem pela União Europeia deves levar contigo todos os seguintes documentos:",
+            "Documento de",
+            (
+                "Cartão de Cidadão válido", "passaporte pessoal", "cópia do Cartão de Cidadão",
+                "Cartão Europeu de Seguro de Doença", "apólice de seguro de viagem", "carta de condução europeia",
+                "cartão de embarque de ida", "cartão de embarque de volta", "reserva do hotel",
+                "comprovativo de aluguer de carro", "comprovativo de bilhetes de comboio", "comprovativo de bilhetes de museu",
+                "contacto de emergência familiar", "contacto da embaixada", "cartão bancário principal",
+            ),
+            "se fores viajar para outro país membro da União Europeia",
+        ),
+    ),
+    (
+        "ae_07",
+        "cozinha",
+        "Que ingredientes básicos vale a pena ter sempre na despensa para cozinhar depressa?",
+        "Com uma boa base de despensa resolves quase qualquer refeição em vinte minutos: azeite virgem extra, alho e cebola, arroz e massa, leguminosas em conserva (grão-de-bico e feijão), tomate pelado, atum ou sardinha em lata, ovos e algumas especiarias como pimentão-doce, orégãos e pimenta preta.",
+        _make_repetitive_enum(
+            "Para cozinhar refeições rápidas durante a semana deves manter na despensa estes ingredientes:",
+            "Ingrediente de despensa:",
+            (
+                "azeite virgem extra", "vinagre de vinho", "sal fino",
+                "sal grosso", "pimenta preta", "alho seco",
+                "cebola amarela", "arroz agulha", "arroz carolino",
+                "esparguete", "massa fusilli", "grão-de-bico cozido",
+                "feijão encarnado", "tomate pelado em lata", "atum em conserva",
+            ),
+            "se quiseres preparar refeições rápidas sem ir às compras",
+        ),
+    ),
+    (
+        "ae_08",
+        "educacao",
+        "Que técnicas ajudam a estudar melhor para um exame sem passar a noite em branco?",
+        "As estratégias com melhores resultados são a prática de recuperação (testares-te sem olhar para os apontamentos), o estudo espaçado ao longo de vários dias e a técnica de explicar a matéria em voz alta com palavras próprias. Trabalhar em blocos de 25 a 45 minutos com pausas curtas e dormir bem na véspera consolida muito mais a memória do que reler resumos toda a noite.",
+        _make_repetitive_enum(
+            "Para estudar de forma eficaz para um exame existem diversas técnicas recomendadas:",
+            "Técnica de estudo de",
+            (
+                "leitura silenciosa", "leitura em voz alta", "sublinhado a cores",
+                "resumo manuscrito", "resumo digital", "esquema em árvore",
+                "mapa mental", "cartões de memória", "resolução de exames antigos",
+                "explicação a colegas", "revisão matinal", "revisão noturna",
+                "pausa de cinco minutos", "pausa de dez minutos", "silêncio absoluto",
+            ),
+            "se quiseres melhorar o teu desempenho na preparação para um exame",
+        ),
+    ),
+    (
+        "ae_09",
+        "tecnologia",
+        "Que hábitos simples ajudam a proteger as contas online contra acessos indevidos?",
+        "Quatro hábitos eliminam a grande maioria dos riscos: usar palavras-passe únicas e longas guardadas num gestor de senhas, ativar a autenticação de dois fatores (de preferência por aplicação autenticadora em vez de SMS), manter o sistema operativo e o navegador atualizados, e desconfiar sempre de ligações urgentes recebidas por email ou mensagem.",
+        _make_repetitive_enum(
+            "Para protegeres todas as tuas contas online deves adotar rigorosamente estes procedimentos:",
+            "Procedimento de segurança de",
+            (
+                "palavra-passe de email", "palavra-passe de banco", "palavra-passe de redes sociais",
+                "palavra-passe de compras", "autenticação por código", "autenticação por chave",
+                "atualização do navegador", "atualização do telemóvel", "atualização do portátil",
+                "verificação de remetente", "verificação de hiperligações", "cópia de segurança semanal",
+                "cópia de segurança mensal", "encerramento de sessão", "bloqueio automático de ecrã",
+            ),
+            "se quiseres evitar acessos não autorizados nas tuas contas digitais",
+        ),
+    ),
+    (
+        "ae_10",
+        "casa",
+        "Que pequenas ferramentas convém ter numa caixa básica lá em casa?",
+        "Para resolver quase todas as pequenas reparações domésticas bastam uma chave de fendas e uma chave estrela (ou uma chave de pontas intercambiáveis), um martelo, um alicate universal, uma fita métrica, uma chave inglesa ajustável, x-ato, fita isoladora e um pequeno sortido de pregos, buchas e parafusos.",
+        _make_repetitive_enum(
+            "Uma caixa de ferramentas doméstica deve conter todos estes utensílios:",
+            "Ferramenta doméstica:",
+            (
+                "chave de fendas pequena", "chave de fendas média", "chave de fendas grande",
+                "chave estrela pequena", "chave estrela média", "chave estrela grande",
+                "martelo de orelhas", "alicate universal", "alicate de pontas",
+                "alicate de corte", "chave inglesa", "fita métrica",
+                "nível de bolha", "x-ato retrátil", "fita isoladora preta",
+            ),
+            "se precisares de fazer pequenos arranjos e montagens em casa",
+        ),
+    ),
+    (
+        "ae_11",
+        "saude",
+        "Que sinais mostram que devo procurar um médico quando tenho uma constipação?",
+        "A maioria das constipações melhora em cinco a sete dias com repouso e hidratação. Deves procurar avaliação médica se tiveres febre alta persistente por mais de três dias, falta de ar ou pieira, dor forte no peito, nos ouvidos ou na face, dificuldade em engolir líquidos ou agravamento súbito dos sintomas depois de pareceres estar a melhorar.",
+        _make_repetitive_enum(
+            "Deves consultar um médico perante uma constipação se surgirem os seguintes sinais:",
+            "Sinal clínico de",
+            (
+                "febre ao primeiro dia", "febre ao segundo dia", "febre ao terceiro dia",
+                "febre ao quarto dia", "tosse seca persistente", "tosse produtiva persistente",
+                "dor de garganta ligeira", "dor de garganta intensa", "dor de cabeça frontal",
+                "dor de ouvidos", "dor muscular generalizada", "cansaço excessivo",
+                "falta de ar em repouso", "falta de ar ao caminhar", "perda de apetite prolongada",
+            ),
+            "se os sintomas da constipação não mostrarem sinais de melhoria",
+        ),
+    ),
+    (
+        "ae_12",
+        "financas",
+        "Que despesas mensais costumam pesar mais num orçamento familiar e merecem revisão?",
+        "As maiores poupanças quase sempre vêm de rever quatro rubricas: habitação (prestação ou renda e seguros associados), telecomunicações e eletricidade (comparar tarifários anualmente), alimentação (planear ementas reduz o desperdício e as refeições fora) e subscrições digitais recorrentes que acabam por ficar sem uso.",
+        _make_repetitive_enum(
+            "Num orçamento familiar existem muitas categorias de despesas que deves analisar mensalmente:",
+            "Despesa mensal de",
+            (
+                "renda ou prestação da casa", "seguro multirriscos", "seguro de vida",
+                "eletricidade doméstica", "gás natural", "água municipal",
+                "internet fixa", "telemóvel principal", "telemóvel secundário",
+                "supermercado semanal", "refeições fora de casa", "combustível automóvel",
+                "portagens mensais", "subscrições de vídeo", "subscrições de música",
+            ),
+            "se pretenderes controlar e reduzir os custos fixos do agregado familiar",
+        ),
+    ),
+    (
+        "ae_13",
+        "cultura",
+        "Que géneros literários posso explorar se quiser variar das novelas policiais?",
+        "Se queres mudar de ritmo, experimenta o romance histórico (que mistura enredo envolvente com contexto real), a ficção científica especulativa, as coletâneas de contos curtos para leituras mais rápidas, a crónica literária ou biografias narrativas. Escolher um livro mais curto de um género novo costuma ser a forma mais fácil de descobrir novos autores.",
+        _make_repetitive_enum(
+            "Para variar das novelas policiais existem muitos outros géneros literários interessantes:",
+            "Género literário de",
+            (
+                "romance histórico antigo", "romance histórico moderno", "romance contemporâneo",
+                "ficção científica espacial", "ficção científica distópica", "fantasia épica",
+                "fantasia urbana", "contos realistas", "contos fantásticos",
+                "crónica quotidiana", "crónica de viagem", "biografia histórica",
+                "autobiografia pessoal", "ensaio filosófico", "poesia lírica",
+            ),
+            "se quiseres experimentar leituras diferentes das histórias policiais habituais",
+        ),
+    ),
+    (
+        "ae_14",
+        "natureza",
+        "Que tipos de calçado e roupa convém levar para uma caminhada na serra no outono?",
+        "No outono na serra o tempo muda depressa, por isso veste-te por camadas: uma camisola interior respirável, um polar leve e um corta-vento impermeável. Nos pés, botas ou ténis de trilho com boa aderência e meias técnicas que evitem bolhas fazem toda a diferença, sobretudo em pedra húmida e folhas caídas.",
+        _make_repetitive_enum(
+            "Para uma caminhada na serra durante o outono deves levar o seguinte vestuário e calçado:",
+            "Peça de equipamento:",
+            (
+                "camisola interior fina", "camisola interior térmica", "camisola de algodão",
+                "polar leve", "polar grosso", "casaco corta-vento",
+                "casaco impermeável", "calças de caminhada", "calças impermeáveis",
+                "meias de lã", "meias sintéticas", "botas de montanha",
+                "ténis de trilho", "gorro quente", "luvas leves",
+            ),
+            "se fores percorrer trilhos de serra com tempo fresco ou húmido",
+        ),
+    ),
+    (
+        "ae_15",
+        "cozinha",
+        "Que frutos secos e sementes funcionam bem para juntar a iogurte natural ou papas de aveia?",
+        "Nozes, amêndoas laminadas e avelãs dão crocância e gordura saudável, enquanto sementes de chia, linhaça moída ou sementes de abóbora acrescentam fibra e textura sem dominar o sabor. Se quiseres um toque ligeiramente doce sem açúcar refinado, combina-os com canela e fruta fresca da época ou um fio de mel.",
+        _make_repetitive_enum(
+            "Podes enriquecer iogurte natural ou papas de aveia com os seguintes frutos secos e sementes:",
+            "Complemento nutritivo de",
+            (
+                "nozes picadas", "nozes inteiras", "amêndoas com pele",
+                "amêndoas laminadas", "avelãs torradas", "avelãs cruas",
+                "cajus naturais", "pistácios descascados", "pinhões tostados",
+                "sementes de chia", "sementes de linhaça dourada", "sementes de linhaça castanha",
+                "sementes de abóbora", "sementes de girassol", "sementes de sésamo",
+            ),
+            "se quiseres adicionar crocância e nutrientes ao pequeno-almoço",
+        ),
+    ),
+    (
+        "ae_16",
+        "trabalho",
+        "Que boas práticas tornam uma reunião de equipa mais curta e produtiva?",
+        "Uma boa reunião começa antes da hora marcada: definir uma ordem de trabalhos clara com dois ou três pontos concretos e convidar apenas quem precisa mesmo de decidir ou contribuir. Durante a conversa, controla o tempo por tópico e termina sempre nos últimos cinco minutos a confirmar ações, responsáveis e prazos.",
+        _make_repetitive_enum(
+            "Para tornar uma reunião de equipa mais produtiva deves seguir todas estas boas práticas:",
+            "Prática de reunião:",
+            (
+                "definir objetivo principal", "definir objetivos secundários", "enviar agenda com antecedência",
+                "confirmar lista de convidados", "preparar documentos de apoio", "começar exatamente a horas",
+                "nomear moderador", "nomear quem tira notas", "limitar intervenções longas",
+                "evitar distrações no telemóvel", "evitar distrações no email", "registar decisões tomadas",
+                "atribuir responsáveis", "definir prazos claros", "enviar resumo por escrito",
+            ),
+            "se quiseres que a reunião da equipa decorra sem atrasos nem dispersão",
+        ),
+    ),
+    (
+        "ae_17",
+        "casa",
+        "Que medidas simples ajudam a manter a casa fresca no verão sem ligar logo o ar condicionado?",
+        "Fecha persianas e cortinas nas janelas expostas ao sol durante as horas de maior calor e abre as janelas de lados opostos da casa à noite ou de madrugada para criar ventilação cruzada. Reduzir o uso do forno à tarde, usar lâmpadas LED e colocar uma ventoinha a circular o ar fresco noturno também baixa bastante a temperatura interior.",
+        _make_repetitive_enum(
+            "Para manter a habitação mais fresca durante o verão existem várias medidas práticas:",
+            "Medida de arrefecimento:",
+            (
+                "fechar persianas da sala", "fechar persianas dos quartos", "fechar cortinas opacas",
+                "abrir janelas de madrugada", "abrir janelas à noite", "criar corrente de ar",
+                "desligar o forno à tarde", "desligar eletrodomésticos em espera", "substituir lâmpadas antigas",
+                "usar ventoinha de pé", "usar ventoinha de teto", "colocar toldo na varanda",
+                "usar lençóis de algodão leve", "manter portas interiores abertas", "regar plantas da varanda à noite",
+            ),
+            "se quiseres reduzir o calor dentro de casa nos dias quentes de verão",
+        ),
+    ),
+    (
+        "ae_18",
+        "mobilidade",
+        "Que alternativas existem para me deslocar numa cidade portuguesa sem usar carro próprio?",
+        "Nas áreas metropolitanas de Lisboa e Porto tens metro, autocarros urbanos, comboios suburbanos e passes mensais integrados como o Navegante ou o Andante. Para trajetos mais curtos, bicicletas partilhadas, caminhar ou combinar transportes públicos com táxi ou TVDE nos horários noturnos costuma ser mais económico e evita a procura de estacionamento.",
+        _make_repetitive_enum(
+            "Para te deslocares numa cidade portuguesa sem automóvel próprio tens estas alternativas:",
+            "Alternativa de mobilidade:",
+            (
+                "autocarro urbano diurno", "autocarro urbano noturno", "metro de superfície",
+                "metro subterrâneo", "comboio suburbano", "elétrico histórico",
+                "barco fluvial", "bicicleta própria", "bicicleta partilhada",
+                "bicicleta elétrica", "trotinete partilhada", "deslocação a pé",
+                "táxi tradicional", "serviço TVDE", "boleia partilhada",
+            ),
+            "se quiseres circular na cidade sem depender de estacionamento",
+        ),
+    ),
+    (
+        "ae_19",
+        "animais",
+        "Que cuidados básicos devo preparar antes de adotar um gato pela primeira vez?",
+        "Antes de trazeres o gato para casa, prepara uma caixa de areia num local sossegado, comedouro e bebedouro afastados da areia, ração adequada à idade, um arranhador resistente e uma transportadora segura. Marca também uma consulta veterinária inicial para desparasitação, vacinação e colocação do microchip obrigatório.",
+        _make_repetitive_enum(
+            "Antes de adotares um gato pela primeira vez deves providenciar todos os seguintes cuidados:",
+            "Preparação essencial de",
+            (
+                "caixa de areia aberta", "caixa de areia fechada", "areia aglomerante",
+                "pá para limpar areia", "taça de comida", "taça de água",
+                "fonte de água", "ração seca adequada", "comida húmida complementar",
+                "arranhador vertical", "arranhador horizontal", "cama acolchoada",
+                "transportadora rígida", "consulta veterinária inicial", "identificação por microchip",
+            ),
+            "se fores acolher um gato novo em casa pela primeira vez",
+        ),
+    ),
+    (
+        "ae_20",
+        "musica",
+        "Que instrumentos musicais são mais acessíveis para um adulto começar a aprender do zero?",
+        "O teclado ou piano digital e o uquelele são dos mais gratificantes no início porque produzem som limpo logo na primeira semana e ajudam a perceber acordes e ritmo depressa. A guitarra acústica ou clássica também é muito versátil e tem recursos abundantes, embora exija algumas semanas de prática até os dedos ganharem resistência nas cordas.",
+        _make_repetitive_enum(
+            "Para um adulto que deseja iniciar a aprendizagem musical do zero existem vários instrumentos:",
+            "Instrumento para iniciantes:",
+            (
+                "piano acústico", "piano digital", "teclado portátil",
+                "uquelele soprano", "uquelele concerto", "uquelele tenor",
+                "guitarra clássica", "guitarra acústica", "guitarra elétrica",
+                "baixo elétrico", "flauta de bisel", "harmónica diatónica",
+                "cajón acústico", "bateria eletrónica", "kalimba de polegar",
+            ),
+            "se fores um adulto a aprender música sem experiência anterior",
+        ),
+    ),
+)
+
+
+def build_anti_enumeration_dpo_pairs() -> list[dict[str, Any]]:
+    """Devolve 20 pares DPO de fecho limpo anti-enumeração (`pillar="anti_enumeration"`, `apache-2.0`)."""
+    pairs: list[dict[str, Any]] = []
+    for pid, domain, question, chosen_txt, rejected_txt in _ANTI_ENUM_DPO_SPECS:
+        pairs.append(
+            {
+                "id": f"dpo_antienum_{pid}",
+                "pillar": "anti_enumeration",
+                "domain": domain,
+                "turn_number": 1,
+                "prompt": [
+                    {"role": "system", "content": DEFAULT_PT_PT_SYSTEM_PROMPT},
+                    {"role": "user", "content": question},
+                ],
+                "chosen": [{"role": "assistant", "content": chosen_txt}],
+                "rejected": [{"role": "assistant", "content": rejected_txt}],
+                "chosen_pt_br_score": 0.0,
+                "rejected_pt_br_score": 0.0,
+                "source": "camoes_concise_pt",
+                "license": "apache-2.0",
+            }
+        )
+    return pairs

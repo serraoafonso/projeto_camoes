@@ -29,7 +29,10 @@ from camoes.data import (
     load_tool_calling_pt,
     load_xstest_ptpt,
 )
-from camoes.data.concise_pt_catalog import build_concise_selective_dpo_pairs
+from camoes.data.concise_pt_catalog import (
+    build_anti_enumeration_dpo_pairs,
+    build_concise_selective_dpo_pairs,
+)
 from camoes.data.decontamination import find_contaminated_examples
 from camoes.data.dpo_builder import build_discriminative_pairs, is_clean_ending, trim_to_clean_ending
 from camoes.data.v10_clean import V10_SOURCE_METADATA, assert_v10_record_compliant
@@ -140,6 +143,12 @@ def parse_args() -> argparse.Namespace:
         default=0,
         help="Número de pares DPO de concisão seletiva (camoes_concise_pt) a incluir (ex.: 36 para v1.2b).",
     )
+    parser.add_argument(
+        "--n-anti-enum",
+        type=int,
+        default=0,
+        help="Número de pares DPO de fecho limpo anti-enumeração (camoes_concise_pt) a incluir (ex.: 20 para v1.3).",
+    )
     parser.add_argument("--seed", type=int, default=42)
     return parser.parse_args()
 
@@ -246,7 +255,27 @@ def main() -> int:
                 break
         print(f"    Concisão seletiva pt-PT limpos: {len(concise_pairs)}", flush=True)
 
-    all_pairs = mt_pairs + cult_pairs + disc_pairs + concise_pairs
+    anti_enum_pairs: list[dict[str, Any]] = []
+    if args.n_anti_enum > 0:
+        for row in build_anti_enumeration_dpo_pairs():
+            ch_txt = str((row.get("chosen") or [{}])[0].get("content") or "")
+            rj_txt = str((row.get("rejected") or [{}])[0].get("content") or "")
+            if (
+                analyze_text(ch_txt, rule_scope="core").pt_br_score > 0.0
+                or analyze_text(ch_txt, rule_scope="held_out").pt_br_score > 0.0
+                or analyze_text(rj_txt, rule_scope="core").pt_br_score > 0.0
+            ):
+                continue
+            pkey = json.dumps(row["prompt"], ensure_ascii=False, sort_keys=True)
+            if pkey in seen_prompts:
+                continue
+            seen_prompts.add(pkey)
+            anti_enum_pairs.append(row)
+            if len(anti_enum_pairs) >= args.n_anti_enum:
+                break
+        print(f"    Anti-enumeração pt-PT limpos: {len(anti_enum_pairs)}", flush=True)
+
+    all_pairs = mt_pairs + cult_pairs + disc_pairs + concise_pairs + anti_enum_pairs
 
     print("==> A auditar licenças v1.2 e descontaminação 13-grams contra todos os benchmarks (+ IAVE 2025-2026)...", flush=True)
     for row in all_pairs:
@@ -274,9 +303,15 @@ def main() -> int:
         if p.get("pillar") in {"multiturn_onpolicy", "pt_culture_multiturn_minimal"}
     ]
 
-    pt_br_contrast_pairs = [p for p in clean_pairs if p.get("pillar") != "concise_selective"]
+    pt_br_contrast_pairs = [
+        p for p in clean_pairs if p.get("pillar") not in {"concise_selective", "anti_enumeration"}
+    ]
     manifest = {
-        "version": "CAMOES-v1.2b-DPO-BF16" if concise_pairs else "CAMOES-v1.2-DPO-BF16",
+        "version": (
+            "CAMOES-v1.3-DPO-BF16"
+            if anti_enum_pairs
+            else ("CAMOES-v1.2b-DPO-BF16" if concise_pairs else "CAMOES-v1.2-DPO-BF16")
+        ),
         "license_policy": "Apache-2.0 pure (0% Gemma, 0% CC-BY-SA, 0% unlicensed)",
         "output": str(args.output),
         "total_candidates": len(all_pairs),

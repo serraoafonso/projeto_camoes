@@ -231,6 +231,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--max-chars", type=int, default=5800)
     parser.add_argument("--max-math-chars", type=int, default=None, help="Limite específico de chars para OpenR1-Math (evita domínio excessivo de tokens).")
     parser.add_argument("--max-swe-chars", type=int, default=None, help="Limite específico de chars para Nemotron-SWE.")
+    parser.add_argument("--max-disc-cloze", type=int, default=165)
+    parser.add_argument("--max-disc-choice", type=int, default=55)
+    parser.add_argument("--max-disc-rewrite", type=int, default=55)
     parser.add_argument("--seed", type=int, default=42)
     return parser.parse_args()
 
@@ -344,7 +347,12 @@ def main() -> int:
         all_clean.extend(clean_concise)
         stats_report.append(st_concise.to_dict())
 
-    raw_contrastive, disc_skipped = _build_contrastive_sft_examples(seed=args.seed)
+    raw_contrastive, disc_skipped = _build_contrastive_sft_examples(
+        max_choice=args.max_disc_choice,
+        max_rewrite=args.max_disc_rewrite,
+        max_cloze=args.max_disc_cloze,
+        seed=args.seed,
+    )
     clean_contrastive, st_contrastive = filter_sft_records(
         raw_contrastive,
         source_name="camoes_discriminative_pt",

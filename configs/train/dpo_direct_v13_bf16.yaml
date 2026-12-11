@@ -1,0 +1,31 @@
+# Fase 3 — CAMÕES-v1.3-DPO-Direct (Ablação Candidato A: DPO direto sobre Qwen3.5-9B Base, BF16 16-bit)
+# Motivação causal (sonda v1.2b): Qwen3.5-9B Base tem 0/5 loops em greedy @1024; SFT off-policy a lr=5e-5
+# induzia 3/5 (0.85 ep) -> 5/5 (1.35 ep) loops. DPO direto mantém âncora KL ao Base com 0 loops.
+# Dataset: `data/phase1/camoes_dpo_v13_bf16.jsonl` (100% Apache-2.0 puro: contraste pt-PT/pt-BR + concisão seletiva + anti-enumeração).
+init_model: "Qwen/Qwen3.5-9B"
+max_seq_length: 2304
+max_prompt_length: 1536
+load_in_4bit: false
+anchor_to_sft_ref: false
+lora_r: 16
+lora_alpha: 16
+lora_dropout: 0.0
+target_modules:
+  - q_proj
+  - k_proj
+  - v_proj
+  - o_proj
+  - gate_proj
+  - up_proj
+  - down_proj
+beta: 0.15
+rpo_alpha: 0.10
+num_train_epochs: 1.5
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 8
+learning_rate: 1.5e-5
+lr_scheduler_type: "cosine"
+warmup_ratio: 0.10
+logging_steps: 5
+save_steps: 50
+seed: 42
