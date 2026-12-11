@@ -115,7 +115,11 @@ def main() -> int:
 
         # Carregar cópia congelada do adaptador SFT como referência exata (`sft_ref`),
         # ancorando o KL diretamente em `CAMÕES-v0.2-SFT` em vez do modelo base cru.
-        dpo_params = inspect.signature(DPOConfig.__init__).parameters
+        # Nota: `PatchDPOTrainer()` do Unsloth pode embrulhar `DPOConfig.__init__` com `*args/**kwargs`,
+        # pelo que combinamos `inspect.signature` com `__dataclass_fields__` para não perder parâmetros reais.
+        dpo_params = set(inspect.signature(DPOConfig.__init__).parameters) | set(
+            getattr(DPOConfig, "__dataclass_fields__", {}).keys()
+        )
         use_sft_ref = False
         if (
             bool(cfg.get("anchor_to_sft_ref", True))
