@@ -1,0 +1,29 @@
+# Fase 3 — CAMÕES-v1.3-DPO-Surgical (Camada 2: DPO+RPO sobre SFT cirúrgico 16-bit fundido, BF16 em A100, 100% Apache-2.0 puro)
+# Dataset: `data/phase1/camoes_dpo_v13_bf16.jsonl` (535 pares: 479 contraste pt-PT/pt-BR + 36 concisão seletiva + 20 anti-enumeração).
+init_model: "outputs/camoes_v13_sft_surgical_bf16/merged_16bit"
+max_seq_length: 2304
+max_prompt_length: 1536
+load_in_4bit: false
+anchor_to_sft_ref: false
+lora_r: 16
+lora_alpha: 16
+lora_dropout: 0.0
+target_modules:
+  - q_proj
+  - k_proj
+  - v_proj
+  - o_proj
+  - gate_proj
+  - up_proj
+  - down_proj
+beta: 0.12
+rpo_alpha: 0.20
+num_train_epochs: 2.0
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 8
+learning_rate: 1.6e-5
+lr_scheduler_type: "cosine"
+warmup_ratio: 0.10
+logging_steps: 5
+save_steps: 45
+seed: 42

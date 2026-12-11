@@ -1,0 +1,35 @@
+# Fase 3 — CAMÕES-v1.3-SFT-Surgical (Camada 1: SFT cirúrgico maioritariamente on-policy, BF16 16-bit em A100)
+# Motivação causal (v1.2b + ablações v1.3):
+# - DPO+RPO direto sobre Base dá 0/24 loops, mas herda 19/20 tool-calling e 293w mediana do Base.
+# - SFT pesado com PT-Culture off-policy (lr=5e-5 -> 5/5 loops; lr=1e-5 com 610 PT-Culture -> 2/5 loops).
+# - Solução cirúrgica: reduzir PT-Culture off-policy para ~280 exemplos curados (4x menos que v1.2b),
+#   maximizar dados on-policy Qwen3.5 (240 self-replay com ~30% tool-calling + 70 everyday_pt + 36 concise_pt),
+#   zero templates `«...»`, e treinar a `lr=8.0e-6` por apenas 1.0 época (~47 steps estáveis).
+base_model: "Qwen/Qwen3.5-9B"
+max_seq_length: 3072
+load_in_4bit: false
+train_on_responses_only: true
+response_part: "<|im_start|>assistant\n"
+im_end_token: "<|im_end|>"
+lora_r: 16
+lora_alpha: 16
+lora_dropout: 0.0
+target_modules:
+  - q_proj
+  - k_proj
+  - v_proj
+  - o_proj
+  - gate_proj
+  - up_proj
+  - down_proj
+num_train_epochs: 1.0
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 16
+learning_rate: 8.0e-6
+lr_scheduler_type: "cosine"
+warmup_ratio: 0.10
+weight_decay: 0.01
+logging_steps: 10
+save_steps: 25
+packing: false
+seed: 42
