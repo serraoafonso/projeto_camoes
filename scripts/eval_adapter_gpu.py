@@ -318,7 +318,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--adapter-dir", type=str, required=True, help="Caminho local ou repo HF (ex.: Qwen/Qwen3.5-9B).")
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--label", type=str, default="CAMOES-v0.2-SFT")
-    parser.add_argument("--max-seq-length", type=int, default=2048)
+    parser.add_argument("--max-seq-length", type=int, default=8192)
     parser.add_argument("--load-in-4bit", action="store_true")
     parser.add_argument("--force-bf16", action="store_true", help="Forçar BF16 16-bit (load_in_4bit=False) mesmo em GPUs de 24 GB (ex.: L4 em inferência).")
     parser.add_argument("--eval-base-tools", action="store_true", help="Correr tool_calling_pt também com adapter OFF.")

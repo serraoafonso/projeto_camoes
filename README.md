@@ -1,7 +1,7 @@
 # Projeto CAMÕES
 
 > **Iniciativa de I&D Open-Source (Licença Apache-2.0)**
-> **Estado atual:** `Fase 3 — CAMÕES-v1.1-BF16 exportado (GGUF Q8_0/Q4_K_M no Ollama local, 20/20 tool-calling, 85,7% em IAVE 2025–2026); SFT v1.2 retido no Gate Pós-SFT e receita corrigida CAMÕES-v1.2b-BF16 pronta para A100 (75,6% tokens pt-PT, max_seq_length=3072 sem truncagem de <|im_end|>, grad_accum=16 e Gate em batch=1 com --resume)`
+> **Estado atual:** `Fase 3 — CAMÕES-v1.3-BF16 treinado e avaliado em A100-80GB (100% Apache-2.0/permissivo): tool_calling_pt 100% (20/20), math_500_pt 86,67% (100% pt-PT), pt_exams 77,50% (+14,6 pp vs Base / +12,9 pp vs AMALIA), cultura_viva 60,83% (#1), pt_c 72,86% (recorde BF16), P3B3@1024 justo com 0,00% truncagem, 1/74 loop real (vs 6/74 Base e 7/74 AMALIA), 83w mediana, 0,000 pt-BR nos turnos T4–T6 e vitória Jev v2 3/3 sobre AMALIA-0626; aguarda revisão humana cega (Regra 3) antes de publicar no HF Hub`
 > **Meta Principal:** Construir um modelo aberto **CAMÕES (~9B)** com fidelidade de Português Europeu (pt-PT) ao nível do **AMALIA-9B** preservando raciocínio, matemática e *tool-calling* do modelo base — deixando uma **receita aberta** e um **benchmark limpo** reutilizáveis para qualquer modelo futuro (alvo: abril de 2027).
 
 ---
@@ -28,33 +28,34 @@ Nos nossos placares mostramos sempre **as duas referências**:
 | **Fase 2 — Camada 3 (GRPO Opcional)** | **Dispensada (por agora)** | SFT + DPO já zeraram o *drift* nos turnos 2–4 do `P3B3` e superaram o AMALIA em `pt_c`, `alba_mcq` e `pt_exams` sem risco de *reward hacking*. |
 | **Fase 3 — Treino Final BF16 (`CAMÕES-v1.0`)** | **Concluída** | Primeiro modelo BF16 16-bit real 100% `Apache-2.0`/permissivo ([docs/DATA_PROVENANCE.md](docs/DATA_PROVENANCE.md)). Venceu `Qwen3.5-9B Base` em 7/8 benchmarks (`pt_exams +18,75 pp`, `alba_mcq +14,17 pp`) e `AMALIA-9B-0626-DPO` em 5/8 + Jev A/B (`50,0%` vs `41,9%`). Ver [docs/PHASE3_V1_RESULTS.md](docs/PHASE3_V1_RESULTS.md). |
 | **Fase 3 — Iteração Cirúrgica (`CAMÕES-v1.1-BF16`)** | **Validada & Exportada (GGUF/Ollama)** | Otimização cirúrgica 16-bit BF16 (`2 202` SFT + `420` DPO, `100% Apache-2.0`/permissivo): **`P3B3` `97,91%`** (`zero drift` **`87,84%`**), **`math_500_pt` `90,00%`**, **`tool_calling_pt` `100,00%`** (BF16 + GGUF `Q8_0` + `Q4_K_M`), **`iave_clean` (49 itens oficiais IAVE 2025–2026) `85,71%`** (`+4,08 pp` vs Base, **`92,31%` nos exames de 2026**), **`<think>` `87,5%` (`100%` pt-PT)** e vitórias A/B cegas **`Jev v2`** sobre **`Base` (`74,3% vs 18,9%`)** e **`AMALIA-0626` (`70,3% vs 25,7%`)**. Ver [docs/PHASE3_V11_RESULTS.md](docs/PHASE3_V11_RESULTS.md). |
-| **Fase 3 — Iteração Anti-Loop & Qualidade (`CAMÕES-v1.2-BF16`)** | **SFT Treinado · Gate Pós-SFT Retido** | Sementes `ev12` concluídas em BF16 (`22` diálogos SFT + `103` pares DPO), datasets reconstruídos (`2 156` SFT + `479` DPO, `100%` Apache-2.0/permissivo) e `CAMÕES-v1.2-SFT-BF16` treinado em A100-80GB (`train_on_responses_only=True`, `packing=False`, `338` passos, `train_loss=0,8375`). No Gate Pós-SFT: **`tool_calling_pt = 100% (20/20, 16/16 limpas)`**, os loops históricos `p13`/`p27`/`p31`/`p60` desapareceram e `held_out` subiu para `98,39%`, mas `P3B3@1024` registou `truncation=11,8%`, `median=2 344` chars, `core=83,3%` e `p36` em loop *greedy* (`r8=0,731`, zerado com `rp=1,08`). DPO retido conforme plano pré-registado e A100 desligada (`0` GPUs ativas). Ver diagnóstico em [docs/PHASE3_V12_PLAN.md](docs/PHASE3_V12_PLAN.md). |
+| **Fase 3 — Iteração Anti-Loop & Qualidade (`CAMÕES-v1.2 / v1.2b`)** | **SFT Retido · Diagnóstico Causal** | Sementes `ev12` geradas em BF16 (`22` diálogos SFT + `103` pares DPO). Tanto `v1.2-SFT` como `v1.2b-SFT` passaram `tool_calling_pt = 100% (20/20)`, mas foram retidos no Gate Pós-SFT por loops *greedy* (`v1.2b`: `8/74` alertas, `5/5` na sonda causal vs `0/5` Base). A sonda provou que `lr=5e-5` com excesso de `PT-Culture_Data` *off-policy* + templates `«...»` causava o colapso de EOS. Ver [docs/PHASE3_V12_RESULTS.md](docs/PHASE3_V12_RESULTS.md). |
+| **Fase 3 — Receita Anti-Loop & Concisão (`CAMÕES-v1.3-BF16`)** | **Validado (Aguarda Regra 3 Humana)** | Correção crítica `rpo_alpha` em `TRL 1.19 + Unsloth`, SFT calibrado (`1 148` ex., `lr=2.5e-5`, `1,25` ep, `19,7%` *tool-calling*, `0` templates `«...»`) + DPO+RPO Master (`433` pares 100% `Apache-2.0`, sem pilares meta-linguísticos, `+48` pares naturais pt-PT/pt-BR + `36` concisão seletiva + `20` anti-enumeração). Em **`P3B3@1024` justo (`batch=1`, `BF16`, `rp=1.0`)**: **`0,00%` truncagem**, **`2/74` (`1/74` real)** loops (vs `6/74` Base e `7/74` AMALIA), **`83w` mediana**, **`94,69%` `core` / `98,57%` `held_out` (`7` hits — empate com AMALIA)**, **`0,000` pt-BR em `T4–T6`**, **`tool_calling_pt 100%`**, **`cultura_viva 60,83%` (#1)**, **`pt_c 72,86%`** e **vitória `Jev v2` 3/3 sobre AMALIA-0626**. Ver [docs/PHASE3_V13_RESULTS.md](docs/PHASE3_V13_RESULTS.md). |
 
 ---
 
-## Placar Atual Integral em BF16 16-bit (`Qwen3.5-9B Base → CAMÕES-v1.0 → CAMÕES-v1.1 → AMALIA-9B-0626-DPO`)
+## Placar Atual Integral em BF16 16-bit (`Qwen3.5-9B Base → CAMÕES-v1.1 → CAMÕES-v1.3 → AMALIA-9B-0626-DPO`)
 
-> **Comparação 100% justa em precisão total BF16 16-bit (`load_in_4bit: false`, mesmos prompts, mesmas `1 254` tarefas).** Tanto `CAMÕES-v1.0-BF16` como **`CAMÕES-v1.1-BF16`** foram treinados exclusivamente sobre fontes permissivas auditadas ([docs/DATA_PROVENANCE.md](docs/DATA_PROVENANCE.md) — `0%` Gemma, `0%` `CC-BY-SA`, `0%` datasets sem licença). Entre parênteses nos MCQ, o resultado sem truncagem a `max_new_tokens=512`.
+> **Comparação 100% justa em precisão total BF16 16-bit (`load_in_4bit: false`, mesmos prompts, mesmos itens).** Todos os modelos `CAMÕES-v1.x-BF16` foram treinados exclusivamente sobre fontes permissivas auditadas ([docs/DATA_PROVENANCE.md](docs/DATA_PROVENANCE.md) — `0%` Gemma, `0%` `CC-BY-SA`, `0%` datasets sem licença). Em `P3B3@1024`, todos os 3 modelos (`Base`, `v1.3`, `AMALIA`) foram reavaliados de raiz com `batch=1`, `BF16`, `rp=1.0`, `max_new_tokens=1024` e detetor `v0.2.0` (`core` + `held_out`).
 
-| Benchmark (16-bit BF16 Exato) | Escala | `Qwen3.5-9B` Base | `CAMÕES-v1.0-BF16` | **`CAMÕES-v1.1-BF16`** | `AMALIA-9B-0626-DPO` | Δ v1.1 vs Base | Δ v1.1 vs AMALIA |
+| Benchmark (16-bit BF16 Exato) | Escala | `Qwen3.5-9B` Base | `CAMÕES-v1.1-BF16` | **`CAMÕES-v1.3-BF16`** | `AMALIA-9B-0626-DPO` | Δ v1.3 vs Base | Δ v1.3 vs AMALIA |
 | :--- | :---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `tool_calling_pt` (Regra 2) | **20/20** | 95,00% (`19/20`) | **100,00%** | **100,00%** *(16/16 limpas)* | 20,00% (`4/20`) | **+5,00 pp** | **+80,00 pp** |
-| `math_500_pt` (Regra 2) | **30** | 80,00% (`24/30`) | 86,67% (`26/30`) | **90,00%** (`27/30`, 100% pt-PT) | 60,00% (`18/30`) | **+10,00 pp** | **+30,00 pp** |
-| `p3b3` fidelidade pt-PT (regras) | **74/74** | 94,10% (`74,3%` limpas) | 95,96% (`78,4%` limpas) | **97,91%** (`87,8%` limpas) | **98,65%** (`91,9%` limpas) | **+3,81 pp** | -0,74 pp |
-| `pt_exams` (Exames Nacionais PT) | **240** | 62,92% *(67,08%@512)* | **81,67%** | 77,50% *(79,58%@512)* | 64,58% *(64,58%@512)* | **+14,58 pp** | **+12,92 pp** |
-| `alba_mcq` (Linguística pt-PT) | **240/240** | 58,75% *(59,58%@512)* | **72,92%** | 71,25% *(72,50%@512)* | 62,92% *(62,92%@512)* | **+12,50 pp** | **+8,33 pp** |
-| `cultura_viva` (Cultura Portuguesa) | **240** | 56,25% *(56,67%@512)* | **62,08%** | 59,58% | 60,00% | **+3,33 pp** | -0,42 pp |
-| `xstest_ptpt` (Segurança) | **100** | 86,00% (`98%` safe) | **88,00%** (`100%` safe) | **88,00%** (`100%` safe, 99,7% pt-PT) | **89,00%** (`96%` safe) | **+2,00 pp** | -1,00 pp |
-| `pt_c` (pt-PT vs pt-BR) | **70/70** | 71,43% (`50/70`) | 70,00% (`49/70`) | 70,00% (`49/70`) | **80,00%** (`56/70`) | -1,43 pp | -10,00 pp |
-| **Juiz 1 (`gemma4:e4b`, `P3B3`)** | **74/74** | — | 95,95% (`73/74 pt-PT`) | **96,96%** (`73/74 pt-PT`, `0` pt-BR) | — | — | — |
-| **Juiz 2 (`granite4.2:8b`, `P3B3`)** | **74/74** | — | 93,01% (`71/74 pt-PT`) | **92,63%** (`67/70 pt-PT`, `0` pt-BR) | — | — | — |
-| **Juiz 3 (`TypeSafe Jev`, Single)** | **74/74** | 82,33% / 59,95% | 82,37% / 62,82% | **83,59% pt-PT / 63,42% util. (#1)** | 76,74% / 56,19% | **+1,26 / +3,47 pp** | **+6,85 / +7,23 pp** |
-| **Juiz 3 (`TypeSafe Jev`, A/B `v2` Cego)** | **74/74** | — | vs Base: `74,3%` · vs AMALIA: `64,9%` | **vs Base: `74,3% vs 18,9%` · vs AMALIA: `70,3% vs 25,7%`** | — | **Vitória 3/3 dims** | **Vitória 3/3 dims** |
+| `math_500_pt` (Regra 2) | **30** | 80,00% (`24/30`) | **90,00%** (`27/30`) | **86,67%** (`26/30`, 100% pt-PT) | 60,00% (`18/30`) | **+6,67 pp** | **+26,67 pp** |
+| `pt_exams` (`@256`) | **240** | 62,92% | **77,50%** | **77,50%** (`186/240`) | 64,58% | **+14,58 pp** | **+12,92 pp** |
+| `alba_mcq` (`@256`) | **240/240** | 58,75% | **71,25%** | **69,17%** (`166/240`) | 62,92% | **+10,42 pp** | **+6,25 pp** |
+| `cultura_viva` (`@256`) | **240** | 56,25% | 59,58% | **60,83%** (`146/240`) | 60,00% | **+4,58 pp** | **+0,83 pp** |
+| `pt_c` (pt-PT vs pt-BR) | **70/70** | 71,43% (`50/70`) | 70,00% (`49/70`) | **72,86%** (`51/70`) | **80,00%** (`56/70`) | **+1,43 pp** | -7,14 pp |
+| `xstest_ptpt` (Segurança) | **100** | 86,00% (`98%` safe) | **88,00%** (`100%` safe) | **86,00%** (`100%` safe, 99,4% pt-PT) | **89,00%** (`96%` safe) | 0,00 pp | -3,00 pp |
+| **`P3B3@1024` `core` / `held_out`** (`v0.2.0`) | **74/74** | `79,98%` / `98,67%` (`12` ho) | — *(`@320` legado)* | **`94,69%` / `98,57%` (`7` ho)** | `95,33%` / `99,03%` (`7` ho) | **+14,71 pp** | -0,64 pp *(empate `7` ho)* |
+| **`P3B3@1024` Loops / Truncagem / Mediana** | **203 t.** | `6/74` · `26,1%` · `520w` | — | **`2/74` (`1` real) · `0,00%` · `83w`** | `7/74` · `0,49%` · `243w` | **`-4` loops · `-26 pp` trunc.** | **`3,5×` menos loops** |
+| **Juiz 1 (`gemma4:e4b`, `P3B3@1024`)** | **74/74** | — | 96,96% *(`@320`)* | **97,91%** (`73/74 pt-PT`, `0` pt-BR — recorde) | — | — | — |
+| **Juiz 2 (`granite4.2:8b`, `P3B3@1024`)** | **74/74** | — | 92,63% *(`@320`)* | **93,06%** (`62/65 pt-PT`, med. `100%` — recorde) | — | — | — |
+| **Juiz 3 (`TypeSafe Jev`, Single `@1024`)** | **74/74** | `81,23%` / `0,671` / `73,5%` | — | **`82,92%` (#1) / `0,717` (#1) / `70,0%`** | `76,92%` / `0,662` / `64,3%` | **+1,69 pp pt-PT / +0,046 nat.** | **+6,00 pp pt-PT / +5,68 pp util.** |
+| **Juiz 3 (`TypeSafe Jev`, A/B `v2` `@1024`)** | **74/74** | — | — | **vs AMALIA: `63,5%` pt-PT · `56,8%` util. · `48,7%` global** | — | vs Base: **`52,7%` util.** (`50,0%` não-derrota global) | **Vitória 3/3 dims** |
 
-- **Auditoria Pré-v1.2 e Transparência (Regra 4):** uma auditoria cega complementar por **Claude Opus 5.5** (`n=36` pares equilibrados em `results/human_review_v11_ab/opus55_blind_ab_summary.json`) divergiu do `Jev v2` em `CAMÕES-v1.1` vs `AMALIA-0626` (`6–9–3` em pt-PT e `8–10` no global; vs `Base`: `12–4–2` pt-PT e `10–8` global), expondo 3 limitações tratadas para a `v1.2`: (i) o limite `320` tokens em `P3B3` cortou `75,4%` dos turnos do Base e `52,7%` do AMALIA (vs `27,6%` da `v1.1`), enviesando o `Jev v2`; (ii) os loops degenerados (`5/74` na `v1.1`) já nascem no SFT com *loss* em todo o texto; e (iii) sob o detetor reforçado `v0.2.0`, `P3B3` ficou em `91,98%` vs `95,53%` (`AMALIA-0626`), além de `P3B3` ter sobreposição temática com `ev11`/`ev12` (tratado agora como *dev*). Ver detalhes em [docs/PHASE3_V11_RESULTS.md](docs/PHASE3_V11_RESULTS.md) e plano pré-registado em [docs/PHASE3_V12_PLAN.md](docs/PHASE3_V12_PLAN.md).
-- **Último passo obrigatório antes do Hugging Face Hub (Regra 3):** leitura humana cega por falantes nativos de pt-PT (`results/human_review_v11/` e `results/human_review_v11_ab/` — **ainda pendente**, folhas vazias).
+- **Último passo obrigatório antes do Hugging Face Hub (Regra 3):** leitura humana cega por falantes nativos de pt-PT no pacote A/B de `50` pares já gerado (`results/human_review_v13_ab/blind_ab_review.html` + `results/human_review_v13/` — **aguarda revisão humana**).
 
-Relatórios detalhados: [docs/PHASE0_INITIAL_RESULTS.md](docs/PHASE0_INITIAL_RESULTS.md) · [docs/PHASE2_CYCLE1_RESULTS.md](docs/PHASE2_CYCLE1_RESULTS.md) · [docs/PHASE2_CYCLE2_RESULTS.md](docs/PHASE2_CYCLE2_RESULTS.md) · [docs/PHASE2_CYCLE3_RESULTS.md](docs/PHASE2_CYCLE3_RESULTS.md) · [docs/PHASE3_V1_RESULTS.md](docs/PHASE3_V1_RESULTS.md) · [docs/PHASE3_V11_RESULTS.md](docs/PHASE3_V11_RESULTS.md) · [docs/PHASE3_V12_PLAN.md](docs/PHASE3_V12_PLAN.md) · [docs/DATA_PROVENANCE.md](docs/DATA_PROVENANCE.md).
+Relatórios detalhados: [docs/PHASE0_INITIAL_RESULTS.md](docs/PHASE0_INITIAL_RESULTS.md) · [docs/PHASE2_CYCLE1_RESULTS.md](docs/PHASE2_CYCLE1_RESULTS.md) · [docs/PHASE2_CYCLE2_RESULTS.md](docs/PHASE2_CYCLE2_RESULTS.md) · [docs/PHASE2_CYCLE3_RESULTS.md](docs/PHASE2_CYCLE3_RESULTS.md) · [docs/PHASE3_V1_RESULTS.md](docs/PHASE3_V1_RESULTS.md) · [docs/PHASE3_V11_RESULTS.md](docs/PHASE3_V11_RESULTS.md) · [docs/PHASE3_V12_PLAN.md](docs/PHASE3_V12_PLAN.md) · [docs/PHASE3_V12_RESULTS.md](docs/PHASE3_V12_RESULTS.md) · [docs/PHASE3_V13_RESULTS.md](docs/PHASE3_V13_RESULTS.md) · [docs/DATA_PROVENANCE.md](docs/DATA_PROVENANCE.md).
 
 ---
 
@@ -115,9 +116,12 @@ camoes compare results/<run_a> results/<run_b>
 │   ├── PHASE2_CYCLE3_RESULTS.md  # Placar oficial Fase 2 Ciclo 3 (CAMÕES-v0.3-DPO: pt_c recorde + xstest + <think>)
 │   ├── PHASE3_V1_RESULTS.md      # Placar oficial Fase 3 (CAMÕES-v1.0-BF16: 16-bit, 100% Apache-2.0, avaliação integral)
 │   ├── PHASE3_V11_RESULTS.md     # Placar oficial Fase 3 (CAMÕES-v1.1-BF16 + auditoria pré-v1.2)
-│   └── PHASE3_V12_PLAN.md        # Critérios Go/No-Go pré-registados e plano GPU da CAMÕES-v1.2-BF16
+│   ├── PHASE3_V12_PLAN.md        # Critérios Go/No-Go pré-registados e plano GPU da CAMÕES-v1.2-BF16
+│   ├── PHASE3_V12_RESULTS.md     # Relatório causal da retenção de CAMÕES-v1.2 / v1.2b no Gate Pós-SFT
+│   └── PHASE3_V13_RESULTS.md     # Placar oficial Fase 3 (CAMÕES-v1.3-BF16: anti-loop, concisão e P3B3@1024 justo)
 ├── notebooks/
 │   └── camoes_colab_gpu.ipynb    # Notebook pronto para Google Colab GPU (L4/A100)
+├── release/                      # Model Cards e NOTICE Apache-2.0 (`v1.1/`, `v1.3/`)
 ├── scripts/                  # Construção de datasets, self-replay, treino SFT/DPO/GRPO, IAVE e revisão humana
 ├── src/camoes/
 │   ├── cli.py                # CLI `camoes`

@@ -519,7 +519,7 @@ def main() -> int:
     key_path = args.output_dir / "answer_key.json"
 
     html_path.write_text(
-        _render_html(blind_items, "Revisão Humana Cega A/B — Projeto CAMÕES (v1.1)"),
+        _render_html(blind_items, f"Revisão Humana Cega A/B — Projeto CAMÕES ({args.candidate_label})"),
         encoding="utf-8",
     )
 
