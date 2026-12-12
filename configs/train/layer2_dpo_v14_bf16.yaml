@@ -1,0 +1,33 @@
+# Fase 3 — CAMÕES-v1.4-DPO Calibrado (Camada 2 sobre SFT v1.3 fundido em 16-bit, 100% Apache-2.0 puro)
+# Desenhado após auditoria A/B cega da v1.3 para eliminar DPO likelihood displacement e explosão pré-AO90:
+# - Dataset: `data/phase1/camoes_dpo_v14_bf16.jsonl` (pre_ao90 == 0 em todos os chosen, 0 meta-linguagem, concise_selective=24, anti_enumeration=20, natural_pt=48).
+# - Hiperparâmetros calibrados: 1.25 épocas (~66 passos), lr=1.0e-5, beta=0.15, rpo_alpha=0.25 (2.5x âncora NLL no chosen).
+# - Alvo de saúde DPO: rewards/chosen >= -0.05 (alvo > 0.0) e rewards/margins em +1.0 a +1.8.
+init_model: "outputs/camoes_v13_master_sft_bf16/merged_16bit"
+max_seq_length: 2304
+max_prompt_length: 1536
+load_in_4bit: false
+anchor_to_sft_ref: false
+lora_r: 16
+lora_alpha: 16
+lora_dropout: 0.0
+target_modules:
+  - q_proj
+  - k_proj
+  - v_proj
+  - o_proj
+  - gate_proj
+  - up_proj
+  - down_proj
+beta: 0.15
+rpo_alpha: 0.25
+num_train_epochs: 1.25
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 8
+learning_rate: 1.0e-5
+lr_scheduler_type: "cosine"
+warmup_ratio: 0.10
+logging_steps: 5
+save_steps: 20
+save_total_limit: 5
+seed: 42

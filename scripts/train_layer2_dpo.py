@@ -25,6 +25,7 @@ import yaml
 
 from camoes.data.dpo_builder import render_dpo_example
 from camoes.data.sft_masking import collect_repro_metadata
+from camoes.eval.stats import evaluate_dpo_health
 
 
 def parse_args() -> argparse.Namespace:
@@ -181,7 +182,7 @@ def main() -> int:
             "logging_steps": int(cfg.get("logging_steps", 5)),
             "save_strategy": "steps",
             "save_steps": int(cfg.get("save_steps", 50)),
-            "save_total_limit": 2,
+            "save_total_limit": int(cfg.get("save_total_limit", 2)),
             "seed": int(cfg.get("seed", 42)),
             "push_to_hub": bool(args.hf_repo_id),
             "hub_model_id": args.hf_repo_id,
@@ -277,6 +278,10 @@ def main() -> int:
             trainer.args.to_dict() if hasattr(trainer.args, "to_dict") else dict(dpo_kwargs)
         )
         log_history = list(getattr(getattr(trainer, "state", None), "log_history", []) or [])
+        dpo_health_check = evaluate_dpo_health(log_history)
+        if dpo_health_check["alerts"]:
+            for alert in dpo_health_check["alerts"]:
+                print(f"[AVISO] {alert}", flush=True)
 
         summary = {
             "config": str(args.config),
@@ -304,6 +309,7 @@ def main() -> int:
             "dpo_kwargs_applied": dpo_kwargs,
             "ignored_config_keys": ignored_config_keys,
             "effective_trainer_args": effective_args,
+            "dpo_health_check": dpo_health_check,
             "log_history": log_history,
             "reproducibility": collect_repro_metadata(args.dataset),
         }

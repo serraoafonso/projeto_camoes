@@ -144,3 +144,78 @@ def compare_binary_traces(
         "only_b": only_b,
         "mcnemar_p": mcnemar_exact_pvalue(only_a, only_b),
     }
+
+
+def evaluate_dpo_health(
+    log_history: list[dict[str, Any]],
+    *,
+    min_chosen_reward: float = -0.05,
+    max_margin: float = 2.2,
+) -> dict[str, Any]:
+    """Avalia sinais de DPO likelihood displacement / over-optimization no log_history."""
+    reward_entries = [
+        entry
+        for entry in log_history
+        if isinstance(entry, dict)
+        and ("rewards/chosen" in entry or "rewards/margins" in entry)
+    ]
+    if not reward_entries:
+        return {
+            "status": "unknown",
+            "alerts": ["Sem métricas rewards/chosen ou rewards/margins no log_history."],
+            "final_step": None,
+            "final_rewards_chosen": None,
+            "final_rewards_rejected": None,
+            "final_rewards_margins": None,
+            "min_rewards_chosen": None,
+            "max_rewards_margins": None,
+            "first_negative_chosen_step": None,
+            "thresholds": {
+                "min_chosen_reward": min_chosen_reward,
+                "max_margin": max_margin,
+            },
+        }
+
+    last = reward_entries[-1]
+    chosen_vals = [float(e["rewards/chosen"]) for e in reward_entries if "rewards/chosen" in e]
+    margin_vals = [float(e["rewards/margins"]) for e in reward_entries if "rewards/margins" in e]
+
+    final_chosen = float(last["rewards/chosen"]) if "rewards/chosen" in last else None
+    final_rejected = float(last["rewards/rejected"]) if "rewards/rejected" in last else None
+    final_margin = float(last["rewards/margins"]) if "rewards/margins" in last else None
+    min_chosen = min(chosen_vals) if chosen_vals else None
+    max_observed_margin = max(margin_vals) if margin_vals else None
+    first_neg_step = next(
+        (
+            int(e.get("step", 0))
+            for e in reward_entries
+            if "rewards/chosen" in e and float(e["rewards/chosen"]) < 0.0
+        ),
+        None,
+    )
+
+    alerts: list[str] = []
+    if final_chosen is not None and final_chosen < min_chosen_reward:
+        alerts.append(
+            f"ALERTA DPO LIKELIHOOD DISPLACEMENT: final_rewards_chosen={final_chosen:.4f} < {min_chosen_reward:.2f}"
+        )
+    if final_margin is not None and final_margin > max_margin:
+        alerts.append(
+            f"ALERTA DPO OVER-OPTIMIZATION: final_rewards_margins={final_margin:.4f} > {max_margin:.2f}"
+        )
+
+    return {
+        "status": "warning" if alerts else "healthy",
+        "alerts": alerts,
+        "final_step": int(last.get("step", 0)) if last.get("step") is not None else None,
+        "final_rewards_chosen": round(final_chosen, 4) if final_chosen is not None else None,
+        "final_rewards_rejected": round(final_rejected, 4) if final_rejected is not None else None,
+        "final_rewards_margins": round(final_margin, 4) if final_margin is not None else None,
+        "min_rewards_chosen": round(min_chosen, 4) if min_chosen is not None else None,
+        "max_rewards_margins": round(max_observed_margin, 4) if max_observed_margin is not None else None,
+        "first_negative_chosen_step": first_neg_step,
+        "thresholds": {
+            "min_chosen_reward": min_chosen_reward,
+            "max_margin": max_margin,
+        },
+    }

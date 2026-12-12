@@ -15,6 +15,7 @@ from camoes.eval import benchmarks as bench_mod
 from camoes.eval.runner import compare_scoreboards
 from camoes.eval.stats import (
     compare_binary_traces,
+    evaluate_dpo_health,
     is_degenerate_loop,
     is_truncated_turn,
     mcnemar_exact_pvalue,
@@ -146,6 +147,9 @@ def test_eval_p3b3_incremental_save_and_resume(tmp_path: Path, monkeypatch) -> N
     assert [t["id"] for t in res_resumed.traces] == ["p0", "p1"]
     assert res_resumed.metrics["pt_pt_rule_fidelity_pct"] == 100.0
     assert res_resumed.metrics["degenerate_loop_conversations"] == 0
+    assert res_resumed.metrics["pre_ao90_hit_count"] == 0
+    assert res_resumed.metrics["pre_ao90_conversations"] == 0
+    assert res_resumed.metrics["pre_ao90_conversation_ids"] == []
 
 
 def test_wilson_ci_and_mcnemar_and_compare(tmp_path: Path) -> None:
@@ -213,3 +217,28 @@ def test_wilson_ci_and_mcnemar_and_compare(tmp_path: Path) -> None:
     assert "Modelo A" in md and "Modelo B" in md
     assert "McNemar" in md
     assert "sim (p<0,05)" in md
+
+
+def test_evaluate_dpo_health_healthy_and_warning() -> None:
+    healthy = evaluate_dpo_health(
+        [
+            {"step": 20, "rewards/chosen": 0.25, "rewards/rejected": -0.60, "rewards/margins": 0.85},
+            {"step": 60, "rewards/chosen": 0.14, "rewards/rejected": -1.26, "rewards/margins": 1.40},
+        ]
+    )
+    assert healthy["status"] == "healthy"
+    assert healthy["alerts"] == []
+    assert healthy["final_rewards_chosen"] == 0.14
+    assert healthy["final_rewards_margins"] == 1.4
+
+    overopt = evaluate_dpo_health(
+        [
+            {"step": 45, "rewards/chosen": 0.19, "rewards/rejected": -0.92, "rewards/margins": 1.11},
+            {"step": 55, "rewards/chosen": -0.15, "rewards/rejected": -2.23, "rewards/margins": 2.08},
+            {"step": 110, "rewards/chosen": -0.98, "rewards/rejected": -5.24, "rewards/margins": 4.26},
+        ]
+    )
+    assert overopt["status"] == "warning"
+    assert len(overopt["alerts"]) == 2
+    assert overopt["first_negative_chosen_step"] == 55
+    assert overopt["max_rewards_margins"] == 4.26

@@ -1,0 +1,31 @@
+# Fase 3 — Ablação Calibrada CAMÕES-v1.4b-DPO (Camada 2 sobre SFT v1.3 fundido em 16-bit, 100% Apache-2.0 puro)
+# Ajuste único após v1.4a sub-otimizar (margins=+0.385 < +0.8, chosen=+0.348):
+# mantém rpo_alpha=0.25 e beta=0.15 para proteger verosimilhança do chosen, ajustando lr=1.6e-5 e 1.5 épocas (~75 passos, save_steps=15).
+init_model: "outputs/camoes_v13_master_sft_bf16/merged_16bit"
+max_seq_length: 2304
+max_prompt_length: 1536
+load_in_4bit: false
+anchor_to_sft_ref: false
+lora_r: 16
+lora_alpha: 16
+lora_dropout: 0.0
+target_modules:
+  - q_proj
+  - k_proj
+  - v_proj
+  - o_proj
+  - gate_proj
+  - up_proj
+  - down_proj
+beta: 0.15
+rpo_alpha: 0.25
+num_train_epochs: 1.5
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 8
+learning_rate: 1.6e-5
+lr_scheduler_type: "cosine"
+warmup_ratio: 0.10
+logging_steps: 5
+save_steps: 15
+save_total_limit: 6
+seed: 42

@@ -218,7 +218,7 @@ def load_iave_clean(
         return []
     rows: list[dict[str, Any]] = []
     for file_path in sorted(iave_dir.glob("*.jsonl")):
-        if file_path.name.startswith("example_"):
+        if file_path.name.startswith(("example_", ".")):
             continue
         rows.extend(load_local_jsonl(file_path))
     return rows[:limit] if limit else rows

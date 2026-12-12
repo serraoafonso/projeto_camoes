@@ -1,0 +1,30 @@
+# Fase 3 — CAMÕES-v1.4 Caminho B (CleanDPO-v2): 211 pares cirúrgicos sem off-policy EuroLLM nem caches verbosas antigas
+# Composição: 87 on-policy RS v1.4 (55 pt-BR + 32 pré-AO90) + 48 natural_everyday_pt_contrast + 30 ao90_orthography_contrast + 24 concise_selective + 20 anti_enumeration
+init_model: "outputs/camoes_v14_pathb_sft_bf16/merged_16bit"
+max_seq_length: 2304
+max_prompt_length: 1536
+load_in_4bit: false
+anchor_to_sft_ref: false
+lora_r: 16
+lora_alpha: 16
+lora_dropout: 0.0
+target_modules:
+  - q_proj
+  - k_proj
+  - v_proj
+  - o_proj
+  - gate_proj
+  - up_proj
+  - down_proj
+beta: 0.15
+rpo_alpha: 0.10
+num_train_epochs: 2.5
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 8
+learning_rate: 1.8e-5
+lr_scheduler_type: "cosine"
+warmup_ratio: 0.10
+logging_steps: 5
+save_steps: 20
+save_total_limit: 5
+seed: 42

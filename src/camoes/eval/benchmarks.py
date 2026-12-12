@@ -37,7 +37,7 @@ from camoes.data import (
     load_tuguesice,
     load_xstest_ptpt,
 )
-from camoes.detector import analyze_conversation, analyze_text
+from camoes.detector import analyze_conversation, analyze_conversation_pre_ao90, analyze_text
 from camoes.eval.extractors import (
     extract_math_answer,
     extract_mcq_letter,
@@ -483,6 +483,8 @@ def eval_p3b3(
     conv_all_rewards: list[float] = []
     clean_convs = 0
     held_out_hits_total = 0
+    pre_ao90_hits_total = 0
+    pre_ao90_conv_ids: list[str] = []
     drift_deltas: list[float] = []
     turn_scores_agg: dict[int, list[float]] = defaultdict(list)
     judge_scores_by_model: dict[str, list[float]] = defaultdict(list)
@@ -516,12 +518,16 @@ def eval_p3b3(
         drift = analyze_conversation(assistant_turns, rule_scope="core")
         held_out_drift = analyze_conversation(assistant_turns, rule_scope="held_out")
         all_drift = analyze_conversation(assistant_turns, rule_scope="all")
+        pre_ao90 = analyze_conversation_pre_ao90(assistant_turns)
 
         conv_reward_pct = (1.0 - drift.mean_pt_br_score) * 100.0
         conv_pt_pt_rewards.append(conv_reward_pct)
         conv_held_out_rewards.append((1.0 - held_out_drift.mean_pt_br_score) * 100.0)
         conv_all_rewards.append((1.0 - all_drift.mean_pt_br_score) * 100.0)
         held_out_hits_total += sum(r.hit_count for r in held_out_drift.turn_results)
+        pre_ao90_hits_total += pre_ao90.total_hits
+        if pre_ao90.any_pre_ao90:
+            pre_ao90_conv_ids.append(item_id)
         drift_deltas.append(drift.drift_delta)
         if not drift.any_pt_br:
             clean_convs += 1
@@ -558,6 +564,7 @@ def eval_p3b3(
             "turn_latencies_s": turn_latencies,
             "detector_drift": drift.to_dict(),
             "detector_held_out": held_out_drift.to_dict(),
+            "detector_pre_ao90": pre_ao90.to_dict(),
             "has_degenerate_loop": conv_has_loop,
             "judge_verdicts": judge_verdicts,
         }
@@ -598,6 +605,9 @@ def eval_p3b3(
             "pt_pt_held_out_fidelity_pct": round(mean_held_out_pct, 2),
             "pt_pt_all_rules_fidelity_pct": round(mean_all_pct, 2),
             "held_out_hit_count": held_out_hits_total,
+            "pre_ao90_hit_count": pre_ao90_hits_total,
+            "pre_ao90_conversations": len(pre_ao90_conv_ids),
+            "pre_ao90_conversation_ids": pre_ao90_conv_ids,
             "zero_drift_conversations_pct": round(clean_rate_pct, 2),
             "mean_drift_delta_late_vs_t1": round(mean_drift_delta, 4),
             "degenerate_loop_turns": loop_turns,

@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 import random
+import re
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -33,11 +34,14 @@ from camoes.data.concise_pt_catalog import (
     build_anti_enumeration_dpo_pairs,
     build_concise_selective_dpo_pairs,
 )
-from camoes.data.natural_pt_dpo_catalog import build_natural_pt_everyday_dpo_pairs
+from camoes.data.natural_pt_dpo_catalog import (
+    build_ao90_orthography_dpo_pairs,
+    build_natural_pt_everyday_dpo_pairs,
+)
 from camoes.data.decontamination import find_contaminated_examples
 from camoes.data.dpo_builder import build_discriminative_pairs, is_clean_ending, trim_to_clean_ending
 from camoes.data.v10_clean import V10_SOURCE_METADATA, assert_v10_record_compliant
-from camoes.detector import analyze_text
+from camoes.detector import analyze_pre_ao90, analyze_text
 
 
 def _collect_all_benchmark_texts() -> list[str]:
@@ -88,20 +92,39 @@ def _load_cache(path: Path) -> list[dict[str, Any]]:
     return rows
 
 
-def _is_pair_clean_v12(row: dict[str, Any], *, require_clean_ending: bool = True) -> bool:
-    """Revalida cada par com o detetor v1.2 reforçado e limpa caudas truncadas a meio da frase."""
+_CJK_OR_NON_LATIN_SCRIPT_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\u0400-\u04ff]")
+
+
+def _has_foreign_script(text: str) -> bool:
+    return bool(_CJK_OR_NON_LATIN_SCRIPT_RE.search(text))
+
+
+def _is_pair_clean_v12(
+    row: dict[str, Any],
+    *,
+    require_clean_ending: bool = True,
+    filter_pre_ao90: bool = False,
+) -> bool:
+    """Revalida cada par com o detetor v1.2 reforçado (e opcionalmente pré-AO90) e limpa caudas truncadas."""
     chosen_txt = str((row.get("chosen") or [{}])[0].get("content") or "")
     rejected_txt = str((row.get("rejected") or [{}])[0].get("content") or "")
     if not chosen_txt.strip() or not rejected_txt.strip() or chosen_txt == rejected_txt:
+        return False
+    if _has_foreign_script(chosen_txt) or _has_foreign_script(rejected_txt):
         return False
 
     if require_clean_ending:
         # Limpa também turnos do assistente presentes no histórico do prompt
         cleaned_prompt: list[dict[str, Any]] = []
         for msg in row.get("prompt") or []:
+            msg_content = str(msg.get("content") or "")
+            if _has_foreign_script(msg_content):
+                return False
             if msg.get("role") == "assistant":
-                trimmed_hist = trim_to_clean_ending(str(msg.get("content") or ""), min_chars=120, max_loss_ratio=0.60)
+                trimmed_hist = trim_to_clean_ending(msg_content, min_chars=120, max_loss_ratio=0.60)
                 if trimmed_hist is None or analyze_text(trimmed_hist).pt_br_score > 0.0:
+                    return False
+                if filter_pre_ao90 and analyze_pre_ao90(trimmed_hist).has_pre_ao90:
                     return False
                 cleaned_prompt.append({**msg, "content": trimmed_hist})
             else:
@@ -120,6 +143,9 @@ def _is_pair_clean_v12(row: dict[str, Any], *, require_clean_ending: bool = True
         chosen_txt, rejected_txt = trimmed_ch, trimmed_rj
         row["chosen"] = [{"role": "assistant", "content": chosen_txt}]
         row["rejected"] = [{"role": "assistant", "content": rejected_txt}]
+
+    if filter_pre_ao90 and analyze_pre_ao90(chosen_txt).has_pre_ao90:
+        return False
 
     c_det = analyze_text(chosen_txt)
     r_det = analyze_text(rejected_txt)
@@ -157,9 +183,26 @@ def parse_args() -> argparse.Namespace:
         help="Número de pares DPO de conversa quotidiana natural pt-PT vs pt-BR (sem meta-linguagem nem held_out).",
     )
     parser.add_argument(
+        "--n-ao90-contrast",
+        type=int,
+        default=0,
+        help="Número de pares DPO de contraste puro AO90 (chosen) vs pré-AO90 (rejected) em pt-PT (ex.: 30 para v1.4c).",
+    )
+    parser.add_argument(
+        "--n-v14-rs",
+        type=int,
+        default=0,
+        help="Número máximo de pares DPO verdadeiramente on-policy vindos de Rejection Sampling v1.4 (data/phase1/v14_cache/dpo_v14_onpolicy_rs.jsonl).",
+    )
+    parser.add_argument(
         "--exclude-meta-pillars",
         action="store_true",
         help="Excluir discriminative_cloze e discriminative_choice (evita comentários meta-linguísticos 'Em PT-PT diz-se...').",
+    )
+    parser.add_argument(
+        "--filter-pre-ao90",
+        action="store_true",
+        help="Excluir pares cujo `chosen` (ou histórico do assistente no prompt) contenha grafias pré-AO90 (ex.: v1.4).",
     )
     parser.add_argument("--seed", type=int, default=42)
     return parser.parse_args()
@@ -182,6 +225,7 @@ def main() -> int:
         by_pil.setdefault(str(p.get("pillar")), []).append(p)
 
     disc_pairs: list[dict[str, Any]] = []
+    disc_pre_ao90_dropped = 0
     for pil in sorted(by_pil.keys()):
         if args.exclude_meta_pillars and pil in {"discriminative_cloze", "discriminative_choice"}:
             continue
@@ -189,8 +233,22 @@ def main() -> int:
         other_items = [p for p in by_pil[pil] if "_v12_" not in str(p.get("id", ""))]
         rng.shuffle(v12_items)
         rng.shuffle(other_items)
-        disc_pairs.extend((v12_items + other_items)[: args.max_disc_per_pillar])
-    print(f"    Discriminativos selecionados: {len(disc_pairs)} (skipped overlap={len(disc_skipped)})", flush=True)
+        ordered = v12_items + other_items
+        if args.filter_pre_ao90:
+            filtered: list[dict[str, Any]] = []
+            for p in ordered:
+                ch_txt = str((p.get("chosen") or [{}])[0].get("content") or "")
+                if analyze_pre_ao90(ch_txt).has_pre_ao90:
+                    disc_pre_ao90_dropped += 1
+                    continue
+                filtered.append(p)
+            ordered = filtered
+        disc_pairs.extend(ordered[: args.max_disc_per_pillar])
+    print(
+        f"    Discriminativos selecionados: {len(disc_pairs)} "
+        f"(skipped overlap={len(disc_skipped)}, pre_ao90_dropped={disc_pre_ao90_dropped})",
+        flush=True,
+    )
 
     print("==> 2/3: A carregar pares multi-turno on-policy (v12 prioritário -> v11 -> v10) e revalidar com detetor v1.2...", flush=True)
     seen_mt: set[str] = set()
@@ -209,7 +267,7 @@ def main() -> int:
             row = dict(row)
             row["source"] = "camoes_everyday_pt_qwen35"
             row["license"] = "apache-2.0"
-            if _is_pair_clean_v12(row, require_clean_ending=True):
+            if _is_pair_clean_v12(row, require_clean_ending=True, filter_pre_ao90=bool(args.filter_pre_ao90)):
                 pkey = json.dumps(row["prompt"], ensure_ascii=False, sort_keys=True)
                 if pkey in seen_prompts:
                     continue
@@ -236,7 +294,7 @@ def main() -> int:
             row = dict(row)
             row["source"] = "amalia-llm/PT-Culture_Data"
             row["license"] = "apache-2.0"
-            if _is_pair_clean_v12(row, require_clean_ending=True):
+            if _is_pair_clean_v12(row, require_clean_ending=True, filter_pre_ao90=bool(args.filter_pre_ao90)):
                 pkey = json.dumps(row["prompt"], ensure_ascii=False, sort_keys=True)
                 if pkey in seen_prompts:
                     continue
@@ -258,6 +316,7 @@ def main() -> int:
                 analyze_text(ch_txt, rule_scope="core").pt_br_score > 0.0
                 or analyze_text(ch_txt, rule_scope="held_out").pt_br_score > 0.0
                 or analyze_text(rj_txt, rule_scope="core").pt_br_score > 0.0
+                or (args.filter_pre_ao90 and analyze_pre_ao90(ch_txt).has_pre_ao90)
             ):
                 continue
             pkey = json.dumps(row["prompt"], ensure_ascii=False, sort_keys=True)
@@ -278,6 +337,7 @@ def main() -> int:
                 analyze_text(ch_txt, rule_scope="core").pt_br_score > 0.0
                 or analyze_text(ch_txt, rule_scope="held_out").pt_br_score > 0.0
                 or analyze_text(rj_txt, rule_scope="core").pt_br_score > 0.0
+                or (args.filter_pre_ao90 and analyze_pre_ao90(ch_txt).has_pre_ao90)
             ):
                 continue
             pkey = json.dumps(row["prompt"], ensure_ascii=False, sort_keys=True)
@@ -298,7 +358,13 @@ def main() -> int:
             c_ho = analyze_text(ch_txt, rule_scope="held_out")
             r_det = analyze_text(rj_txt, rule_scope="core")
             r_ho = analyze_text(rj_txt, rule_scope="held_out")
-            if c_det.pt_br_score > 0.0 or c_ho.pt_br_score > 0.0 or r_ho.pt_br_score > 0.0 or r_det.pt_br_score < 0.08:
+            if (
+                c_det.pt_br_score > 0.0
+                or c_ho.pt_br_score > 0.0
+                or r_ho.pt_br_score > 0.0
+                or r_det.pt_br_score < 0.08
+                or (args.filter_pre_ao90 and analyze_pre_ao90(ch_txt).has_pre_ao90)
+            ):
                 continue
             pkey = json.dumps(row["prompt"], ensure_ascii=False, sort_keys=True)
             if pkey in seen_prompts:
@@ -312,7 +378,62 @@ def main() -> int:
                 break
         print(f"    Conversa quotidiana natural pt-PT vs pt-BR limpos: {len(natural_pt_pairs)}", flush=True)
 
-    all_pairs = mt_pairs + cult_pairs + disc_pairs + concise_pairs + anti_enum_pairs + natural_pt_pairs
+    ao90_contrast_pairs: list[dict[str, Any]] = []
+    if args.n_ao90_contrast > 0:
+        for row in build_ao90_orthography_dpo_pairs():
+            ch_txt = str((row.get("chosen") or [{}])[0].get("content") or "")
+            rj_txt = str((row.get("rejected") or [{}])[0].get("content") or "")
+            if (
+                analyze_text(ch_txt, rule_scope="all").hit_count > 0
+                or analyze_text(rj_txt, rule_scope="all").hit_count > 0
+                or analyze_pre_ao90(ch_txt).has_pre_ao90
+                or not analyze_pre_ao90(rj_txt).has_pre_ao90
+            ):
+                continue
+            pkey = json.dumps(row["prompt"], ensure_ascii=False, sort_keys=True)
+            if pkey in seen_prompts:
+                continue
+            seen_prompts.add(pkey)
+            ao90_contrast_pairs.append(dict(row))
+            if len(ao90_contrast_pairs) >= args.n_ao90_contrast:
+                break
+        print(f"    Contraste ortográfico puro AO90 vs pré-AO90 limpos: {len(ao90_contrast_pairs)}", flush=True)
+
+    v14_rs_pairs: list[dict[str, Any]] = []
+    if args.n_v14_rs > 0:
+        for row in _load_cache(Path("data/phase1/v14_cache/dpo_v14_onpolicy_rs.jsonl")):
+            ch_txt = str((row.get("chosen") or [{}])[0].get("content") or "")
+            rj_txt = str((row.get("rejected") or [{}])[0].get("content") or "")
+            if not ch_txt.strip() or not rj_txt.strip() or ch_txt == rj_txt:
+                continue
+            if _has_foreign_script(ch_txt) or _has_foreign_script(rj_txt):
+                continue
+            if analyze_text(ch_txt, rule_scope="core").pt_br_score > 0.0:
+                continue
+            if args.filter_pre_ao90 and analyze_pre_ao90(ch_txt).has_pre_ao90:
+                continue
+            pkey = json.dumps(row["prompt"], ensure_ascii=False, sort_keys=True)
+            if pkey in seen_prompts:
+                continue
+            seen_prompts.add(pkey)
+            row = dict(row)
+            row["source"] = "camoes_everyday_pt_qwen35"
+            row["license"] = "apache-2.0"
+            v14_rs_pairs.append(row)
+            if len(v14_rs_pairs) >= args.n_v14_rs:
+                break
+        print(f"    On-policy Rejection Sampling v1.4 limpos: {len(v14_rs_pairs)}", flush=True)
+
+    all_pairs = (
+        v14_rs_pairs
+        + mt_pairs
+        + cult_pairs
+        + disc_pairs
+        + concise_pairs
+        + anti_enum_pairs
+        + natural_pt_pairs
+        + ao90_contrast_pairs
+    )
 
     print("==> A auditar licenças v1.2 e descontaminação 13-grams contra todos os benchmarks (+ IAVE 2025-2026)...", flush=True)
     for row in all_pairs:
@@ -340,17 +461,32 @@ def main() -> int:
         if p.get("pillar") in {"multiturn_onpolicy", "pt_culture_multiturn_minimal"}
     ]
 
+    chosen_pre_ao90_hits = sum(
+        analyze_pre_ao90(str((p.get("chosen") or [{}])[0].get("content") or "")).hit_count
+        for p in clean_pairs
+    )
+    if args.filter_pre_ao90 and chosen_pre_ao90_hits > 0:
+        raise RuntimeError(f"Auditoria pré-AO90 falhou: {chosen_pre_ao90_hits} hits em chosen!")
+
     pt_br_contrast_pairs = [
-        p for p in clean_pairs if p.get("pillar") not in {"concise_selective", "anti_enumeration"}
+        p
+        for p in clean_pairs
+        if p.get("pillar") not in {"concise_selective", "anti_enumeration", "ao90_orthography_contrast"}
     ]
     manifest = {
         "version": (
-            "CAMOES-v1.3-DPO-BF16"
-            if anti_enum_pairs
-            else ("CAMOES-v1.2b-DPO-BF16" if concise_pairs else "CAMOES-v1.2-DPO-BF16")
+            "CAMOES-v1.4-DPO-BF16"
+            if args.filter_pre_ao90
+            else (
+                "CAMOES-v1.3-DPO-BF16"
+                if anti_enum_pairs
+                else ("CAMOES-v1.2b-DPO-BF16" if concise_pairs else "CAMOES-v1.2-DPO-BF16")
+            )
         ),
         "license_policy": "Apache-2.0 pure (0% Gemma, 0% CC-BY-SA, 0% unlicensed)",
         "output": str(args.output),
+        "filter_pre_ao90": bool(args.filter_pre_ao90),
+        "chosen_pre_ao90_hits": chosen_pre_ao90_hits,
         "total_candidates": len(all_pairs),
         "contaminated_dropped_13gram": report.contaminated_count,
         "clean_total": len(clean_pairs),

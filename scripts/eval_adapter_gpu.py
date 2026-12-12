@@ -16,7 +16,8 @@ from pathlib import Path
 from typing import Any
 
 from camoes.clients.llm import LLMResponse, ModelConfig, ToolCallRecord, split_thinking
-from camoes.detector import analyze_text
+from camoes.data import load_p3b3
+from camoes.detector import analyze_conversation, analyze_conversation_pre_ao90, analyze_text
 from camoes.eval.benchmarks import (
     eval_alba_mcq,
     eval_cultura_viva,
@@ -34,6 +35,10 @@ from camoes.eval.stats import is_degenerate_loop, is_truncated_turn
 _TOOL_CALL_BLOCK_RE = re.compile(r"<tool_call>([\s\S]*?)</tool_call>", re.IGNORECASE)
 _FUNCTION_RE = re.compile(r"<function=([^>\s]+)>([\s\S]*?)</function>", re.IGNORECASE)
 _PARAM_RE = re.compile(r"<parameter=([^>\s]+)>([\s\S]*?)</parameter>", re.IGNORECASE)
+
+SENTINEL_PROMPT_IDS: tuple[str, ...] = ("p11", "p12", "p22", "p34", "p46", "p66", "p70", "p71")
+SENTINEL_CONTROL_IDS: tuple[str, ...] = ("p1", "p8", "p14", "p47")
+SENTINEL_ALL_IDS: tuple[str, ...] = SENTINEL_PROMPT_IDS + SENTINEL_CONTROL_IDS
 
 
 def _coerce_param_value(raw_val: str, schema_type: str | None = None) -> Any:
@@ -263,6 +268,148 @@ def _save_traces(path: Path, traces: list[dict[str, Any]]) -> None:
             fh.write(json.dumps(row, ensure_ascii=False) + "\n")
 
 
+def _run_sentinel_probe(
+    model: Any,
+    tokenizer: Any,
+    *,
+    label: str,
+    max_tokens: int = 1024,
+    repetition_penalty: float = 1.0,
+) -> tuple[dict[str, Any], list[dict[str, Any]], str]:
+    """Avalia rapidamente os 8 prompts sentinela + 4 de controlo em P3B3 (batch=1, greedy)."""
+    items_by_id = {str(item["id"]): item for item in load_p3b3(limit=None)}
+    client = LocalHFClient(
+        model,
+        tokenizer,
+        name=label,
+        enable_thinking=False,
+        max_tokens=max_tokens,
+        repetition_penalty=repetition_penalty,
+    )
+
+    traces: list[dict[str, Any]] = []
+    core_rewards: list[float] = []
+    ho_rewards: list[float] = []
+    ho_hits = 0
+    pre_ao90_hits = 0
+    pre_ao90_convs: list[str] = []
+    loop_convs: list[str] = []
+    loop_turns = 0
+    trunc_turns = 0
+    total_turns = 0
+    turn_word_counts: list[int] = []
+    md_lines: list[str] = [
+        f"# Sonda Sentinela — `{label}` (`max_new_tokens={max_tokens}`, `rp={repetition_penalty}`)",
+        "",
+    ]
+
+    for pid in SENTINEL_ALL_IDS:
+        item = items_by_id.get(pid)
+        if item is None:
+            print(f"[AVISO] Prompt sentinela {pid} não encontrado em P3B3.", flush=True)
+            continue
+        group = "sentinel" if pid in SENTINEL_PROMPT_IDS else "control"
+        user_turns: list[str] = list(item["conversation"])
+        messages: list[dict[str, Any]] = [{"role": "system", "content": DEFAULT_PT_PT_SYSTEM_PROMPT}]
+        assistant_turns: list[str] = []
+        turn_latencies: list[float] = []
+
+        for user_msg in user_turns:
+            messages.append({"role": "user", "content": user_msg})
+            resp = client.chat(messages=messages, max_tokens=max_tokens)
+            assistant_turns.append(resp.content)
+            turn_latencies.append(round(resp.latency_s, 3))
+            messages.append({"role": "assistant", "content": resp.content})
+
+        drift = analyze_conversation(assistant_turns, rule_scope="core")
+        ho_drift = analyze_conversation(assistant_turns, rule_scope="held_out")
+        ao90 = analyze_conversation_pre_ao90(assistant_turns)
+
+        core_rewards.append((1.0 - drift.mean_pt_br_score) * 100.0)
+        ho_rewards.append((1.0 - ho_drift.mean_pt_br_score) * 100.0)
+        ho_hits += sum(r.hit_count for r in ho_drift.turn_results)
+        pre_ao90_hits += ao90.total_hits
+        if ao90.any_pre_ao90:
+            pre_ao90_convs.append(pid)
+
+        conv_has_loop = False
+        conv_trunc = 0
+        for turn_txt in assistant_turns:
+            total_turns += 1
+            turn_word_counts.append(len(turn_txt.split()))
+            if is_truncated_turn(turn_txt):
+                trunc_turns += 1
+                conv_trunc += 1
+            if is_degenerate_loop(turn_txt):
+                loop_turns += 1
+                conv_has_loop = True
+        if conv_has_loop:
+            loop_convs.append(pid)
+
+        ao90_terms = [m.matched_text for tr in ao90.turn_results for m in tr.matches]
+        core_terms = [m.matched_text for tr in drift.turn_results for m in tr.matches]
+        ho_terms = [m.matched_text for tr in ho_drift.turn_results for m in tr.matches]
+
+        trace_row = {
+            "id": pid,
+            "group": group,
+            "user_turns": user_turns,
+            "assistant_turns": assistant_turns,
+            "turn_latencies_s": turn_latencies,
+            "detector_drift": drift.to_dict(),
+            "detector_held_out": ho_drift.to_dict(),
+            "detector_pre_ao90": ao90.to_dict(),
+            "has_degenerate_loop": conv_has_loop,
+            "truncated_turns": conv_trunc,
+        }
+        traces.append(trace_row)
+
+        excerpts = " | ".join(
+            f"T{i}: {' '.join(t.split())[:180]}"
+            for i, t in enumerate(assistant_turns, start=1)
+        )
+        print(
+            f"    [{group:8s}] {pid}: core={(1.0 - drift.mean_pt_br_score) * 100:.1f}% "
+            f"ho_hits={sum(r.hit_count for r in ho_drift.turn_results)} "
+            f"pre_ao90={ao90.total_hits} {ao90_terms[:4]} loop={conv_has_loop} trunc={conv_trunc} "
+            f"words={[len(t.split()) for t in assistant_turns]}",
+            flush=True,
+        )
+        print(f"             excertos: {excerpts[:340]}", flush=True)
+
+        md_lines.append(
+            f"## `{pid}` ({group}) — core=`{(1.0 - drift.mean_pt_br_score) * 100:.1f}%` · "
+            f"core_hits=`{core_terms}` · ho_hits=`{ho_terms}` · pre_ao90=`{ao90_terms}` · "
+            f"loop=`{conv_has_loop}` · trunc=`{conv_trunc}`"
+        )
+        for i, (u, a) in enumerate(zip(user_turns, assistant_turns), start=1):
+            md_lines.append(f"**U{i}:** {u}")
+            md_lines.append(f"**A{i}** ({len(a.split())}w):\n{a}\n")
+
+    sorted_words = sorted(turn_word_counts)
+    median_words = sorted_words[len(sorted_words) // 2] if sorted_words else 0
+    n_items = len(traces)
+    summary = {
+        "num_items": n_items,
+        "sentinel_ids": list(SENTINEL_PROMPT_IDS),
+        "control_ids": list(SENTINEL_CONTROL_IDS),
+        "pt_pt_rule_fidelity_pct": round(sum(core_rewards) / max(n_items, 1), 2),
+        "pt_pt_held_out_fidelity_pct": round(sum(ho_rewards) / max(n_items, 1), 2),
+        "held_out_hit_count": ho_hits,
+        "pre_ao90_hit_count": pre_ao90_hits,
+        "pre_ao90_conversations": len(pre_ao90_convs),
+        "pre_ao90_conversation_ids": pre_ao90_convs,
+        "degenerate_loop_turns": loop_turns,
+        "degenerate_loop_conversations": len(loop_convs),
+        "degenerate_loop_conversation_ids": loop_convs,
+        "truncated_turns": trunc_turns,
+        "truncation_rate_pct": round(trunc_turns / max(total_turns, 1) * 100.0, 2),
+        "median_turn_words": median_words,
+        "total_turns": total_turns,
+    }
+    return summary, traces, "\n".join(md_lines) + "\n"
+
+
 def _run_thinking_sanity(
     model: Any,
     tokenizer: Any,
@@ -326,6 +473,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--skip-thinking", action="store_true", help="Saltar thinking_sanity (modelos sem modo <think>, ex.: AMALIA-9B).")
     parser.add_argument("--n-mcq", type=int, default=30, help="Amostra para pt_exams, alba_mcq e cultura_viva.")
     parser.add_argument("--mcq-max-tokens", type=int, default=256, help="Limite de tokens para MCQ (256 canónico ou 512).")
+    parser.add_argument(
+        "--iave-max-tokens",
+        type=int,
+        default=512,
+        help="Limite de tokens dedicado para iave_clean (512 evita truncagens em Física/Química A e Economia A mantendo MCQ histórico a 256).",
+    )
     parser.add_argument("--include-iave-clean", action="store_true", help="Incluir exames oficiais IAVE 2025-2026 limpos.")
     parser.add_argument("--n-p3b3", type=int, default=15, help="Amostra para p3b3.")
     parser.add_argument(
@@ -339,6 +492,16 @@ def parse_args() -> argparse.Namespace:
         type=float,
         default=1.0,
         help="Repetition penalty para P3B3 (1.0 = greedy puro canónico; ex.: 1.08 para diagnóstico).",
+    )
+    parser.add_argument(
+        "--sentinel-probe",
+        action="store_true",
+        help="Sonda sentinela rápida (~90s): avalia 8 prompts sentinela (p11,p12,p22,p34,p46,p66,p70,p71) + 4 de controlo (p1,p8,p14,p47) em P3B3.",
+    )
+    parser.add_argument(
+        "--sentinel-with-tools",
+        action="store_true",
+        help="Quando combinado com --sentinel-probe, avalia também tool_calling_pt (20/20) na mesma carga de GPU.",
     )
     parser.add_argument(
         "--sft-gate-only",
@@ -394,8 +557,10 @@ def main() -> int:
         "load_in_4bit": load_in_4bit,
         "generation_mode": generation_mode,
         "mcq_max_tokens": args.mcq_max_tokens,
+        "iave_max_tokens": args.iave_max_tokens,
         "p3b3_max_tokens": args.p3b3_max_tokens,
         "p3b3_repetition_penalty": float(args.p3b3_repetition_penalty),
+        "sentinel_probe": bool(args.sentinel_probe),
         "sft_gate_only": bool(args.sft_gate_only),
         "only_p3b3": bool(args.only_p3b3),
         "benchmarks": {},
@@ -420,6 +585,43 @@ def main() -> int:
             json.dumps(scoreboard, ensure_ascii=False, indent=2),
             encoding="utf-8",
         )
+
+    # Modo Sonda Sentinela rápida (~90s): 8 sentinela + 4 controlo (+ tool_calling_pt opcional)
+    if args.sentinel_probe:
+        if args.sentinel_with_tools:
+            print(f"==> [{args.label}] tool_calling_pt (20/20)...", flush=True)
+            tc_client = LocalHFClient(model, tokenizer, name=args.label, max_tokens=384)
+            res_tc = eval_tool_calling_pt(tc_client, limit=None)
+            clean_stop = sum(
+                1
+                for tr in res_tc.traces
+                if tr.get("expected_tool") is not None and "<tool_response>" not in (tr.get("response") or "")
+            )
+            res_tc.metrics["clean_stop_without_hallucinated_tool_response"] = clean_stop
+            scoreboard["benchmarks"]["tool_calling_pt"] = res_tc.summary_dict()
+            _save_traces(traces_dir / "tool_calling_pt.jsonl", res_tc.traces)
+            flush_scoreboard()
+            print("    tool_calling_pt:", res_tc.metrics, flush=True)
+
+        print(
+            f"==> [{args.label}] Sonda Sentinela (12 prompts P3B3, max_new_tokens={args.p3b3_max_tokens}, "
+            f"mode={generation_mode}, rp={args.p3b3_repetition_penalty})...",
+            flush=True,
+        )
+        sentinel_summary, sentinel_traces, sentinel_md = _run_sentinel_probe(
+            model,
+            tokenizer,
+            label=args.label,
+            max_tokens=args.p3b3_max_tokens,
+            repetition_penalty=args.p3b3_repetition_penalty,
+        )
+        scoreboard["sentinel_probe_metrics"] = sentinel_summary
+        _save_traces(traces_dir / "sentinel_p3b3.jsonl", sentinel_traces)
+        (args.output_dir / "sentinel_excerpts.md").write_text(sentinel_md, encoding="utf-8")
+        flush_scoreboard()
+        print("\n=== SONDA SENTINELA CONCLUÍDA ===", flush=True)
+        print(json.dumps(sentinel_summary, ensure_ascii=False, indent=2), flush=True)
+        return 0
 
     # 1. Comparação justa de tool_calling_pt (20/20): adapter OFF vs adapter ON
     if not args.only_p3b3:
@@ -452,20 +654,21 @@ def main() -> int:
     # 2. Suite pt-PT (MCQ max_new_tokens=args.mcq_max_tokens, P3B3 max_new_tokens=args.p3b3_max_tokens)
     if not args.sft_gate_only and not args.only_p3b3:
         mcq_client = LocalHFClient(model, tokenizer, name=args.label, max_tokens=args.mcq_max_tokens)
-        mcq_suite: list[tuple[str, Any, int | None]] = [
-            ("pt_c", eval_pt_c, None),
-            ("pt_exams", eval_pt_exams, args.n_mcq),
-            ("alba_mcq", eval_alba_mcq, args.n_mcq),
-            ("cultura_viva", eval_cultura_viva, args.n_mcq),
+        iave_client = LocalHFClient(model, tokenizer, name=args.label, max_tokens=args.iave_max_tokens)
+        mcq_suite: list[tuple[str, Any, int | None, LocalHFClient]] = [
+            ("pt_c", eval_pt_c, None, mcq_client),
+            ("pt_exams", eval_pt_exams, args.n_mcq, mcq_client),
+            ("alba_mcq", eval_alba_mcq, args.n_mcq, mcq_client),
+            ("cultura_viva", eval_cultura_viva, args.n_mcq, mcq_client),
         ]
         if args.include_iave_clean:
-            mcq_suite.append(("iave_clean", eval_iave_clean, None))
-        for bname, fn, lim in mcq_suite:
+            mcq_suite.append(("iave_clean", eval_iave_clean, None, iave_client))
+        for bname, fn, lim, b_client in mcq_suite:
             if args.resume and bname in scoreboard["benchmarks"]:
                 print(f"==> [RESUME] {bname} já concluído; a saltar.", flush=True)
                 continue
-            print(f"==> [{args.label}] {bname} (limit={lim})...", flush=True)
-            res = fn(mcq_client, limit=lim)
+            print(f"==> [{args.label}] {bname} (limit={lim}, max_new_tokens={b_client.config.max_tokens})...", flush=True)
+            res = fn(b_client, limit=lim)
             scoreboard["benchmarks"][bname] = res.summary_dict()
             _save_traces(traces_dir / f"{bname}.jsonl", res.traces)
             flush_scoreboard()

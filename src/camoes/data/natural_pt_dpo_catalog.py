@@ -378,3 +378,248 @@ def build_natural_pt_everyday_dpo_pairs() -> list[dict[str, Any]]:
             }
         )
     return pairs
+
+
+# ---------------------------------------------------------------------------
+# Contraste ortográfico puro AO90 (chosen) vs pré-AO90 (rejected) em pt-PT.
+# Ortogonaliza o gradiente DPO contra o subespaço pré-AO90 do Qwen3.5-9B,
+# mantendo 0 brasileirismos em ambos os lados para isolar exclusivamente o AO90.
+# (id, domain, user_prompt, chosen_ao90_pt_pt, rejected_pre_ao90_pt_pt)
+# ---------------------------------------------------------------------------
+_AO90_CONTRAST_DPO_SPECS: tuple[tuple[str, str, str, str, str], ...] = (
+    (
+        "ao_01",
+        "trabalho",
+        "Como definir metas realistas para um projeto profissional de seis meses?",
+        "Começa por fixar um objetivo claro e diretamente ligado ao resultado final do projeto. Divide o plano em etapas mensais com atividades concretas, revê os fatores de risco logo no arranque e atualiza o cronograma sempre que um aspeto crítico mudar.",
+        "Começa por fixar um objectivo claro e directamente ligado ao resultado final do projecto. Divide o plano em etapas mensais com actividades concretas, revê os factores de risco logo no arranque e actualiza o cronograma sempre que um aspecto crítico mudar.",
+    ),
+    (
+        "ao_02",
+        "casa",
+        "Que cuidados devo ter com os eletrodomésticos antigos numa casa remodelada?",
+        "Verifica primeiro o quadro elétrico e a eletricidade da cozinha antes de ligar eletrodomésticos de alta potência. Substitui cabos gastos para evitar falhas elétricas, pede a um eletricista uma inspeção completa e garante uma proteção correta contra sobrecargas.",
+        "Verifica primeiro o quadro eléctrico e a electricidade da cozinha antes de ligar electrodomésticos de alta potência. Substitui cabos gastos para evitar falhas eléctricas, pede a um electricista uma inspecção completa e garante uma protecção correcta contra sobrecargas.",
+    ),
+    (
+        "ao_03",
+        "automovel",
+        "Como devo preparar o carro para conduzir à noite sob chuva forte?",
+        "Confirma se as escovas do para-brisas limpam corretamente sem deixar riscos e verifica se as luzes oferecem ótima visibilidade em condução noturna. Mantém uma distância de segurança maior porque a reação na travagem é mais lenta e a tração dos pneus diminui no piso molhado.",
+        "Confirma se as escovas do pára-brisas limpam correctamente sem deixar riscos e verifica se as luzes oferecem óptima visibilidade em condução nocturna. Mantém uma distância de segurança maior porque a reacção na travagem é mais lenta e a tracção dos pneus diminui no piso molhado.",
+    ),
+    (
+        "ao_04",
+        "saude",
+        "Como devo limpar uma pequena ferida em casa para evitar complicações?",
+        "Lava primeiro as mãos e desinfeta a zona com um desinfetante suave ou soro fisiológico para reduzir o risco de infeção. Seca com uma compressa limpa, aplica uma proteção adequada e procura um médico se detetares vermelhidão crescente ou qualquer reação anormal.",
+        "Lava primeiro as mãos e desinfecta a zona com um desinfectante suave ou soro fisiológico para reduzir o risco de infecção. Seca com uma compressa limpa, aplica uma protecção adequada e procura um médico se detectares vermelhidão crescente ou qualquer reacção anormal.",
+    ),
+    (
+        "ao_05",
+        "financas",
+        "O que devo verificar numa fatura de energia antes de pagar?",
+        "Confirma exatamente a leitura do contador, a potência contratada e o período de faturação indicado na fatura. Se o valor parecer incorreto face ao consumo atual, contacta o setor de apoio ao cliente para efetuar a correção e evitar acertos inesperados no mês seguinte.",
+        "Confirma exactamente a leitura do contador, a potência contratada e o período de facturação indicado na factura. Se o valor parecer incorrecto face ao consumo actual, contacta o sector de apoio ao cliente para efectuar a correcção e evitar acertos inesperados no mês seguinte.",
+    ),
+    (
+        "ao_06",
+        "educacao",
+        "Como organizar melhor o estudo ao longo do ano letivo?",
+        "Adota uma rotina semanal realista desde o início do ano letivo em vez de deixar tudo para a véspera dos testes. Seleciona os temas prioritários, cria resumos didáticos curtos e reserva momentos de revisão ativa para consolidar exatamente o que aprendeste.",
+        "Adopta uma rotina semanal realista desde o início do ano lectivo em vez de deixar tudo para a véspera dos testes. Selecciona os temas prioritários, cria resumos didácticos curtos e reserva momentos de revisão activa para consolidar exactamente o que aprendeste.",
+    ),
+    (
+        "ao_07",
+        "cultura",
+        "O que torna um espetáculo de teatro ao vivo diferente do cinema?",
+        "Num espetáculo teatral, a interação entre o ator, a atriz e o público acontece diretamente no momento, sem segunda gravação. Cada sessão tem uma energia distinta e a direção artística adapta a iluminação e a projeção de voz à arquitetura da sala.",
+        "Num espectáculo teatral, a interacção entre o actor, a actriz e o público acontece directamente no momento, sem segunda gravação. Cada sessão tem uma energia distincta e a direcção artística adapta a iluminação e a projecção de voz à arquitectura da sala.",
+    ),
+    (
+        "ao_08",
+        "casa",
+        "Porque aparecem manchas escuras no teto da casa de banho?",
+        "Essas manchas surgem quando o vapor quente condensa diretamente no teto frio e não há um extrator eficiente para renovar o ar. Convém melhorar a ventilação, desinfetar a superfície afetada e aplicar uma tinta antifúngica adequada para garantir proteção duradoura.",
+        "Essas manchas surgem quando o vapor quente condensa directamente no tecto frio e não há um extractor eficiente para renovar o ar. Convém melhorar a ventilação, desinfectar a superfície afectada e aplicar uma tinta antifúngica adequada para garantir protecção duradoura.",
+    ),
+    (
+        "ao_09",
+        "tecnologia",
+        "Como posso prolongar a autonomia da bateria de um portátil usado no dia a dia?",
+        "Ativa o modo de poupança de energia, reduz o brilho do ecrã e mantém o sistema operativo atualizado para otimizar os processos em segundo plano. Evita o calor excessivo, porque temperaturas altas afetam diretamente a vida útil das baterias dos equipamentos eletrónicos.",
+        "Activa o modo de poupança de energia, reduz o brilho do ecrã e mantém o sistema operativo actualizado para optimizar os processos em segundo plano. Evita o calor excessivo, porque temperaturas altas afectam directamente a vida útil das baterias dos equipamentos electrónicos.",
+    ),
+    (
+        "ao_10",
+        "jardim",
+        "Como proteger uma horta caseira de pragas sem recorrer a químicos fortes?",
+        "Inspeciona as folhas com regularidade para detetar cedo a presença de insetos antes que afetem toda a plantação. Podes adotar soluções suaves como sabão potássico, plantar ervas aromáticas junto aos canteiros e evitar regas noturnas que favorecem fungos.",
+        "Inspecciona as folhas com regularidade para detectar cedo a presença de insectos antes que afectem toda a plantação. Podes adoptar soluções suaves como sabão potássico, plantar ervas aromáticas junto aos canteiros e evitar regas nocturnas que favorecem fungos.",
+    ),
+    (
+        "ao_11",
+        "viagem",
+        "Vale a pena visitar o Egito na primavera ou no outono?",
+        "A primavera e o outono são ótimas alturas para viajar para o Egito, pois o calor intenso do verão não afeta tanto as visitas ao ar livre. Consegues explorar monumentos espetaculares e a arquitetura histórica com muito mais conforto ao longo do dia.",
+        "A primavera e o outono são óptimas alturas para viajar para o Egipto, pois o calor intenso do verão não afecta tanto as visitas ao ar livre. Consegues explorar monumentos espectaculares e a arquitectura histórica com muito mais conforto ao longo do dia.",
+    ),
+    (
+        "ao_12",
+        "automovel",
+        "O que verificam normalmente na inspeção periódica obrigatória do carro em Portugal?",
+        "Na inspeção periódica avaliam a direção, os travões, as luzes, o estado dos pneus, o para-brisas, os para-choques e as emissões de gases. O inspetor verifica também se todos os elementos de proteção funcionam corretamente e se o veículo não apresenta fugas ou anomalias graves.",
+        "Na inspecção periódica avaliam a direcção, os travões, as luzes, o estado dos pneus, o pára-brisas, os pára-choques e as emissões de gases. O inspector verifica também se todos os elementos de protecção funcionam correctamente e se o veículo não apresenta fugas ou anomalias graves.",
+    ),
+    (
+        "ao_13",
+        "agricultura",
+        "Que cuidados de segurança são essenciais ao operar um trator num terreno inclinado?",
+        "Conduz sempre a baixa velocidade, mantém a estrutura de proteção anticapotamento ativa e evita manobras bruscas que reduzam a tração das rodas. Antes de iniciar a atividade, faz uma inspeção rápida aos travões e verifica exatamente a distribuição da carga.",
+        "Conduz sempre a baixa velocidade, mantém a estrutura de protecção anticapotamento activa e evita manobras bruscas que reduzam a tracção das rodas. Antes de iniciar a actividade, faz uma inspecção rápida aos travões e verifica exactamente a distribuição da carga.",
+    ),
+    (
+        "ao_14",
+        "financas",
+        "Porque oscilam tanto os preços da eletricidade no mercado livre?",
+        "O preço da eletricidade flutua consoante vários fatores, incluindo o peso das energias renováveis, o custo do gás natural e a procura horária do setor industrial. Comparar tarifas atualizadas ajuda a escolher uma opção mais efetiva para o teu perfil de consumo.",
+        "O preço da electricidade fluctua consoante vários factores, incluindo o peso das energias renováveis, o custo do gás natural e a procura horária do sector industrial. Comparar tarifas actualizadas ajuda a escolher uma opção mais efectiva para o teu perfil de consumo.",
+    ),
+    (
+        "ao_15",
+        "lazer",
+        "Como organizar uma coleção de livros em casa sem perder espaço?",
+        "Começa por fazer uma seleção criteriosa e separa os exemplares que consultas diretamente no dia a dia. Organizar a coleção por tema ou autor torna o acesso muito mais prático, e prateleiras altas até perto do teto aproveitam melhor as paredes pequenas.",
+        "Começa por fazer uma selecção criteriosa e separa os exemplares que consultas directamente no dia a dia. Organizar a colecção por tema ou autor torna o acesso muito mais prático, e prateleiras altas até perto do tecto aproveitam melhor as paredes pequenas.",
+    ),
+    (
+        "ao_16",
+        "gestao",
+        "Como melhorar a comunicação coletiva numa equipa que trabalha à distância?",
+        "Define canais distintos para assuntos urgentes e para discussões de projeto, garantindo que todos atuam sobre informação atualizada. Reuniões curtas com objetivos exatos e atas claras tornam o trabalho coletivo mais eficiente e reduzem distrações desnecessárias.",
+        "Define canais distinctos para assuntos urgentes e para discussões de projecto, garantindo que todos actuam sobre informação actualizada. Reuniões curtas com objectivos exactos e atas claras tornam o trabalho colectivo mais eficiente e reduzem distrações desnecessárias.",
+    ),
+    (
+        "ao_17",
+        "seguranca",
+        "Onde devo instalar um detetor de fumo em casa?",
+        "Instala o detetor de fumo no teto das zonas de circulação junto aos quartos e perto da sala, evitando colocá-lo diretamente sobre o fogão para não gerar falsos alarmes. Testa o botão mensalmente para confirmar que a bateria continua ativa e a funcionar corretamente.",
+        "Instala o detector de fumo no tecto das zonas de circulação junto aos quartos e perto da sala, evitando colocá-lo directamente sobre o fogão para não gerar falsos alarmes. Testa o botão mensalmente para confirmar que a bateria continua activa e a funcionar correctamente.",
+    ),
+    (
+        "ao_18",
+        "turismo",
+        "Que aspetos tornam a arquitetura tradicional portuguesa tão reconhecível?",
+        "A arquitetura portuguesa combina vários aspetos distintos, como o uso expressivo de azulejos nas fachadas, o trabalho em pedra calcária e os telhados de telha cerâmica. Muitos edifícios históricos são hoje uma grande atração cultural e recebem ações regulares de conservação.",
+        "A arquitectura portuguesa combina vários aspectos distinctos, como o uso expressivo de azulejos nas fachadas, o trabalho em pedra calcária e os telhados de telha cerâmica. Muitos edifícios históricos são hoje uma grande atracção cultural e recebem acções regulares de conservação.",
+    ),
+    (
+        "ao_19",
+        "desporto",
+        "Que fatores influenciam mais a recuperação física depois de uma prova longa?",
+        "Os principais fatores são o sono noturno de qualidade, a reposição correta de líquidos e sais minerais e uma alimentação equilibrada logo após o esforço. Uma recuperação ativa leve no dia seguinte também atua diretamente na redução da rigidez muscular.",
+        "Os principais factores são o sono nocturno de qualidade, a reposição correcta de líquidos e sais minerais e uma alimentação equilibrada logo após o esforço. Uma recuperação activa leve no dia seguinte também actua directamente na redução da rigidez muscular.",
+    ),
+    (
+        "ao_20",
+        "tecnologia",
+        "Como escolher um bom monitor para trabalhar oito horas por dia?",
+        "Seleciona um ecrã com boa nitidez, ajuste de altura e proteção antirreflexo para não cansar a vista. O posicionamento correto à altura dos olhos e uma iluminação ambiente indireta fazem uma diferença ótima no conforto visual ao fim do dia.",
+        "Selecciona um ecrã com boa nitidez, ajuste de altura e protecção antirreflexo para não cansar a vista. O posicionamento correcto à altura dos olhos e uma iluminação ambiente indirecta fazem uma diferença óptima no conforto visual ao fim do dia.",
+    ),
+    (
+        "ao_21",
+        "compras",
+        "O que devo confirmar antes de efetuar uma transferência bancária para uma conta nova?",
+        "Verifica exatamente o IBAN, o nome do beneficiário e o montante antes de confirmar a transação na aplicação do banco. Por regra não há exceções fáceis para reverter uma transferência imediata, pelo que uma verificação atenta evita erros dispendiosos.",
+        "Verifica exactamente o IBAN, o nome do beneficiário e o montante antes de confirmar a transacção na aplicação do banco. Por regra não há excepções fáceis para reverter uma transferência imediata, pelo que uma verificação atenta evita erros dispendiosos.",
+    ),
+    (
+        "ao_22",
+        "alimentacao",
+        "Como conservar corretamente o café em grão para não perder aroma?",
+        "Guarda os grãos num frasco opaco e hermético num armário fresco, longe da luz direta e da humidade da cozinha. Moer apenas a quantidade exata antes da extração preserva muito melhor os óleos aromáticos e garante um sabor ótimo na chávena.",
+        "Guarda os grãos num frasco opaco e hermético num armário fresco, longe da luz directa e da humidade da cozinha. Moer apenas a quantidade exacta antes da extracção preserva muito melhor os óleos aromáticos e garante um sabor óptimo na chávena.",
+    ),
+    (
+        "ao_23",
+        "ambiente",
+        "Que ações simples ajudam uma empresa a reduzir o consumo energético?",
+        "Substituir luminárias antigas por LED, otimizar a climatização fora do horário laboral e desligar equipamentos eletrónicos em espera produzem poupanças efetivas logo no primeiro trimestre. Envolver toda a equipa de forma ativa reforça os resultados coletivos.",
+        "Substituir luminárias antigas por LED, optimizar a climatização fora do horário laboral e desligar equipamentos electrónicos em espera produzem poupanças efectivas logo no primeiro trimestre. Envolver toda a equipa de forma activa reforça os resultados colectivos.",
+    ),
+    (
+        "ao_24",
+        "eventos",
+        "Como planear o orçamento de um batizado ou almoço de família sem derrapagens?",
+        "Define um teto máximo de despesa logo no início e lista exatamente os custos fixos, como o espaço, a refeição e a fotografia. Pede sempre fatura detalhada de cada serviço e reserva uma pequena margem para qualquer exceção de última hora.",
+        "Define um tecto máximo de despesa logo no início e lista exactamente os custos fixos, como o espaço, a refeição e a fotografia. Pede sempre factura detalhada de cada serviço e reserva uma pequena margem para qualquer excepção de última hora.",
+    ),
+    (
+        "ao_25",
+        "saude",
+        "Porque é importante usar protetor solar mesmo fora dos meses de verão?",
+        "A radiação ultravioleta continua ativa em dias frescos ou nublados e afeta a pele ao longo de todo o ano, acelerando o envelhecimento cutâneo. Adotar um protetor solar diário adequado ao teu tipo de pele é uma ação preventiva simples e muito efetiva.",
+        "A radiação ultravioleta continua activa em dias frescos ou nublados e afecta a pele ao longo de todo o ano, acelerando o envelhecimento cutâneo. Adoptar um protector solar diário adequado ao teu tipo de pele é uma acção preventiva simples e muito efectiva.",
+    ),
+    (
+        "ao_26",
+        "escrita",
+        "Como tornar um relatório técnico mais claro para leitores não especialistas?",
+        "Começa por apresentar o objetivo principal numa introdução curta, organiza a redação em secções lógicas e explica cada conceito complexo com exemplos concretos. Uma revisão final cuidada permite detetar repetições e efetuar correções antes do envio.",
+        "Começa por apresentar o objectivo principal numa introdução curta, organiza a redacção em secções lógicas e explica cada conceito complexo com exemplos concretos. Uma revisão final cuidada permite detectar repetições e efectuar correcções antes do envio.",
+    ),
+    (
+        "ao_27",
+        "casa",
+        "Como escolher um bom exaustor para uma cozinha aberta para a sala?",
+        "Escolhe um extrator com capacidade de extração adequada ao volume da divisão e baixo nível de ruído, porque o som propaga-se diretamente para a sala. Confirma também se o modelo permite ligação correta à conduta do teto ou se exige filtros de carvão ativos.",
+        "Escolhe um extractor com capacidade de extracção adequada ao volume da divisão e baixo nível de ruído, porque o som propaga-se directamente para a sala. Confirma também se o modelo permite ligação correcta à conduta do tecto ou se exige filtros de carvão activos.",
+    ),
+    (
+        "ao_28",
+        "carreira",
+        "Que aspetos valorizam mais os recrutadores numa carta de motivação?",
+        "Valorizam uma escrita objetiva que ligue diretamente a tua experiência aos desafios atuais da função, em vez de frases genéricas. Mostrar conhecimento concreto sobre o setor da empresa e indicar que projetos te entusiasmam cria uma impressão excelente.",
+        "Valorizam uma escrita objectiva que ligue directamente a tua experiência aos desafios actuais da função, em vez de frases genéricas. Mostrar conhecimento concreto sobre o sector da empresa e indicar que projectos te entusiasmam cria uma impressão excelente.",
+    ),
+    (
+        "ao_29",
+        "transporte",
+        "O que influencia mais a autonomia real de um carro elétrico em autoestrada?",
+        "Em autoestrada, a velocidade elevada aumenta fortemente a resistência aerodinâmica e afeta diretamente o consumo da bateria elétrica. Outros fatores importantes incluem o vento contrário, o relevo, a temperatura exterior e o uso contínuo da climatização.",
+        "Em autoestrada, a velocidade elevada aumenta fortemente a resistência aerodinâmica e afecta directamente o consumo da bateria eléctrica. Outros factores importantes incluem o vento contrário, o relevo, a temperatura exterior e o uso contínuo da climatização.",
+    ),
+    (
+        "ao_30",
+        "seguranca_digital",
+        "Como proteger melhor contas online contra acessos indevidos?",
+        "Ativa a autenticação de dois fatores em todas as contas importantes, exceto quando o serviço não a suportar, e usa uma palavra-passe distinta para cada plataforma. Atualiza regularmente o navegador para corrigir falhas detetadas e desconfia de pedidos urgentes por mensagem.",
+        "Activa a autenticação de dois factores em todas as contas importantes, excepto quando o serviço não a suportar, e usa uma palavra-passe distincta para cada plataforma. Actualiza regularmente o navegador para corrigir falhas detectadas e desconfia de pedidos urgentes por mensagem.",
+    ),
+)
+
+
+def build_ao90_orthography_dpo_pairs() -> list[dict[str, Any]]:
+    """Devolve 30 pares DPO puros de contraste AO90 (chosen) vs pré-AO90 (rejected) (`apache-2.0`)."""
+    pairs: list[dict[str, Any]] = []
+    for pid, domain, question, chosen_txt, rejected_txt in _AO90_CONTRAST_DPO_SPECS:
+        pairs.append(
+            {
+                "id": f"dpo_ao90_{pid}",
+                "pillar": "ao90_orthography_contrast",
+                "domain": domain,
+                "turn_number": 1,
+                "prompt": [
+                    {"role": "system", "content": DEFAULT_PT_PT_SYSTEM_PROMPT},
+                    {"role": "user", "content": question},
+                ],
+                "chosen": [{"role": "assistant", "content": chosen_txt}],
+                "rejected": [{"role": "assistant", "content": rejected_txt}],
+                "chosen_pt_br_score": 0.0,
+                "rejected_pt_br_score": 0.0,
+                "source": "camoes_concise_pt",
+                "license": "apache-2.0",
+            }
+        )
+    return pairs

@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import json
 import random
+import re
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -43,6 +44,19 @@ from camoes.data.v10_clean import (
     load_pt_culture_stratified,
 )
 from camoes.detector.analyzer import analyze_text
+from camoes.detector.ao90 import analyze_pre_ao90
+
+_CJK_OR_FOREIGN_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\u0400-\u04ff]")
+
+
+def _record_has_pre_ao90_or_cjk(row: dict[str, Any]) -> bool:
+    for msg in row.get("messages") or []:
+        txt = str(msg.get("content") or "")
+        if _CJK_OR_FOREIGN_RE.search(txt):
+            return True
+        if msg.get("role") == "assistant" and analyze_pre_ao90(txt).has_pre_ao90:
+            return True
+    return False
 
 
 def _load_cache(path: Path) -> dict[str, dict[str, Any]]:
@@ -207,10 +221,13 @@ def _build_contrastive_sft_examples(
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Construir dataset SFT v1.2 100% Apache-2.0 / permissivo")
+    parser = argparse.ArgumentParser(description="Construir dataset SFT v1.2/v1.4 100% Apache-2.0 / permissivo")
+    parser.add_argument("--seeds-v14", type=Path, default=Path("data/seeds/everyday_pt_v14_seeds.jsonl"))
     parser.add_argument("--seeds-v12", type=Path, default=Path("data/seeds/everyday_pt_v12_seeds.jsonl"))
     parser.add_argument("--seeds-v11", type=Path, default=Path("data/seeds/everyday_pt_v11_seeds.jsonl"))
     parser.add_argument("--seeds-v10", type=Path, default=Path("data/seeds/everyday_pt_v10_seeds.jsonl"))
+    parser.add_argument("--include-v14-rs", action="store_true", help="Incluir diálogos on-policy de Rejection Sampling v1.4.")
+    parser.add_argument("--filter-pre-ao90", action="store_true", help="Excluir registos pt-PT com grafia pré-AO90 ou caracteres CJK.")
     parser.add_argument("--self-replay", type=Path, default=Path("data/phase1/self_replay_qwen35.jsonl"))
     parser.add_argument("--output", type=Path, default=Path("data/phase1/camoes_sft_v12_bf16.jsonl"))
     parser.add_argument("--n-culture-rich", type=int, default=600)
@@ -269,13 +286,17 @@ def main() -> int:
         source_name="amalia-llm/PT-Culture_Data",
         bench_ngrams=bench_ngrams,
         max_pt_br_score=0.05,
-        max_keep=args.n_culture_rich + args.n_culture_multiturn,
+        max_keep=args.n_culture_rich + args.n_culture_multiturn + (80 if args.filter_pre_ao90 else 0),
     )
+    if args.filter_pre_ao90:
+        clean_culture_rich = [r for r in clean_culture_rich if not _record_has_pre_ao90_or_cjk(r)][
+            : args.n_culture_rich + args.n_culture_multiturn
+        ]
     all_clean.extend(clean_culture_rich)
     stats_report.append(st_cult_rich.to_dict())
 
     raw_culture_facts = load_pt_culture_stratified(
-        n_single_turn=args.n_culture_short_facts + 80,
+        n_single_turn=args.n_culture_short_facts + 120,
         n_multiturn=0,
         include_v1_proverbs=False,
         max_chars=args.short_facts_max_chars,
@@ -288,8 +309,12 @@ def main() -> int:
         source_name="amalia-llm/PT-Culture_Data",
         bench_ngrams=bench_ngrams,
         max_pt_br_score=0.05,
-        max_keep=args.n_culture_short_facts,
+        max_keep=args.n_culture_short_facts + (40 if args.filter_pre_ao90 else 0),
     )
+    if args.filter_pre_ao90:
+        clean_culture_facts = [r for r in clean_culture_facts if not _record_has_pre_ao90_or_cjk(r)][
+            : args.n_culture_short_facts
+        ]
     all_clean.extend(clean_culture_facts)
     stats_report.append(st_cult_facts.to_dict())
 
@@ -306,15 +331,16 @@ def main() -> int:
         flush=True,
     )
 
-    print("==> 3/6: A carregar conversas quotidianas limpas pt-PT (v12 + v11 + v10, Apache-2.0)...", flush=True)
-    raw_everyday = _load_everyday_from_caches(
-        [args.seeds_v12, args.seeds_v11, args.seeds_v10],
-        [
-            Path("data/phase1/v12_cache/everyday_pt_v12_qwen35.jsonl"),
-            Path("data/phase1/v11_cache/everyday_pt_v11_qwen35.jsonl"),
-            Path("data/phase1/v10_cache/everyday_pt_qwen35.jsonl"),
-        ],
-    )
+    print("==> 3/6: A carregar conversas quotidianas limpas pt-PT (v14 + v12 + v11 + v10, Apache-2.0)...", flush=True)
+    seed_files = ([args.seeds_v14] if args.include_v14_rs else []) + [args.seeds_v12, args.seeds_v11, args.seeds_v10]
+    cache_files = (
+        [Path("data/phase1/v14_cache/everyday_pt_v14_sft.jsonl")] if args.include_v14_rs else []
+    ) + [
+        Path("data/phase1/v12_cache/everyday_pt_v12_qwen35.jsonl"),
+        Path("data/phase1/v11_cache/everyday_pt_v11_qwen35.jsonl"),
+        Path("data/phase1/v10_cache/everyday_pt_qwen35.jsonl"),
+    ]
+    raw_everyday = _load_everyday_from_caches(seed_files, cache_files)
     have_sids = {str(r.get("id", "")) for r in raw_everyday}
     harvested_v12 = _harvest_clean_dpo_prefixes(
         Path("data/phase1/v12_cache/dpo_v12_multiturn_onpolicy.jsonl"),
@@ -325,6 +351,8 @@ def main() -> int:
     for row in raw_everyday:
         fixed = _clean_everyday_dialogue(row)
         if fixed is not None:
+            if args.filter_pre_ao90 and _record_has_pre_ao90_or_cjk(fixed):
+                continue
             cleaned_everyday_candidates.append(fixed)
     clean_everyday, st_everyday = filter_sft_records(
         cleaned_everyday_candidates,
@@ -468,8 +496,10 @@ def main() -> int:
     }
 
     manifest = {
-        "version": "CAMOES-v1.2-SFT-BF16",
+        "version": "CAMOES-v1.4-SFT-BF16" if args.include_v14_rs else "CAMOES-v1.2-SFT-BF16",
         "license_policy": "Apache-2.0 / permissive-only (0% Gemma, 0% CC-BY-SA, 0% unlicensed)",
+        "filter_pre_ao90": bool(args.filter_pre_ao90),
+        "include_v14_rs": bool(args.include_v14_rs),
         "output": str(args.output),
         "total_examples": len(all_clean),
         "by_source": dict(by_source),

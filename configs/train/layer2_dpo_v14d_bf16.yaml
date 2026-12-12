@@ -1,0 +1,31 @@
+# Fase 3 — CAMÕES-v1.4d-DPO Final Calibrado (AO90 ortogonalizado + 0 CJK + 0 discriminative_rewrite)
+# Parte da receita validada de v1.4c (pre_ao90 -62%, 0 CJK, p70=100%), subindo apenas lr=1.6e-5 e 1.5 épocas (~66 passos)
+# mantendo beta=0.15 e rpo_alpha=0.15 para colocar rewards/margins na zona alvo +1.2 a +1.6 com rewards/chosen > 0.
+init_model: "outputs/camoes_v13_master_sft_bf16/merged_16bit"
+max_seq_length: 2304
+max_prompt_length: 1536
+load_in_4bit: false
+anchor_to_sft_ref: false
+lora_r: 16
+lora_alpha: 16
+lora_dropout: 0.0
+target_modules:
+  - q_proj
+  - k_proj
+  - v_proj
+  - o_proj
+  - gate_proj
+  - up_proj
+  - down_proj
+beta: 0.15
+rpo_alpha: 0.15
+num_train_epochs: 1.5
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 8
+learning_rate: 1.6e-5
+lr_scheduler_type: "cosine"
+warmup_ratio: 0.10
+logging_steps: 5
+save_steps: 15
+save_total_limit: 6
+seed: 42

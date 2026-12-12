@@ -1,0 +1,31 @@
+# Fase 3 — CAMÕES-v1.4 Caminho B: SFT Expandido On-Policy (BF16 16-bit, 100% Apache-2.0 / permissivo)
+# Expansão on-policy via Rejection Sampling Best-of-3 sobre 108 sementes quotidianas pt-PT disjuntas (ev14_001..ev14_108)
+# com filtro estrito pre_ao90 == 0, 0 CJK, 0 loops, 0 templates «...» e tool_calling >= 15%.
+base_model: "Qwen/Qwen3.5-9B"
+max_seq_length: 3072
+load_in_4bit: false
+train_on_responses_only: true
+response_part: "<|im_start|>assistant\n"
+im_end_token: "<|im_end|>"
+lora_r: 16
+lora_alpha: 16
+lora_dropout: 0.0
+target_modules:
+  - q_proj
+  - k_proj
+  - v_proj
+  - o_proj
+  - gate_proj
+  - up_proj
+  - down_proj
+num_train_epochs: 1.2
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 16
+learning_rate: 2.0e-5
+lr_scheduler_type: "cosine"
+warmup_ratio: 0.10
+weight_decay: 0.01
+logging_steps: 10
+save_steps: 30
+packing: false
+seed: 42

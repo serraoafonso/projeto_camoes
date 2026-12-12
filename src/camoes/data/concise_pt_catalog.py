@@ -603,7 +603,7 @@ _CONCISE_DPO_SPECS: tuple[tuple[str, str, str, str, str], ...] = (
         "cs_02",
         "financas",
         "Qual é a diferença principal entre um cartão de débito e um cartão de crédito?",
-        "No cartão de débito, o dinheiro sai imediatamente da tua conta à ordem quando pagas. No cartão de crédito, o banco adianta o pagamento e só cobras a fatura no fim do mês — sem juros se pagares a 100%, ou com juros se fracionares.",
+        "No cartão de débito, o dinheiro sai imediatamente da tua conta à ordem quando pagas. No cartão de crédito, o banco adianta o pagamento e só pagas a fatura no fim do mês — sem juros se pagares a 100%, ou com juros se fracionares.",
         _make_bloated_pt(
             "Sem dúvida, compreender bem os diferentes meios de pagamento disponíveis é indispensável para uma gestão financeira pessoal equilibrada e consciente.",
             "Principais Características de Cada Modalidade",
@@ -734,7 +734,7 @@ _CONCISE_DPO_SPECS: tuple[tuple[str, str, str, str, str], ...] = (
             "O modo avião é uma funcionalidade muito útil presente em todos os telemóveis modernos e não serve exclusivamente para viagens aéreas.",
             "O Que Fica Desativado",
             (
-                "Rede celular::Interrompe chamadas telefónicas, mensagens SMS e dados móveis, evitando interferências com equipamentos de bordo e gastos de roaming.",
+                "Rede móvel::Interrompe chamadas telefónicas, mensagens SMS e dados móveis, evitando interferências com equipamentos de bordo e gastos de roaming.",
                 "Wi-Fi e Bluetooth::São desligados automaticamente no momento da ativação, embora a maioria dos sistemas permita religá-los individualmente logo a seguir.",
                 "Consumo de energia::Ao suspender a procura contínua de sinal, o telemóvel poupa bastante bateria em zonas com fraca cobertura.",
             ),

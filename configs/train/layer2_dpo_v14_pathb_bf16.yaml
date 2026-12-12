@@ -1,0 +1,31 @@
+# Fase 3 — CAMÕES-v1.4 Caminho B: DPO Suave Ortogonalizado ao AO90 sobre SFT v1.4b fundido em 16-bit BF16
+# Combina pares DPO verdadeiramente on-policy (Rejection Sampling v1.4) + contraste natural pt-PT vs pt-BR +
+# contraste puro AO90 vs pré-AO90 (30 pares) + concisão seletiva + anti-enumeração, com 0 CJK e 0 pré-AO90 em chosen.
+init_model: "outputs/camoes_v14_pathb_sft_bf16/merged_16bit"
+max_seq_length: 2304
+max_prompt_length: 1536
+load_in_4bit: false
+anchor_to_sft_ref: false
+lora_r: 16
+lora_alpha: 16
+lora_dropout: 0.0
+target_modules:
+  - q_proj
+  - k_proj
+  - v_proj
+  - o_proj
+  - gate_proj
+  - up_proj
+  - down_proj
+beta: 0.15
+rpo_alpha: 0.15
+num_train_epochs: 1.55
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 8
+learning_rate: 1.6e-5
+lr_scheduler_type: "cosine"
+warmup_ratio: 0.10
+logging_steps: 5
+save_steps: 20
+save_total_limit: 5
+seed: 42
