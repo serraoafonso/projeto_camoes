@@ -386,14 +386,23 @@ def run_p3b3_concurrent(
                     flush=True,
                 )
 
+    # Pontuar com `eval_p3b3` oficial via _ReplayClient (zero chamadas HTTP extras!)
+    replay_responses: list[LLMResponse] = []
+    for row in rows:
+        if row is None:
+            continue
+        for content, lat in zip(row["assistant_turns"], row["turn_latencies_s"], strict=True):
+            replay_responses.append(
+                LLMResponse(
+                    content=content,
+                    raw_content=content,
+                    latency_s=float(lat),
+                    model=client.config.model,
+                )
+            )
+    replay = _ReplayClient(client.config, replay_responses)
     trace_path.parent.mkdir(parents=True, exist_ok=True)
-    with trace_path.open("w", encoding="utf-8") as fh:
-        for row in rows:
-            if row is not None:
-                fh.write(json.dumps(row, ensure_ascii=False) + "\n")
-
-    # Pontuar com `eval_p3b3` oficial usando o ficheiro em cache (zero chamadas extras!)
-    res = eval_p3b3(client, limit=limit, trace_path=trace_path)
+    res = eval_p3b3(replay, limit=limit, trace_path=trace_path)
     # Reescrever trace enriquecido com `detector_drift`, `detector_held_out` e `detector_pre_ao90`
     with trace_path.open("w", encoding="utf-8") as fh:
         for row in res.traces:
