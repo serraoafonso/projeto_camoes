@@ -115,3 +115,39 @@ def test_qwen4_tool_call_fallback_handles_stripped_special_tags() -> None:
     assert tcs[0].name == "obter_meteorologia"
     assert tcs[0].arguments == {"cidade": "Coimbra", "unidade": "celsius"}
     assert vis == ""
+
+
+def test_eval_qwen4_vllm_command_and_capture_replay() -> None:
+    spec = importlib.util.spec_from_file_location(
+        "eval_qwen4_vllm",
+        ROOT / "scripts" / "eval_qwen4_vllm.py",
+    )
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    cmd = mod.build_vllm_serve_command("Qwen/Qwen4-35B-A3B", max_model_len=8192, text_only=True)
+    assert "vllm" == cmd[0] and "serve" == cmd[1]
+    assert "--language-model-only" in cmd
+    assert "--tool-call-parser" in cmd and "qwen4" in cmd
+    assert "--reasoning-parser" in cmd
+
+    # Verificar Capture -> Parallel -> Replay com cliente mock determinístico
+    from camoes.clients.llm import LLMResponse, ModelConfig
+
+    class _MockClient:
+        def __init__(self) -> None:
+            self.config = ModelConfig(name="mock", model="mock", max_tokens=64)
+
+        def chat(self, messages, **kw):
+            idx = messages[-1]["content"]
+            return LLMResponse(content=f"resp:{idx}", raw_content=f"resp:{idx}", latency_s=0.01, model="mock")
+
+    def _fake_bench(client, *, limit=None):
+        outs = [client.chat([{"role": "user", "content": str(i)}]).content for i in range(limit or 5)]
+        return outs
+
+    res = mod.run_single_turn_benchmark_concurrent(
+        _fake_bench, _MockClient(), limit=6, concurrency=3, label="mock"
+    )
+    assert res == [f"resp:{i}" for i in range(6)]

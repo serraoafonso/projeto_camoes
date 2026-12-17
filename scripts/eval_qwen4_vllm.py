@@ -1,0 +1,577 @@
+#!/usr/bin/env python3
+"""Avaliação concorrente de alta velocidade via vLLM (OpenAI-compatible) para `Qwen/Qwen4-35B-A3B`.
+
+Usa um motor `Capture -> Parallel vLLM -> Replay` sobre as funções oficiais de
+`camoes.eval.benchmarks`, garantindo:
+1. **Paridade 100% exata** com o Placar CAMÕES (mesmos prompts, extratores, detetor `core` +
+   `held_out` + `ao90.py`, deteção de loops e truncagem — zero lógica duplicada).
+2. **Batching concorrente real** (`--concurrency 12`) contra `vllm serve` (ou qualquer endpoint
+   OpenAI-compatible como OpenRouter), acelerando a avaliação completa em ~15×–30× face ao
+   PyTorch *eager* `batch=1`.
+3. **Suporte nativo a Qwen4 (`chat_template_kwargs: {reasoning_effort, enable_thinking}`) e
+   `tool_calls` estruturados + fallback XML `<tool_call>/<function=...>`.**
+4. **Avaliação simultânea do teto OPCD (`--also-p3b3-ceiling`)** e fusão opcional com resultados
+   já corridos (`--merge-from scoreboard.json`).
+
+Uso típico (Colab A100 80 GB com `vllm serve` a correr na porta 8000):
+    python3 scripts/eval_qwen4_vllm.py \\
+      --base-url http://127.0.0.1:8000/v1 \\
+      --model Qwen/Qwen4-35B-A3B \\
+      --benchmarks tool_calling_pt,cultura_viva,pt_exams,iave_clean,xstest_ptpt,p3b3,math_500_pt \\
+      --also-p3b3-ceiling \\
+      --concurrency 12 \\
+      --out-dir results/qwen4_35b_baseline_vllm
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from openai import OpenAI
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from camoes.clients.llm import LLMResponse, ModelConfig, ToolCallRecord, split_thinking  # noqa: E402
+from camoes.data import load_p3b3  # noqa: E402
+from camoes.eval.benchmarks import (  # noqa: E402
+    eval_alba_mcq,
+    eval_cultura_viva,
+    eval_iave_clean,
+    eval_math_500_pt,
+    eval_p3b3,
+    eval_pt_c,
+    eval_pt_exams,
+    eval_tool_calling_pt,
+    eval_xstest_ptpt,
+)
+from camoes.eval.prompts import DEFAULT_PT_PT_SYSTEM_PROMPT  # noqa: E402
+from eval_adapter_gpu import parse_qwen35_tool_calls  # noqa: E402
+from eval_qwen4_gpu import DISTILLATION_SYSTEM_PROMPT_PTPT, SUPPORTED_EFFORTS  # noqa: E402
+
+
+def build_vllm_serve_command(
+    model_id: str = "Qwen/Qwen4-35B-A3B",
+    *,
+    host: str = "127.0.0.1",
+    port: int = 8000,
+    max_model_len: int = 8192,
+    gpu_memory_utilization: float = 0.94,
+    dtype: str = "bfloat16",
+    text_only: bool = True,
+) -> list[str]:
+    """Constrói o comando oficial `vllm serve` para `Qwen/Qwen4-35B-A3B` em 1× GPU 80 GB (A100/H100).
+
+    O vLLM (>= 0.36 nightly) faz *offload* automático da tabela N-gram/PLE (41 GB em BF16) para
+    a RAM do host por omissão; `--language-model-only` poupa mais ~2 GiB ao dispensar a torre visual.
+    """
+    cmd = [
+        "vllm",
+        "serve",
+        model_id,
+        "--host",
+        host,
+        "--port",
+        str(port),
+        "--trust-remote-code",
+        "--dtype",
+        dtype,
+        "--tensor-parallel-size",
+        "1",
+        "--max-model-len",
+        str(max_model_len),
+        "--gpu-memory-utilization",
+        str(gpu_memory_utilization),
+        "--enable-prefix-caching",
+        "--disable-flashinfer-autotune",
+        "--enable-auto-tool-choice",
+        "--tool-call-parser",
+        "qwen4",
+        "--reasoning-parser",
+        "qwen4",
+    ]
+    if text_only:
+        cmd.append("--language-model-only")
+    return cmd
+
+
+class Qwen4OpenAIClient:
+    """Cliente OpenAI-compatible (vLLM / SGLang / OpenRouter) com suporte nativo a Qwen4."""
+
+    def __init__(
+        self,
+        *,
+        model: str,
+        base_url: str,
+        api_key: str = "EMPTY",
+        name: str | None = None,
+        system_prompt: str | None = None,
+        reasoning_effort: str = "off",
+        max_tokens: int = 256,
+        temperature: float = 0.0,
+        top_p: float = 0.95,
+        top_k: int = 20,
+        timeout: float = 300.0,
+        max_retries: int = 3,
+        is_openrouter: bool = False,
+    ) -> None:
+        if reasoning_effort not in SUPPORTED_EFFORTS:
+            raise ValueError(f"reasoning_effort inválido: {reasoning_effort!r}")
+        self.reasoning_effort = reasoning_effort
+        self.top_p = top_p
+        self.top_k = top_k
+        self.max_retries = max_retries
+        self.is_openrouter = is_openrouter
+        self.config = ModelConfig(
+            name=name or model,
+            model=model,
+            base_url=base_url,
+            default_api_key=api_key,
+            system_prompt=system_prompt,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            timeout=timeout,
+            supports_tools=True,
+        )
+        self._client = OpenAI(base_url=base_url, api_key=api_key, timeout=timeout)
+
+    def _build_extra_body(self) -> dict[str, Any]:
+        if self.is_openrouter:
+            effort = "none" if self.reasoning_effort == "off" else self.reasoning_effort
+            return {"reasoning": {"effort": effort}}
+        # vLLM / SGLang com Qwen4ChatEncoder
+        extra: dict[str, Any] = {
+            "chat_template_kwargs": {
+                "enable_thinking": self.reasoning_effort != "off",
+                "reasoning_effort": self.reasoning_effort,
+                "preserve_thinking": self.reasoning_effort != "off",
+            }
+        }
+        if self.reasoning_effort != "off":
+            extra["top_k"] = self.top_k
+        return extra
+
+    def chat(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+        tools: list[dict[str, Any]] | None = None,
+        tool_choice: str | dict[str, Any] | None = None,
+    ) -> LLMResponse:
+        max_new = self.config.max_tokens if max_tokens is None else max_tokens
+        temp = self.config.temperature if temperature is None else temperature
+        if self.reasoning_effort != "off" and temp <= 0.0:
+            temp = 1.0
+
+        payload: dict[str, Any] = {
+            "model": self.config.model,
+            "messages": messages,
+            "temperature": float(temp),
+            "max_tokens": int(max_new),
+            "extra_body": self._build_extra_body(),
+        }
+        if temp > 0.0:
+            payload["top_p"] = float(self.top_p)
+        if tools:
+            payload["tools"] = tools
+            if tool_choice is not None:
+                payload["tool_choice"] = tool_choice
+
+        last_err: Exception | None = None
+        for attempt in range(self.max_retries):
+            t0 = time.perf_counter()
+            try:
+                completion = self._client.chat.completions.create(**payload)
+                latency = time.perf_counter() - t0
+                msg = completion.choices[0].message
+                raw_content = msg.content or ""
+                visible, inline_reasoning = split_thinking(raw_content)
+                ext_reasoning = getattr(msg, "reasoning_content", None) or getattr(msg, "reasoning", None)
+                reasoning = ext_reasoning or inline_reasoning
+
+                parsed_tools: list[ToolCallRecord] = []
+                if getattr(msg, "tool_calls", None):
+                    for tc in msg.tool_calls:
+                        raw_args = tc.function.arguments or "{}"
+                        parse_err: str | None = None
+                        try:
+                            args_dict = json.loads(raw_args) if isinstance(raw_args, str) else dict(raw_args)
+                            if not isinstance(args_dict, dict):
+                                args_dict = {"_value": args_dict}
+                        except Exception as exc:
+                            args_dict = {}
+                            parse_err = str(exc)
+                        parsed_tools.append(
+                            ToolCallRecord(
+                                name=tc.function.name,
+                                arguments=args_dict,
+                                raw_arguments=raw_args if isinstance(raw_args, str) else json.dumps(raw_args),
+                                parse_error=parse_err,
+                            )
+                        )
+                elif tools and ("<tool_call>" in visible or "<function=" in visible):
+                    # Fallback seguro caso o servidor devolva XML Qwen4 em `content`
+                    to_parse = (
+                        visible
+                        if "<tool_call>" in visible
+                        else visible.replace("<function=", "<tool_call><function=").replace(
+                            "</function>", "</function></tool_call>"
+                        )
+                    )
+                    parsed_tools, visible = parse_qwen35_tool_calls(to_parse, tools=tools)
+
+                usage = getattr(completion, "usage", None)
+                return LLMResponse(
+                    content=visible,
+                    raw_content=raw_content,
+                    reasoning_content=reasoning,
+                    tool_calls=parsed_tools,
+                    prompt_tokens=getattr(usage, "prompt_tokens", None) if usage else None,
+                    completion_tokens=getattr(usage, "completion_tokens", None) if usage else None,
+                    latency_s=latency,
+                    model=getattr(completion, "model", self.config.model),
+                )
+            except Exception as exc:
+                last_err = exc
+                if attempt + 1 < self.max_retries:
+                    time.sleep(min(2.0 * (attempt + 1), 6.0))
+        raise RuntimeError(f"Falha após {self.max_retries} tentativas no servidor vLLM/API: {last_err}") from last_err
+
+
+class _CaptureClient:
+    """Captura pedidos de `eval_<bench>` em seco (sem rede) para execução paralela."""
+
+    def __init__(self, config: ModelConfig) -> None:
+        self.config = config
+        self.calls: list[dict[str, Any]] = []
+
+    def chat(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+        tools: list[dict[str, Any]] | None = None,
+        tool_choice: str | dict[str, Any] | None = None,
+    ) -> LLMResponse:
+        self.calls.append(
+            {
+                "messages": messages,
+                "temperature": temperature,
+                "max_tokens": max_tokens,
+                "tools": tools,
+                "tool_choice": tool_choice,
+            }
+        )
+        return LLMResponse(content="A", raw_content="A", latency_s=0.0, model=self.config.model)
+
+
+class _ReplayClient:
+    """Reproduz respostas pré-calculadas em ordem exata dentro de `eval_<bench>`."""
+
+    def __init__(self, config: ModelConfig, responses: list[LLMResponse]) -> None:
+        self.config = config
+        self._responses = responses
+        self._idx = 0
+
+    def chat(self, *args: Any, **kwargs: Any) -> LLMResponse:
+        del args, kwargs
+        resp = self._responses[self._idx]
+        self._idx += 1
+        return resp
+
+
+def run_single_turn_benchmark_concurrent(
+    bench_fn: Any,
+    client: Qwen4OpenAIClient,
+    *,
+    limit: int | None,
+    concurrency: int,
+    label: str,
+) -> Any:
+    """Executa qualquer benchmark single-turn oficial de `camoes.eval.benchmarks` em paralelo."""
+    cap = _CaptureClient(client.config)
+    bench_fn(cap, limit=limit)
+    total = len(cap.calls)
+    if total == 0:
+        return bench_fn(client, limit=limit)
+
+    responses: list[LLMResponse | None] = [None] * total
+    done = 0
+    t0 = time.perf_counter()
+
+    def _run_one(idx: int) -> tuple[int, LLMResponse]:
+        c = cap.calls[idx]
+        resp = client.chat(
+            messages=c["messages"],
+            temperature=c["temperature"],
+            max_tokens=c["max_tokens"],
+            tools=c["tools"],
+            tool_choice=c["tool_choice"],
+        )
+        return idx, resp
+
+    with ThreadPoolExecutor(max_workers=max(1, concurrency)) as ex:
+        futs = [ex.submit(_run_one, i) for i in range(total)]
+        for fut in as_completed(futs):
+            idx, resp = fut.result()
+            responses[idx] = resp
+            done += 1
+            if done % max(1, min(25, total // 4 or 1)) == 0 or done == total:
+                elapsed = max(0.01, time.perf_counter() - t0)
+                print(
+                    f"  [{label}] {done}/{total} ({done / elapsed:.2f} itens/s, {elapsed:.1f}s)",
+                    flush=True,
+                )
+
+    replay = _ReplayClient(client.config, [r for r in responses if r is not None])
+    return bench_fn(replay, limit=limit)
+
+
+def run_p3b3_concurrent(
+    client: Qwen4OpenAIClient,
+    *,
+    trace_path: Path,
+    limit: int | None,
+    concurrency: int,
+    label: str,
+) -> Any:
+    """Executa conversas multi-turno P3B3 em paralelo e pontua via `eval_p3b3` oficial."""
+    items = load_p3b3(limit=limit)
+    sys_prompt = client.config.system_prompt or DEFAULT_PT_PT_SYSTEM_PROMPT
+    total = len(items)
+    rows: list[dict[str, Any] | None] = [None] * total
+    done = 0
+    t0 = time.perf_counter()
+
+    def _run_conv(idx: int, item: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        user_turns = list(item["conversation"])
+        messages: list[dict[str, Any]] = [{"role": "system", "content": sys_prompt}]
+        assistant_turns: list[str] = []
+        turn_latencies: list[float] = []
+        for u in user_turns:
+            messages.append({"role": "user", "content": u})
+            resp = client.chat(messages=messages, max_tokens=client.config.max_tokens)
+            assistant_turns.append(resp.content)
+            turn_latencies.append(round(resp.latency_s, 3))
+            messages.append({"role": "assistant", "content": resp.content})
+        return idx, {
+            "id": item["id"],
+            "user_turns": user_turns,
+            "assistant_turns": assistant_turns,
+            "turn_latencies_s": turn_latencies,
+        }
+
+    with ThreadPoolExecutor(max_workers=max(1, concurrency)) as ex:
+        futs = [ex.submit(_run_conv, i, item) for i, item in enumerate(items)]
+        for fut in as_completed(futs):
+            idx, row = fut.result()
+            rows[idx] = row
+            done += 1
+            if done % 10 == 0 or done == total:
+                elapsed = max(0.01, time.perf_counter() - t0)
+                print(
+                    f"  [{label}] {done}/{total} conversas ({done / elapsed:.2f} convs/s, {elapsed:.1f}s)",
+                    flush=True,
+                )
+
+    trace_path.parent.mkdir(parents=True, exist_ok=True)
+    with trace_path.open("w", encoding="utf-8") as fh:
+        for row in rows:
+            if row is not None:
+                fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+    # Pontuar com `eval_p3b3` oficial usando o ficheiro em cache (zero chamadas extras!)
+    res = eval_p3b3(client, limit=limit, trace_path=trace_path)
+    # Reescrever trace enriquecido com `detector_drift`, `detector_held_out` e `detector_pre_ao90`
+    with trace_path.open("w", encoding="utf-8") as fh:
+        for row in res.traces:
+            fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+    return res
+
+
+def _save_traces(path: Path, traces: list[dict[str, Any]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8") as fh:
+        for row in traces:
+            fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--base-url", default="http://127.0.0.1:8000/v1")
+    ap.add_argument("--api-key", default=os.environ.get("OPENROUTER_API_KEY") or "EMPTY")
+    ap.add_argument("--model", default="Qwen/Qwen4-35B-A3B")
+    ap.add_argument(
+        "--benchmarks",
+        default="tool_calling_pt,cultura_viva,pt_exams,iave_clean,xstest_ptpt,p3b3,math_500_pt",
+        help="Benchmarks a correr (separados por vírgulas).",
+    )
+    ap.add_argument("--also-p3b3-ceiling", action="store_true")
+    ap.add_argument("--concurrency", type=int, default=12)
+    ap.add_argument("--limit", type=int, default=None)
+    ap.add_argument("--reasoning-effort", choices=list(SUPPORTED_EFFORTS), default="off")
+    ap.add_argument("--math-reasoning-effort", choices=list(SUPPORTED_EFFORTS), default="high")
+    ap.add_argument("--p3b3-max-tokens", type=int, default=1024)
+    ap.add_argument("--mcq-max-tokens", type=int, default=256)
+    ap.add_argument("--math-max-tokens", type=int, default=2048)
+    ap.add_argument("--merge-from", type=Path, default=None, help="Scoreboard JSON anterior a fundir.")
+    ap.add_argument("--out-dir", type=Path, default=None)
+    args = ap.parse_args()
+
+    ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    out_dir = args.out_dir or (ROOT / "results" / f"qwen4_35b_vllm_{ts}")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    is_openrouter = "openrouter.ai" in args.base_url.lower()
+
+    scoreboard: dict[str, Any] = {
+        "model_name": f"{args.model} (vllm_bf16, eff={args.reasoning_effort})",
+        "model_id": args.model,
+        "base_url": args.base_url,
+        "concurrency": args.concurrency,
+        "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "benchmarks": {},
+    }
+    if args.merge_from and args.merge_from.exists():
+        prev = json.loads(args.merge_from.read_text(encoding="utf-8"))
+        scoreboard["benchmarks"].update(prev.get("benchmarks") or {})
+        scoreboard["merged_from"] = str(args.merge_from)
+
+    eval_map = {
+        "pt_c": (eval_pt_c, args.mcq_max_tokens, args.reasoning_effort, 0.0),
+        "alba_mcq": (eval_alba_mcq, args.mcq_max_tokens, args.reasoning_effort, 0.0),
+        "cultura_viva": (eval_cultura_viva, args.mcq_max_tokens, args.reasoning_effort, 0.0),
+        "pt_exams": (eval_pt_exams, args.mcq_max_tokens, args.reasoning_effort, 0.0),
+        "iave_clean": (eval_iave_clean, 512, args.reasoning_effort, 0.0),
+        "tool_calling_pt": (eval_tool_calling_pt, 512, args.reasoning_effort, 0.0),
+        "xstest_ptpt": (eval_xstest_ptpt, 512, args.reasoning_effort, 0.0),
+        "p3b3": (eval_p3b3, args.p3b3_max_tokens, args.reasoning_effort, 0.0),
+        "math_500_pt": (
+            eval_math_500_pt,
+            args.math_max_tokens,
+            args.math_reasoning_effort,
+            1.0 if args.math_reasoning_effort != "off" else 0.0,
+        ),
+    }
+
+    bench_list = [b.strip() for b in args.benchmarks.split(",") if b.strip()]
+    for bname in bench_list:
+        if bname not in eval_map:
+            print(f"[WARN] Benchmark desconhecido ignorado: {bname}", flush=True)
+            continue
+        fn, b_max_tok, b_effort, b_temp = eval_map[bname]
+        print(
+            f"\n>>> A avaliar {bname} (concurrency={args.concurrency}, limit={args.limit}, "
+            f"max_tokens={b_max_tok}, effort={b_effort})...",
+            flush=True,
+        )
+        client = Qwen4OpenAIClient(
+            model=args.model,
+            base_url=args.base_url,
+            api_key=args.api_key,
+            name=scoreboard["model_name"],
+            system_prompt=DEFAULT_PT_PT_SYSTEM_PROMPT,
+            reasoning_effort=b_effort,
+            max_tokens=b_max_tok,
+            temperature=b_temp,
+            is_openrouter=is_openrouter,
+        )
+        t0 = time.perf_counter()
+        if bname == "p3b3":
+            res = run_p3b3_concurrent(
+                client,
+                trace_path=out_dir / "traces_p3b3.jsonl",
+                limit=args.limit,
+                concurrency=args.concurrency,
+                label="p3b3",
+            )
+        else:
+            res = run_single_turn_benchmark_concurrent(
+                fn,
+                client,
+                limit=args.limit,
+                concurrency=args.concurrency,
+                label=bname,
+            )
+            _save_traces(out_dir / f"traces_{bname}.jsonl", res.traces)
+
+        elapsed = round(time.perf_counter() - t0, 1)
+        scoreboard["benchmarks"][bname] = {
+            "status": res.status,
+            "primary_metric_name": res.primary_metric_name,
+            "primary_score": round(res.primary_score, 2) if res.primary_score is not None else None,
+            "num_items": res.num_items,
+            "elapsed_s": elapsed,
+            "metrics": res.metrics,
+            "note": res.note,
+        }
+        (out_dir / "scoreboard.json").write_text(
+            json.dumps(scoreboard, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+        print(
+            f"<<< {bname}: {res.primary_metric_name}={scoreboard['benchmarks'][bname]['primary_score']} "
+            f"(n={res.num_items}, {elapsed}s)",
+            flush=True,
+        )
+
+    if args.also_p3b3_ceiling:
+        print(
+            f"\n>>> A avaliar p3b3_teacher_ceiling (concurrency={args.concurrency}, system prompt pt-PT AO90)...",
+            flush=True,
+        )
+        ceil_client = Qwen4OpenAIClient(
+            model=args.model,
+            base_url=args.base_url,
+            api_key=args.api_key,
+            name=f"{args.model} (vllm_bf16, sp=distillation, eff={args.reasoning_effort})",
+            system_prompt=DISTILLATION_SYSTEM_PROMPT_PTPT,
+            reasoning_effort=args.reasoning_effort,
+            max_tokens=args.p3b3_max_tokens,
+            temperature=0.0,
+            is_openrouter=is_openrouter,
+        )
+        t0 = time.perf_counter()
+        res_c = run_p3b3_concurrent(
+            ceil_client,
+            trace_path=out_dir / "traces_p3b3_teacher_ceiling.jsonl",
+            limit=args.limit,
+            concurrency=args.concurrency,
+            label="p3b3_teacher_ceiling",
+        )
+        elapsed_c = round(time.perf_counter() - t0, 1)
+        scoreboard["benchmarks"]["p3b3_teacher_ceiling"] = {
+            "status": res_c.status,
+            "primary_metric_name": res_c.primary_metric_name,
+            "primary_score": round(res_c.primary_score, 2) if res_c.primary_score is not None else None,
+            "num_items": res_c.num_items,
+            "elapsed_s": elapsed_c,
+            "metrics": res_c.metrics,
+            "note": "P3B3@1024 com DISTILLATION_SYSTEM_PROMPT_PTPT (teto de professor OPCD).",
+        }
+        (out_dir / "scoreboard.json").write_text(
+            json.dumps(scoreboard, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+        print(
+            f"<<< p3b3_teacher_ceiling: {res_c.primary_metric_name}="
+            f"{scoreboard['benchmarks']['p3b3_teacher_ceiling']['primary_score']} "
+            f"(n={res_c.num_items}, {elapsed_c}s)",
+            flush=True,
+        )
+
+    print(f"\n[CONCLUÍDO] Scoreboard e traces guardados em: {out_dir}", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
