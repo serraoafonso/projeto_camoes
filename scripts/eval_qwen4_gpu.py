@@ -398,6 +398,7 @@ class Qwen4LocalClient:
             "do_sample": eff_temp > 0.0,
             "eos_token_id": eos_ids,
             "pad_token_id": pad_id,
+            "use_cache": True,
         }
         if eff_temp > 0.0:
             gen_kwargs["temperature"] = eff_temp
@@ -570,8 +571,15 @@ def run_lora_smoke_test(model: Any, tokenizer: Any, *, seq_len: int = 512) -> di
             flush=True,
         )
 
-        # Limpar adaptador temporário da memória
+        # Limpar adaptador temporário da memória e restaurar modo inferência com KV-cache
         peft_model.zero_grad(set_to_none=True)
+        if hasattr(peft_model, "unload"):
+            peft_model.unload()
+        if hasattr(model, "gradient_checkpointing_disable"):
+            model.gradient_checkpointing_disable()
+        if hasattr(model, "config") and hasattr(model.config, "use_cache"):
+            model.config.use_cache = True
+        model.eval()
         del peft_model, out, input_ids, labels
         gc.collect()
         if torch.cuda.is_available():
@@ -627,6 +635,11 @@ def main() -> int:
     ap.add_argument("--p3b3-max-tokens", type=int, default=1024)
     ap.add_argument("--mcq-max-tokens", type=int, default=256)
     ap.add_argument("--math-max-tokens", type=int, default=1536)
+    ap.add_argument(
+        "--also-p3b3-ceiling",
+        action="store_true",
+        help="Após o baseline principal, correr P3B3@1024 com system prompt pt-PT AO90 (teto OPCD) sem recarregar pesos.",
+    )
     ap.add_argument("--lora-smoke-test", action="store_true", help="Correr 1 passo forward+backward LoRA BF16.")
     ap.add_argument("--skip-eval", action="store_true", help="Não correr benchmarks (útil só com --lora-smoke-test).")
     ap.add_argument("--out-dir", type=Path, default=None)
@@ -726,6 +739,40 @@ def main() -> int:
             print(
                 f"<<< {bname}: {res.primary_metric_name}={scoreboard['benchmarks'][bname]['primary_score']} "
                 f"(n={res.num_items}, {elapsed}s)",
+                flush=True,
+            )
+
+        if args.also_p3b3_ceiling:
+            print("\n>>> A avaliar p3b3_teacher_ceiling (system prompt pt-PT AO90, mesma instância em GPU)...", flush=True)
+            ceil_client = Qwen4LocalClient(
+                model,
+                tokenizer,
+                name=f"{args.model} ({eff_mode}, sp=distillation, eff={args.reasoning_effort})",
+                reasoning_effort=args.reasoning_effort,
+                preserve_thinking=args.reasoning_effort != "off",
+                system_prompt=DISTILLATION_SYSTEM_PROMPT_PTPT,
+                max_tokens=args.p3b3_max_tokens,
+                temperature=0.0,
+            )
+            t0 = time.perf_counter()
+            res_c = eval_p3b3(ceil_client, limit=args.limit)
+            elapsed_c = round(time.perf_counter() - t0, 1)
+            _save_traces(out_dir / "traces_p3b3_teacher_ceiling.jsonl", res_c.traces)
+            scoreboard["benchmarks"]["p3b3_teacher_ceiling"] = {
+                "status": res_c.status,
+                "primary_metric_name": res_c.primary_metric_name,
+                "primary_score": round(res_c.primary_score, 2) if res_c.primary_score is not None else None,
+                "num_items": res_c.num_items,
+                "elapsed_s": elapsed_c,
+                "metrics": res_c.metrics,
+                "note": "P3B3@1024 com DISTILLATION_SYSTEM_PROMPT_PTPT (teto de professor OPCD).",
+            }
+            (out_dir / "scoreboard.json").write_text(
+                json.dumps(scoreboard, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+            )
+            print(
+                f"<<< p3b3_teacher_ceiling: {res_c.primary_metric_name}={scoreboard['benchmarks']['p3b3_teacher_ceiling']['primary_score']} "
+                f"(n={res_c.num_items}, {elapsed_c}s)",
                 flush=True,
             )
 
