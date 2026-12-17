@@ -420,7 +420,9 @@ def main() -> int:
     )
     ap.add_argument("--also-p3b3-ceiling", action="store_true")
     ap.add_argument("--concurrency", type=int, default=12)
-    ap.add_argument("--limit", type=int, default=None)
+    ap.add_argument("--limit", type=int, default=None, help="Limite global (sobrepõe limites específicos).")
+    ap.add_argument("--mcq-limit", type=int, default=None, help="Limite para cultura_viva/pt_exams (ex.: 240 para paridade 9B).")
+    ap.add_argument("--math-limit", type=int, default=None, help="Limite para math_500_pt (ex.: 30 para paridade 9B).")
     ap.add_argument("--reasoning-effort", choices=list(SUPPORTED_EFFORTS), default="off")
     ap.add_argument("--math-reasoning-effort", choices=list(SUPPORTED_EFFORTS), default="high")
     ap.add_argument("--p3b3-max-tokens", type=int, default=1024)
@@ -471,8 +473,14 @@ def main() -> int:
             print(f"[WARN] Benchmark desconhecido ignorado: {bname}", flush=True)
             continue
         fn, b_max_tok, b_effort, b_temp = eval_map[bname]
+        b_limit = args.limit
+        if b_limit is None:
+            if bname in {"cultura_viva", "pt_exams"} and args.mcq_limit is not None:
+                b_limit = args.mcq_limit
+            elif bname == "math_500_pt" and args.math_limit is not None:
+                b_limit = args.math_limit
         print(
-            f"\n>>> A avaliar {bname} (concurrency={args.concurrency}, limit={args.limit}, "
+            f"\n>>> A avaliar {bname} (concurrency={args.concurrency}, limit={b_limit}, "
             f"max_tokens={b_max_tok}, effort={b_effort})...",
             flush=True,
         )
@@ -492,7 +500,7 @@ def main() -> int:
             res = run_p3b3_concurrent(
                 client,
                 trace_path=out_dir / "traces_p3b3.jsonl",
-                limit=args.limit,
+                limit=b_limit,
                 concurrency=args.concurrency,
                 label="p3b3",
             )
@@ -500,7 +508,7 @@ def main() -> int:
             res = run_single_turn_benchmark_concurrent(
                 fn,
                 client,
-                limit=args.limit,
+                limit=b_limit,
                 concurrency=args.concurrency,
                 label=bname,
             )

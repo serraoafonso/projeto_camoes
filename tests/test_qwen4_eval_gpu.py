@@ -152,3 +152,4 @@ def test_eval_qwen4_vllm_command_and_capture_replay() -> None:
         _fake_bench, _MockClient(), limit=6, concurrency=3, label="mock"
     )
     assert res == [f"resp:{i}" for i in range(6)]
+    assert callable(mod.run_p3b3_concurrent)
