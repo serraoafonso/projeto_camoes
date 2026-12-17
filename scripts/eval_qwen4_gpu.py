@@ -153,9 +153,10 @@ def recommend_load_mode(vram_gb: float, host_ram_gb: float, gpu_count: int = 1) 
 def build_qwen4_ple_cpu_device_map(num_layers: int = 40) -> dict[str, int | str]:
     """Constrói `device_map` explícito para BF16 numa única GPU de 80 GB.
 
-    Coloca a tabela PLE/Engram (~38 GiB em `layers.1.ple`), a torre de visão (`model.visual`) e
-    a cabeça `mtp` em CPU RAM, mantendo todo o tronco de linguagem (`layers.0..39` exceto PLE,
-    `embed_tokens`, `hyper_connection_mixer`, `norm` e `lm_head`) na GPU `0`.
+    Coloca a tabela lookup PLE/Engram (~38,15 GiB em `layers.1.ple.ple_embedding.ngram_embedding`),
+    a torre de visão (`model.visual`) e a cabeça `mtp` em CPU RAM, mantendo todas as projeções
+    lineares de `layers.1.ple` e todo o tronco de linguagem (`layers.0..39`, `embed_tokens`,
+    `hyper_connection_mixer`, `norm`, `lm_head`) na GPU `0`.
     """
     dmap: dict[str, int | str] = {
         "model.visual": "cpu",
@@ -168,8 +169,17 @@ def build_qwen4_ple_cpu_device_map(num_layers: int = 40) -> dict[str, int | str]
     for i in range(num_layers):
         prefix = f"model.language_model.layers.{i}"
         if i == 1:
-            # Na camada 1, separar explicitamente o bloco PLE (CPU) dos restantes submódulos (GPU)
-            dmap[f"{prefix}.ple"] = "cpu"
+            # Na camada 1, só a tabela 38 GiB `ngram_embedding` fica na CPU; tudo o resto na GPU 0
+            dmap[f"{prefix}.ple.ple_embedding.ngram_embedding"] = "cpu"
+            dmap[f"{prefix}.ple.ple_embedding.layer_multipliers"] = 0
+            dmap[f"{prefix}.ple.ple_embedding.ngram_heads_vocab_sizes"] = 0
+            dmap[f"{prefix}.ple.ple_embedding.ngram_heads_offsets"] = 0
+            dmap[f"{prefix}.ple.key_proj"] = 0
+            dmap[f"{prefix}.ple.value_proj"] = 0
+            dmap[f"{prefix}.ple.norm_key"] = 0
+            dmap[f"{prefix}.ple.norm_query"] = 0
+            dmap[f"{prefix}.ple.norm_conv"] = 0
+            dmap[f"{prefix}.ple.conv1d"] = 0
             dmap[f"{prefix}.attn_hyper_connection"] = 0
             dmap[f"{prefix}.mlp_hyper_connection"] = 0
             dmap[f"{prefix}.linear_attn"] = 0
@@ -177,6 +187,29 @@ def build_qwen4_ple_cpu_device_map(num_layers: int = 40) -> dict[str, int | str]
         else:
             dmap[prefix] = 0
     return dmap
+
+
+def pin_qwen4_ple_to_cpu(model: Any) -> bool:
+    """Remove o hook de *onload* do Accelerate da tabela `ngram_embedding` (~38,15 GiB).
+
+    Sem isto, o Accelerate tenta copiar os 38,15 GiB inteiros para a GPU em cada forward (OOM em 80 GB).
+    O próprio `modeling_qwen4_moe.py` já suporta executar o lookup esparso (16 linhas/token)
+    diretamente na CPU quando `ngram_embedding.weight.device == cpu` e devolve o resultado para a GPU.
+    """
+    from accelerate.hooks import remove_hook_from_module
+
+    try:
+        ngram_mod = model.model.language_model.layers[1].ple.ple_embedding.ngram_embedding
+    except Exception:
+        return False
+
+    remove_hook_from_module(ngram_mod, recurse=True)
+    # Garantir que os pesos ficaram congelados em CPU (sem gradiente e sem nunca ir para VRAM)
+    for p in ngram_mod.parameters():
+        p.requires_grad_(False)
+    dev = getattr(getattr(ngram_mod, "weight", None), "device", None)
+    print(f"[OK] Tabela PLE `ngram_embedding` fixada em CPU (device={dev}, hook removido).", flush=True)
+    return dev is not None and dev.type == "cpu"
 
 
 def load_qwen4_model_and_tokenizer(
@@ -221,10 +254,10 @@ def load_qwen4_model_and_tokenizer(
         load_kwargs["cache_dir"] = cache_dir
 
     if eff_mode == "bf16_auto":
-        load_kwargs["torch_dtype"] = torch.bfloat16
+        load_kwargs["dtype"] = torch.bfloat16
         load_kwargs["device_map"] = "auto"
     elif eff_mode == "bf16_ple_cpu":
-        load_kwargs["torch_dtype"] = torch.bfloat16
+        load_kwargs["dtype"] = torch.bfloat16
         load_kwargs["device_map"] = build_qwen4_ple_cpu_device_map(num_layers=num_layers)
     elif eff_mode == "4bit_auto":
         from transformers import BitsAndBytesConfig
@@ -260,6 +293,9 @@ def load_qwen4_model_and_tokenizer(
 
     if model is None:
         raise RuntimeError(f"Não foi possível carregar {model_id}: {last_err}")
+
+    if eff_mode == "bf16_ple_cpu":
+        pin_qwen4_ple_to_cpu(model)
 
     model.eval()
     if torch.cuda.is_available():

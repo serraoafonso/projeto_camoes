@@ -36,12 +36,14 @@ def test_build_qwen4_ple_cpu_device_map_splits_layer1_cleanly() -> None:
     dmap = mod.build_qwen4_ple_cpu_device_map(num_layers=40)
 
     # Tabela PLE (~38 GiB), visão e MTP na CPU
-    assert dmap["model.language_model.layers.1.ple"] == "cpu"
+    assert dmap["model.language_model.layers.1.ple.ple_embedding.ngram_embedding"] == "cpu"
     assert dmap["model.visual"] == "cpu"
     assert dmap["mtp"] == "cpu"
 
-    # Submódulos de atenção/MLP da camada 1 na GPU (não deixar layers.1 inteira na CPU)
+    # Projeções leves do PLE e atenção/MLP da camada 1 na GPU (não deixar layers.1 inteira na CPU)
     assert "model.language_model.layers.1" not in dmap
+    assert dmap["model.language_model.layers.1.ple.key_proj"] == 0
+    assert dmap["model.language_model.layers.1.ple.value_proj"] == 0
     assert dmap["model.language_model.layers.1.linear_attn"] == 0
     assert dmap["model.language_model.layers.1.mlp"] == 0
 
