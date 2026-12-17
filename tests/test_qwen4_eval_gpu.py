@@ -95,8 +95,9 @@ def test_colab_phase4_notebook_is_valid_nbformat() -> None:
     assert len(data["cells"]) >= 8
     full_src = "\n".join("".join(c.get("source", [])) for c in data["cells"])
     assert "scripts/eval_qwen4_gpu.py" in full_src
+    assert "scripts/eval_qwen4_vllm.py" in full_src
     assert "--lora-smoke-test" in full_src
-    assert "--system-prompt-mode distillation" in full_src
+    assert "--also-p3b3-ceiling" in full_src
 
 
 def test_qwen4_tool_call_fallback_handles_stripped_special_tags() -> None:
