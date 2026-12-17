@@ -1,0 +1,97 @@
+"""Testes unitários offline para o avaliador GPU / Colab do `Qwen/Qwen4-35B-A3B`."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _load_eval_qwen4_module():
+    spec = importlib.util.spec_from_file_location(
+        "eval_qwen4_gpu",
+        ROOT / "scripts" / "eval_qwen4_gpu.py",
+    )
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_recommend_load_mode_hardware_tiers() -> None:
+    mod = _load_eval_qwen4_module()
+    assert mod.recommend_load_mode(141.0, 200.0, 1) == "bf16_auto"
+    assert mod.recommend_load_mode(80.0, 160.0, 2) == "bf16_auto"
+    assert mod.recommend_load_mode(79.6, 83.5, 1) == "bf16_ple_cpu"  # Colab A100/H100 80GB High-RAM
+    assert mod.recommend_load_mode(40.0, 83.5, 1) == "4bit_auto"  # Colab A100 40GB
+    assert mod.recommend_load_mode(24.0, 50.0, 1) == "4bit_auto"  # Colab L4 24GB
+    assert mod.recommend_load_mode(80.0, 32.0, 1) == "4bit_auto"  # RAM insuficiente para PLE 38 GiB
+
+
+def test_build_qwen4_ple_cpu_device_map_splits_layer1_cleanly() -> None:
+    mod = _load_eval_qwen4_module()
+    dmap = mod.build_qwen4_ple_cpu_device_map(num_layers=40)
+
+    # Tabela PLE (~38 GiB), visão e MTP na CPU
+    assert dmap["model.language_model.layers.1.ple"] == "cpu"
+    assert dmap["model.visual"] == "cpu"
+    assert dmap["mtp"] == "cpu"
+
+    # Submódulos de atenção/MLP da camada 1 na GPU (não deixar layers.1 inteira na CPU)
+    assert "model.language_model.layers.1" not in dmap
+    assert dmap["model.language_model.layers.1.linear_attn"] == 0
+    assert dmap["model.language_model.layers.1.mlp"] == 0
+
+    # Restantes camadas e cabeça LM na GPU
+    assert dmap["model.language_model.layers.0"] == 0
+    assert dmap["model.language_model.layers.39"] == 0
+    assert dmap["model.language_model.embed_tokens"] == 0
+    assert dmap["lm_head"] == 0
+
+
+def test_qwen4_lora_target_regex_protects_visual_ple_indexer_and_router() -> None:
+    mod = _load_eval_qwen4_module()
+    rx = re.compile(mod.QWEN4_LORA_TARGET_MODULES_REGEX)
+
+    should_match = [
+        "model.language_model.layers.0.linear_attn.in_proj_qkv",
+        "model.language_model.layers.0.linear_attn.in_proj_z",
+        "model.language_model.layers.0.linear_attn.out_proj",
+        "model.language_model.layers.3.self_attn.q_proj",
+        "model.language_model.layers.3.self_attn.k_proj",
+        "model.language_model.layers.3.self_attn.v_proj",
+        "model.language_model.layers.3.self_attn.o_proj",
+        "model.language_model.layers.12.mlp.shared_expert.gate_proj",
+        "model.language_model.layers.12.mlp.shared_expert.up_proj",
+        "model.language_model.layers.12.mlp.shared_expert.down_proj",
+    ]
+    for name in should_match:
+        assert rx.match(name), f"Deveria fazer match: {name}"
+
+    must_not_match = [
+        "model.visual.blocks.0.attn.qkv",
+        "model.visual.blocks.0.attn.proj",
+        "model.language_model.layers.1.ple.ple_embedding.ngram_embedding.shard_0",
+        "model.language_model.layers.3.self_attn.indexer.index_qk_proj",
+        "model.language_model.layers.0.mlp.gate",
+        "model.language_model.layers.0.mlp.experts.gate_up_proj",
+        "model.language_model.layers.0.attn_hyper_connection.input_mix_weight_up",
+        "mtp.fc_hidden",
+        "lm_head",
+    ]
+    for name in must_not_match:
+        assert not rx.match(name), f"NÃO pode fazer match (risco de corromper arquitetura): {name}"
+
+
+def test_colab_phase4_notebook_is_valid_nbformat() -> None:
+    nb_path = ROOT / "notebooks" / "camoes_phase4_qwen4_colab.ipynb"
+    data = json.loads(nb_path.read_text(encoding="utf-8"))
+    assert data["nbformat"] == 4
+    assert len(data["cells"]) >= 8
+    full_src = "\n".join("".join(c.get("source", [])) for c in data["cells"])
+    assert "scripts/eval_qwen4_gpu.py" in full_src
+    assert "--lora-smoke-test" in full_src
+    assert "--system-prompt-mode distillation" in full_src

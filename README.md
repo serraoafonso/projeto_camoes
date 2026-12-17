@@ -133,7 +133,8 @@ camoes compare results/<run_a> results/<run_b>
 │   ├── PHASE4_RESEARCH_BRIEF.md  # Dossiê estratégico: OPCD (TRL GKDTrainer/Tinker), custos reais OpenRouter/H200 e Deucalion
 │   └── PHASE4_DATA_COLLECTION_REPORT.md # Relatório oficial da recolha (155 887 reg. / 19,57M pal.), pools v0 e auditoria anti-Goodhart
 ├── notebooks/
-│   └── camoes_colab_gpu.ipynb    # Notebook pronto para Google Colab GPU (L4/A100)
+│   ├── camoes_colab_gpu.ipynb         # Notebook Colab GPU linha 9B (`Qwen3.5-9B`)
+│   └── camoes_phase4_qwen4_colab.ipynb # Notebook Colab GPU Fase 4 (`Qwen4-35B-A3B`, PLE em CPU RAM, baseline + teto OPCD + LoRA smoke test)
 ├── release/                      # Model Cards e NOTICE Apache-2.0 (`v1.1/`, `v1.3/`)
 ├── scripts/                  # Construção de datasets, self-replay, treino SFT/DPO/GRPO, IAVE e revisão humana
 ├── src/camoes/
