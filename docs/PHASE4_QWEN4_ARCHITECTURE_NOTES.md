@@ -99,9 +99,26 @@ A inspeção de `model.safetensors.index.json` revelou exatamente os módulos tr
 
 ---
 
-## 4. Checklist Obrigatório Antes do 1.º Treino GPU
+## 4. Verificação Real em Hardware — Google Colab `A100-SXM4-80GB` High-RAM (2026-12-17)
 
-1. Confirmar `transformers` compatível com `qwen4_moe` e `tiktoken` instalado no ambiente GPU.
-2. Correr um *smoke test* local/GPU de 5 exemplos com `Qwen4ChatEncoder.render_tokens_and_labels(...)` nos 3 perfis de `reasoning_effort` (`off`, `low`, `high`) + 1 exemplo com `tools` para confirmar que `labels != -100` cobre **apenas** a resposta do assistente e o `<|im_end|>` final.
-3. Validar `adapter OFF` (Base `Qwen/Qwen4-35B-A3B`) no placar alargado da Fase 4 (`pt_c`, `alba_mcq`, `cultura_viva`, `p3b3`, `pt_exams`, `math_500_pt`, `tool_calling_pt`, `bfcl-pt-pt`, `exames-nacionais-ptpt`, `xstest_ptpt`) **antes** de treinar qualquer checkpoint — Regra 1 e Regra 2.
+Validado diretamente numa sessão real do Google Colab Pro (`NVIDIA A100-SXM4-80GB`, `79,25 GiB` VRAM, `167,05 GiB` CPU RAM, `235,6 GiB` disco, `PyTorch 2.14.1+cu130`, `transformers 5.27.1`):
+
+1. **Dependências obrigatórias descobertas em tempo real:** além de `transformers >= 5.26` e `tiktoken`, o tokenizer dinâmico exige **`xgrammar`** (`pip install xgrammar`) e os kernels rápidos de atenção linear exigem **`flash-linear-attention`** (`0.6.1`). Para downloads rápidos dos 33 shards, usar `HF_XET_HIGH_PERFORMANCE=1`.
+2. **Descoberta crítica sobre o *offload* da tabela PLE (`38,15 GiB`):** mapear `layers.1.ple.ple_embedding.ngram_embedding` para `"cpu"` via `device_map` não chega — o `AlignDevicesHook` do `Accelerate` tenta copiar os `38,15 GiB` inteiros para a VRAM em cada *forward* (causando OOM em 80 GB). A solução limpa e nativa (`pin_qwen4_ple_to_cpu()` em [eval_qwen4_gpu.py](file:///Users/afonso/prog/projetos/projeto_camoes_prototipo_beta/scripts/eval_qwen4_gpu.py)) remove o hook do `Accelerate` apenas da `ngram_embedding`, deixando o próprio `modeling_qwen4_moe.py` executar o lookup esparso (16 linhas/token) diretamente na CPU.
+3. **Medições reais de memória e 1 passo de treino LoRA BF16 (`lora_smoke_report.json`):**
+   - Modelo carregado em **BF16 puro (`bf16_ple_cpu`)**: **`65,26 GiB` VRAM alocada** (`14,0 GiB` livres) + `~38 GiB` na CPU RAM (`130 GiB` livres!).
+   - **1 passo real `forward + backward` LoRA BF16** (`r=16, alpha=32`, `seq_len=512`, `gradient_checkpointing`, `19 169 280` parâmetros treináveis = `0,0342%`, `visual=False`, `ple=False`, `router=False`): **PASSOU sem OOM com pico de `67,35 GiB` VRAM (`11,9 GiB` livres!)** e `loss = 0,0251`.
+4. **Primeiros resultados *zero-shot* BF16 do `Qwen/Qwen4-35B-A3B` Base (Colab A100 80 GB):**
+   - **`pt_c` (`70/70`):** **`90,00%`** (`63/70`, `0` inválidas) — **`+10,00 pp` acima do `AMALIA-9B-0626-DPO` (`80,00%`)** e `+18,57 pp` acima do `Qwen3.5-9B Base` (`71,43%`).
+   - **`alba_mcq` (`240/240`):** **`79,17%`** (`190/240`) — **`+16,25 pp` acima do `AMALIA-9B` (`62,92%`)** e `+4,59 pp` acima do nosso recorde 9B `CAMÕES-v1.4` (`74,58%`)! Destaques por categoria: *Lexicologia* `96,67%`, *Semântica cultural* `93,33%`, *Sintaxe* `86,67%`, *Análise de discurso* `83,33%`, *Variedade linguística* `73,33%`, *Jogos de palavras* `70,00%`, *Morfologia* `66,67%`, *Fonética/Fonologia* `63,33%`.
+   - **`tool_calling_pt` (`20/20`):** **`100,00%`** (`20/20` exatos em seleção, argumentos e recusas, `100%` pt-PT). *(Nota: durante a corrida detetámos e corrigimos em `eval_qwen4_gpu.py` que `<tool_call>`/`</tool_call>` são tokens especiais removidos por `skip_special_tokens=True`.)*
+5. **Nota de velocidade de inferência:** em PyTorch *eager* `batch=1` com lookup PLE na CPU por token, a geração longa roda a `~4,7 tok/s` (`16%` util. GPU). Para avaliações longas (`p3b3@1024`, `math_500_pt`) e geração dos `24k` SFT, usar **`vLLM` / `SGLang` ou OpenRouter** (`$0,02/$0,15` por 1M tokens) e reservar a `A100 80 GB` do Colab exclusivamente para o **treino BF16 LoRA**!
+
+---
+
+## 5. Checklist Obrigatório Antes do 1.º Treino GPU
+
+1. ~~Confirmar `transformers` compatível com `qwen4_moe`, `tiktoken`, `xgrammar` e 1 passo LoRA BF16 no Colab A100 80 GB.~~ **Concluído em 2026-12-17 (`pico 67,35 GiB VRAM`).**
+2. Correr um *smoke test* com `Qwen4ChatEncoder.render_tokens_and_labels(...)` nos 3 perfis de `reasoning_effort` (`off`, `low`, `high`) + 1 exemplo com `tools` para confirmar que `labels != -100` cobre **apenas** a resposta do assistente e o `<|im_end|>` final.
+3. Completar o baseline *zero-shot* restante (`cultura_viva`, `pt_exams`, `p3b3@1024`, `p3b3_teacher_ceiling`, `xstest_ptpt`, `math_500_pt`, `saudade-pt`, `IFEval-mt-pt`, `CARAVELA`) via `vLLM` ou OpenRouter (`< €1`).
 4. Gerar respostas *on-policy* do próprio `Qwen/Qwen4-35B-A3B` sobre `data/phase4/prompt_pool_v0/pilot_2k.jsonl` (com o *system prompt* de destilação de contexto e verificação automática `0` pt-BR + `0` pré-AO90 + leitura manual de 50 amostras) antes de escalar para `sft_pool_24k.jsonl`.

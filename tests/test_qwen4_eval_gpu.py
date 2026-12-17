@@ -97,3 +97,21 @@ def test_colab_phase4_notebook_is_valid_nbformat() -> None:
     assert "scripts/eval_qwen4_gpu.py" in full_src
     assert "--lora-smoke-test" in full_src
     assert "--system-prompt-mode distillation" in full_src
+
+
+def test_qwen4_tool_call_fallback_handles_stripped_special_tags() -> None:
+    mod = _load_eval_qwen4_module()
+    raw_without_tags = (
+        "<function=obter_meteorologia>\n"
+        "<parameter=cidade>\nCoimbra\n</parameter>\n"
+        "<parameter=unidade>\ncelsius\n</parameter>\n"
+        "</function><|im_end|>"
+    )
+    wrapped = raw_without_tags.replace("<|im_end|>", "").replace(
+        "<function=", "<tool_call><function="
+    ).replace("</function>", "</function></tool_call>")
+    tcs, vis = mod.parse_qwen35_tool_calls(wrapped, tools=[])
+    assert len(tcs) == 1
+    assert tcs[0].name == "obter_meteorologia"
+    assert tcs[0].arguments == {"cidade": "Coimbra", "unidade": "celsius"}
+    assert vis == ""

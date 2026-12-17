@@ -446,10 +446,22 @@ class Qwen4LocalClient:
                 parse_fn = None
 
         if not callable(parse_fn):
-            clean_text = self.tokenizer.decode(gen_ids, skip_special_tokens=True)
-            visible, reasoning = split_thinking(clean_text)
-            if tools and "<tool_call>" in visible:
-                parsed_tools, visible = parse_qwen35_tool_calls(visible, tools=tools)
+            # Em Qwen4, `<tool_call>` e `</tool_call>` são tokens especiais: extrair de `raw_text`
+            # antes de fazer `skip_special_tokens=True`, caso contrário as tags desaparecem!
+            raw_no_eos = raw_text.replace("<|im_end|>", "").replace("<|endoftext|>", "")
+            vis_from_raw, reasoning = split_thinking(raw_no_eos)
+            if tools and ("<tool_call>" in vis_from_raw or "<function=" in vis_from_raw):
+                to_parse = (
+                    vis_from_raw
+                    if "<tool_call>" in vis_from_raw
+                    else vis_from_raw.replace("<function=", "<tool_call><function=").replace(
+                        "</function>", "</function></tool_call>"
+                    )
+                )
+                parsed_tools, visible = parse_qwen35_tool_calls(to_parse, tools=tools)
+            else:
+                clean_text = self.tokenizer.decode(gen_ids, skip_special_tokens=True)
+                visible, reasoning = split_thinking(clean_text)
 
         return LLMResponse(
             content=visible,
