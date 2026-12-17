@@ -26,7 +26,7 @@ Os scripts dos Ciclos Piloto 1–3 (`build_phase1_datasets.py`, `build_v02_pilot
 
 1. **`amalia-llm/amalia-Nemotron-SFT-Math-v3`** — continha linhas com licença `cc-by-sa-4.0` (ShareAlike). **Substituído por** `open-r1/OpenR1-Math-220k` (`apache-2.0` explícito).
 2. **`amalia-llm/smoltalk2_everyday_conv_pt`** — gerado com Gemma 3 (sujeito aos Termos de Utilização Gemma da Google). **Substituído por** diálogos `MultiTurn` de `amalia-llm/PT-Culture_Data` (`apache-2.0`) + diálogos quotidianos gerados localmente pelo próprio `Qwen/Qwen3.5-9B` (`apache-2.0`).
-3. **`amalia-llm/ptpt-linguistics-if`** — não possui metadados de licença no Hugging Face Hub à data desta auditoria. **Excluído por omissão** na `v1.0`; só poderá entrar mediante *opt-in* explícito (`--include-linguistics-if`) caso a equipa do AMALIA confirme `Apache-2.0` ou `CC-BY-4.0`.
+3. **`amalia-llm/ptpt-linguistics-if`** — à data da auditoria da `v1.0` não tinha metadados de licença no Hugging Face Hub e foi **excluído por omissão** em todas as releases `v1.0`–`v1.4` (que continuam a não o conter). **Atualização 2026-12-14 — licença resolvida:** a equipa do AMALIA confirmou por escrito que o dataset é **`Apache-2.0`** e que a ausência do campo no cartão foi uma falha do lado deles; o cartão do Hub passou a declarar `license:apache-2.0` (ver §5). Pode agora entrar legalmente (opt-in `--include-linguistics-if` na linha 9B; tier `A` na Fase 4), **só como alvo SFT humano** (nunca em DPO nem pelos filtros automáticos de variedade, por ser conteúdo metalinguístico) e com atribuição no `NOTICE`.
 
 ---
 
@@ -37,11 +37,32 @@ Ao publicar o `CAMÕES-v1.0` no Hugging Face Hub sob licença `Apache-2.0`, incl
 - **AMALIA Project** (`amalia-llm/PT-Culture_Data`, `Apache-2.0`; Simplício et al., PROPOR 2026 / arXiv:2603.26511) e benchmarks públicos de avaliação pt-PT (`PT-C`, `ALBA MCQ`, `Cultura Viva`, `PT-Exams`, `P3B3`, `MATH-500-PT`, `XSTest pt-PT`).
 - **Hugging Face Open-R1** (`open-r1/OpenR1-Math-220k`, `Apache-2.0`).
 - **NVIDIA Corporation** (`nvidia/Nemotron-SFT-SWE-v2`, `CC-BY-4.0` / `Apache-2.0` / `MIT` / `BSD`).
+- **Apenas em releases que o usem** (nenhuma até à `v1.4`): **AMALIA Project** (`amalia-llm/ptpt-linguistics-if`, `Apache-2.0`, confirmada pelos autores em 2026-12-14).
 
 ---
 
-## 4. Mensagem Sugerida para a Equipa do AMALIA (`ptpt-linguistics-if`)
+## 4. Fase 4 (`CAMÕES-35B`, `Qwen/Qwen4-35B-A3B`) — Registo Versionado de Fontes
 
-Caso se pretenda confirmar a licença de `amalia-llm/ptpt-linguistics-if` antes de decidir se entra na `v1.0`:
+A partir da Fase 4, a política deixa de viver só em listas Python e passa a ter um **registo versionado e auditável automaticamente**:
 
-> Olá equipa AMALIA! Antes de mais, parabéns pelo trabalho extraordinário e por abrirem os datasets e benchmarks de Português Europeu. Estamos a construir um projeto open-source (`Apache-2.0`) de pós-treino focado em pt-PT (`Projeto CAMÕES`) com atribuição explícita ao AMALIA. Reparei que `amalia-llm/PT-Culture_Data` está explicitamente licenciado sob `Apache-2.0`, mas `amalia-llm/ptpt-linguistics-if` não tem campo `license` no cartão do Hugging Face. Poderiam confirmar se `ptpt-linguistics-if` também é `Apache-2.0` (ou `CC-BY-4.0`)? Muito obrigado!
+- **Registo:** [phase4_35b_sources.yaml](file:///Users/afonso/prog/projetos/projeto_camoes_prototipo_beta/configs/data/phase4_35b_sources.yaml) — cada fonte tem `tier` (`A` aprovado, `B` revisão, `P` pendente, `C` excluído, `E` só avaliação), licença registada, variedade, papel (`prompts`, `facts`, `grounding`, `replay`, `sft_target`, ...) e notas de proveniência (incl. modelo gerador).
+- **Auditoria:** [audit_data_sources.py](file:///Users/afonso/prog/projetos/projeto_camoes_prototipo_beta/scripts/audit_data_sources.py) compara o registo com os metadados atuais do Hugging Face Hub e assinala `license_now_available` quando uma fonte pendente ganha licença (foi assim que se confirmou a correção do cartão do `ptpt-linguistics-if` em 2026-12-14); com `--probe-rows N` mede ainda pt-BR, pré-AO90 e forma das respostas numa amostra.
+- **Política alargada:** além das licenças da `v1.0`, aceita-se `cc0-1.0`/domínio público (tier `A`); `odc-by`, `openmdw-1.1` e `other` exigem revisão caso a caso (tier `B`); `cc-by-sa*`, `cc-by-nc*`, `cc-by-nd*`, GPL e termos Gemma/Llama continuam bloqueados.
+- **Novo princípio de uso por papel:** uma fonte com licença limpa **não** entra automaticamente como resposta-alvo. Respostas *off-policy* em massa colapsaram a `v1.2b`; no 35B, a maior parte das fontes entra como **prompts, factos ou documentos de *grounding***, e as respostas são regeneradas *on-policy* pelo próprio `Qwen4-35B-A3B`.
+- **Modelos de referência não são geradores:** o `AMALIA-9B` é referência obrigatória do placar e não é usado para gerar dados de treino (contaminaria a comparação e herda a zona cinzenta Gemma 3).
+
+O plano completo e os números da auditoria estão em [PHASE4_35B_DATA_SOURCING.md](file:///Users/afonso/prog/projetos/projeto_camoes_prototipo_beta/docs/PHASE4_35B_DATA_SOURCING.md).
+
+---
+
+## 5. Confirmação de Licença da Equipa do AMALIA (`ptpt-linguistics-if`) — Resolvido
+
+| Campo | Registo |
+|---|---|
+| Pedido | Email do Projeto CAMÕES à equipa AMALIA, 2026-12-12 ("Esclarecimento de licença — dataset amalia-llm/ptpt-linguistics-if") |
+| Resposta | Gonçalo Vinagre Martins (equipa AMALIA), 2026-12-14 |
+| Conteúdo | *"Relativamente à licença do dataset amalia-llm/ptpt-linguistics-if, confirmamos que é, de facto, Apache-2.0. A ausência do campo license no cartão do Hugging Face deveu-se a uma falha da nossa parte, que agradecemos que nos tenha sinalizado."* |
+| Verificação independente | API do Hub (`/api/datasets/amalia-llm/ptpt-linguistics-if`) devolve `license:apache-2.0` (`lastModified` 2026-12-14T10:59:46Z) |
+| Consequências | Registo da Fase 4: tier `P → A`, papel só `sft_target`. Linha 9B: o opt-in `--include-linguistics-if` passa a ser legalmente limpo, mas continua desligado por omissão para reproduzir exatamente a `v1.0`–`v1.4`. |
+
+O email original fica guardado fora do repositório (contém endereços pessoais); este quadro é a transcrição canónica para efeitos de proveniência.

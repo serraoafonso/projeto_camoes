@@ -1,0 +1,17 @@
+name: "Qwen4-35B-A3B (OpenRouter Base)"
+model: "qwen/qwen4-35b-a3b"
+base_url: "https://openrouter.ai/api/v1"
+api_key_env: "OPENROUTER_API_KEY"
+default_api_key: ""
+temperature: 0.0
+max_tokens: 1536
+supports_tools: true
+extra_body:
+  reasoning:
+    effort: "none"
+notes: >
+  Baseline zero-shot do modelo alvo da Fase 4 (Qwen/Qwen4-35B-A3B, Apache-2.0) via OpenRouter
+  ($0,020/M input, $0,150/M output; verificado em 2026-12-17). Usa reasoning.effort="none" por
+  omissão para benchmarks determinísticos (pt_c, alba_mcq, cultura_viva, pt_exams, p3b3@1024,
+  tool_calling_pt); para avaliar modo thinking (math_500_pt / aime-2024-ptpt), usar effort="high"
+  com amostragem (temperature=1.0, top_p=0.95, top_k=20).

@@ -10,7 +10,11 @@ from typing import Any, Literal
 
 from camoes.detector.rules import CORE_RULES, FULL_EVAL_RULES, HELD_OUT_RULES, NON_GERUND_WORDS
 
-DETECTOR_VERSION = "0.2.0"
+# 0.2.1 (2026-12-12): `synt_ter_existencial` deixou de disparar em posse pt-PT depois de vírgula
+# ("O Porto, por exemplo, tem muitos turistas") e em "tem como objetivo/missão" (falsos positivos
+# detetados na auditoria de fontes da Fase 4). Todas as outras regras ficam iguais à 0.2.0; ao
+# comparar placares, registar sempre a versão do detetor.
+DETECTOR_VERSION = "0.2.1"
 RuleScope = Literal["core", "held_out", "all"]
 
 _FENCED_CODE_RE = re.compile(r"```[\s\S]*?```", re.MULTILINE)

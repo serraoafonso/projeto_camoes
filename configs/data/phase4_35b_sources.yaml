@@ -1,0 +1,926 @@
+# Registo de fontes candidatas — Fase 4 (`CAMÕES-35B`, modelo base `Qwen/Qwen4-35B-A3B`)
+#
+# Auditado contra a API pública do Hugging Face Hub em 2026-12-12 por
+# `scripts/audit_data_sources.py` (metadados + sonda de qualidade com o detetor do projeto).
+# Atualizado em 2026-12-14: `amalia-llm/ptpt-linguistics-if` promovido de P para A (licença
+# Apache-2.0 confirmada pela equipa AMALIA e já declarada no cartão do Hub).
+# Atualizado em 2026-12-17: alargamento global de fontes sobre Portugal, cultura, património,
+# língua, ortografia AO90, legislação, parlamento, ciência UE e novos benchmarks pt-PT (75 fontes).
+#
+# Tiers:
+#   A — aprovado: licença permissiva verificada + gerador limpo.
+#   B — revisão: permissivo mas com ressalvas (proveniência, variedade, termos ODC-By/outros).
+#   P — pendente: sem licença declarada; aguardar confirmação dos autores.
+#   C — excluído: licença incompatível, gerador com termos restritivos ou variedade errada.
+#   E — só avaliação: benchmark — nunca treinar; entra obrigatoriamente na descontaminação.
+#
+# Papéis (roles):
+#   sft_target   — respostas usáveis diretamente como alvo SFT (raro: só humano/curado + limpo)
+#   prompts      — só os pedidos do utilizador; respostas regeneradas on-policy pelo Qwen4
+#   facts        — factos/entidades verificados para gerar perguntas e validar respostas
+#   grounding    — documentos pt-PT autênticos usados como contexto para geração ancorada
+#   dpo_seed     — sementes para pares de preferência on-policy
+#   replay       — preservação de capacidades (matemática, código, ferramentas, agentes)
+#   filter_tool  — recursos para filtrar/medir variedade (classificadores, léxicos)
+#   teacher      — modelo gerador/reescritor/juiz
+#   eval_only    — avaliação
+
+version: 2
+audited_at: "2026-12-17"
+target_model: Qwen/Qwen4-35B-A3B
+
+sources:
+  # =========================================================================
+  # Modelo base e professores/juízes candidatos
+  # =========================================================================
+  - id: Qwen/Qwen4-35B-A3B
+    kind: hf_model
+    tier: A
+    expected_license: apache-2.0
+    variety: multilingual
+    roles: [teacher]
+    notes: >
+      Modelo base (MoE 35B / 3B ativos, 1M contexto, multimodal, n-gram embeddings).
+      Gerador principal on-policy (rejection sampling + destilação de contexto pt-PT).
+      Tokenizer de referência exige trust_remote_code + tiktoken; o template Jinja em
+      tokenizer-compat/ dá o mesmo texto mas IDs diferentes — usar SEMPRE o encoder oficial
+      (encoding_qwen4.py) para máscaras SFT.
+
+  - id: deepseek-ai/DeepSeek-V4-Pro-0813
+    kind: hf_model
+    tier: B
+    expected_license: mit
+    variety: multilingual
+    roles: [teacher]
+    notes: >
+      Licença MIT (limpa). Candidato a juiz LLM #1 e reescritor pt-PT. Tier B até medir a
+      fidelidade pt-PT no bake-off de professores (P3B3 mini + detetor held-out).
+
+  - id: deepseek-ai/DeepSeek-V4.1-Flash
+    kind: hf_model
+    tier: B
+    expected_license: mit
+    variety: multilingual
+    roles: [teacher]
+    notes: Alternativa barata ao V4-Pro para geração em volume; medir pt-PT antes de usar.
+
+  - id: zai-org/GLM-5.2
+    kind: hf_model
+    tier: B
+    expected_license: mit
+    variety: multilingual
+    roles: [teacher]
+    notes: >
+      MIT. Candidato a juiz LLM #2 (família distinta do DeepSeek, cumpre "2 juízes distintos").
+      Atenção: GLM-5.3 (não-Flash) passou a licença "other" — não usar sem rever.
+
+  - id: openai/gpt-oss-120b
+    kind: hf_model
+    tier: B
+    expected_license: apache-2.0
+    variety: multilingual
+    roles: [teacher]
+    notes: Apache-2.0; juiz/gerador de reserva. Historicamente tende para pt-BR — medir primeiro.
+
+  - id: amalia-llm/AMALIA-9B-0626-DPO
+    kind: hf_model
+    tier: C
+    expected_license: apache-2.0
+    variety: pt-PT
+    roles: [eval_only]
+    notes: >
+      Referência obrigatória do placar (Base → CAMÕES → AMALIA). NÃO usar como gerador de
+      dados de treino: (1) treinar com saídas do adversário de referência contamina a
+      comparação; (2) o próprio AMALIA foi treinado com dados gerados por Gemma 3, cujos
+      termos tratam modelos destilados como derivados — zona cinzenta que a política exclui.
+
+  # =========================================================================
+  # AMALIA — fontes pt-PT
+  # =========================================================================
+  - id: amalia-llm/PT-Culture_Data
+    kind: hf_dataset
+    tier: A
+    expected_license: apache-2.0
+    variety: pt-PT
+    roles: [prompts, facts, dpo_seed]
+    generator: não declarado no cartão (AMALIA, PROPOR 2026)
+    notes: >
+      216.832 exemplos (v1 + v2), 10 domínios culturais. Já usado na linha 9B. Lição v1.2b:
+      respostas off-policy em massa colapsaram a calibração de paragem — no 35B usar sobretudo
+      como prompts/factos e regenerar respostas on-policy.
+    probe: {config: v2, split: train, format: chat}
+
+  - id: amalia-llm/SAUDADE-SFT
+    kind: hf_dataset
+    tier: B
+    expected_license: apache-2.0
+    variety: pt-PT
+    roles: [facts, prompts]
+    generator: não declarado no cartão (factos temporais extraídos da Wikipédia PT)
+    notes: >
+      292.338 diálogos multi-turno, 7 personas (leigo, jornalista, cético, ...). Apache-2.0,
+      mas o gerador não está declarado e a amostra mostra respostas telegráficas (datas
+      ISO soltas), perguntas repetidas na mesma conversa e pelo menos uma confusão de entidades.
+      Usar só como factos temporais verificados + prompts; regenerar respostas.
+      Perguntar à equipa AMALIA qual o modelo gerador.
+    probe: {config: ready_to_train, split: train, format: chat}
+
+  - id: amalia-llm/saudade-pt
+    kind: hf_dataset
+    tier: E
+    expected_license: apache-2.0
+    variety: pt-PT
+    roles: [eval_only]
+    notes: >
+      Benchmark de raciocínio temporal pt-PT (18.074 instâncias). Excelente candidato para o
+      placar 35B. Como partilha entidades com SAUDADE-SFT, descontaminar por entidade (não só
+      13-grams) se SAUDADE-SFT for usado.
+
+  - id: amalia-llm/ptpt-linguistics-if
+    kind: hf_dataset
+    tier: A
+    expected_license: apache-2.0
+    variety: pt-PT
+    roles: [sft_target]
+    generator: escrito à mão por especialista em linguística portuguesa
+    notes: >
+      A fonte mais valiosa de todo o levantamento (fonética, ortografia, jogos de palavras,
+      expressões idiomáticas, gramática pt-PT, escrita humana; 601 pares single-turn em 9
+      domínios). LICENÇA CONFIRMADA Apache-2.0 pela equipa AMALIA (Gonçalo Vinagre Martins, por
+      email, 2026-12-14, em resposta ao pedido de 2026-12-12; a ausência do campo no cartão foi
+      "uma falha" da parte deles) e o cartão do Hub passou a declarar `license:apache-2.0`
+      (lastModified 2026-12-14T10:59:46Z). Promovida de P para A. Sonda: 1,0% pt-BR e 0,58
+      pré-AO90/1k, mas TODAS as marcas são menções metalinguísticas legítimas — não passar pelos
+      filtros automáticos de variedade; nunca usar em DPO (lição v1.3); revisão humana a 100%.
+      Atribuição obrigatória no NOTICE de qualquer release que a use.
+    probe: {config: default, split: train, format: chat, data_file: train.jsonl}
+
+  - id: amalia-llm/EGSciQA-ptPT-V1
+    kind: hf_dataset
+    tier: P
+    expected_license: ""
+    variety: pt-PT
+    roles: [grounding, prompts]
+    generator: não declarado; gerado a partir de dissertações de CorEGe-PT
+    notes: >
+      17.921 exemplos de QA científico ancorado em evidência (pt-PT). Sem licença no Hub e
+      derivado de CorEGe-PT (CC-BY-NC-SA-4.0). Pendente.
+    probe: {config: default, split: train, format: fields, user_field: instruction, assistant_field: response, data_file: train.jsonl}
+
+  - id: amalia-llm/EGSciQA-ptPT-MedSau
+    kind: hf_dataset
+    tier: B
+    expected_license: apache-2.0
+    variety: pt-PT
+    roles: [grounding, prompts]
+    notes: >
+      Declara Apache-2.0, mas a evidência vem de CorEGe-PT (CC-BY-NC-SA-4.0, teses com licenças
+      individuais). Conflito de proveniência: confirmar com a equipa AMALIA antes de treinar.
+      Idem para EGSciQA-ptPT-EngTec e EGSciQA-ptPT-ExaNat.
+    probe: {config: default, split: train, format: fields, user_field: question, assistant_field: final_formatted_output}
+
+  - id: amalia-llm/EGSciQA-ptPT-EngTec
+    kind: hf_dataset
+    tier: B
+    expected_license: apache-2.0
+    variety: pt-PT
+    roles: [grounding, prompts]
+    notes: Ver EGSciQA-ptPT-MedSau (mesma ressalva de proveniência CorEGe-PT NC-SA).
+
+  - id: amalia-llm/EGSciQA-ptPT-ExaNat
+    kind: hf_dataset
+    tier: B
+    expected_license: apache-2.0
+    variety: pt-PT
+    roles: [grounding, prompts]
+    notes: Ver EGSciQA-ptPT-MedSau (mesma ressalva de proveniência CorEGe-PT NC-SA).
+
+  - id: amalia-llm/persona_general
+    kind: hf_dataset
+    tier: P
+    expected_license: ""
+    variety: pt-PT
+    roles: [prompts]
+    generator: não declarado (PersonaHub traduzido)
+    notes: Sem licença e gerador não declarado. Pendente — incluir na pergunta à equipa AMALIA.
+    probe: {config: default, split: train, format: chat}
+
+  - id: amalia-llm/persona_instruction_following
+    kind: hf_dataset
+    tier: P
+    expected_license: ""
+    variety: pt-PT
+    roles: [prompts]
+    notes: Sem licença; PersonaHub traduzido. Pendente.
+
+  - id: amalia-llm/CorEGe-PT
+    kind: hf_dataset
+    tier: C
+    expected_license: cc-by-nc-sa-4.0
+    variety: pt-PT
+    roles: [grounding]
+    notes: Corpus académico pt-PT excelente, mas NC-SA é incompatível com release Apache-2.0.
+
+  - id: amalia-llm/smoltalk2_everyday_conv_pt
+    kind: hf_dataset
+    tier: C
+    expected_license: ""
+    variety: pt-PT
+    roles: []
+    generator: Gemma 3
+    notes: Excluído desde a v1.0 (termos Gemma).
+
+  - id: amalia-llm/wikipedia_conversations
+    kind: hf_dataset
+    tier: C
+    expected_license: ""
+    variety: pt-PT
+    roles: []
+    generator: Gemma 3-27B
+    notes: Gerado com Gemma 3 e sem licença.
+
+  - id: amalia-llm/wikipedia-rag
+    kind: hf_dataset
+    tier: C
+    expected_license: ""
+    variety: pt-PT
+    roles: []
+    generator: Gemma 3-27B
+    notes: Respostas Gemma 3; Wikipédia CC-BY-SA.
+
+  - id: amalia-llm/amalia-PTradutor
+    kind: hf_dataset
+    tier: C
+    expected_license: ""
+    variety: pt-PT
+    roles: []
+    notes: Sem licença; classificação de qualidade com Gemma 4. Excluído.
+
+  - id: amalia-llm/DPO-Dataset
+    kind: hf_dataset
+    tier: C
+    expected_license: ""
+    variety: mixed
+    roles: []
+    notes: Sem licença; respostas de vários modelos (incl. versão inicial do AMALIA).
+
+  - id: amalia-llm/AMALIA-LLM-1225-SFT-Dataset
+    kind: hf_dataset
+    tier: C
+    expected_license: ""
+    variety: mixed
+    roles: []
+    notes: Mistura agregada sem licença única (inclui smoltalk2, dados de segurança gerados por IA).
+
+  - id: amalia-llm/CARAVELA
+    kind: hf_dataset
+    tier: E
+    expected_license: apache-2.0
+    variety: pt-PT
+    roles: [eval_only]
+    notes: >
+      Benchmark VL pt-PT (anotações Apache-2.0; imagens Wikimedia com licenças próprias).
+      O Qwen4-35B-A3B é multimodal: usar para garantir que o LoRA de texto não degrada a visão.
+
+  - id: amalia-llm/IFEval-mt-pt
+    kind: hf_dataset
+    tier: E
+    expected_license: apache-2.0
+    variety: pt-PT
+    roles: [eval_only]
+    notes: IFEval pt-PT com verificação humana. Adicionar ao placar 35B.
+
+  - id: amalia-llm/xstest_ptpt
+    kind: hf_dataset
+    tier: E
+    expected_license: cc-by-4.0
+    variety: pt-PT
+    roles: [eval_only]
+    notes: Já no placar.
+
+  - id: amalia-llm/sst_pt-pt
+    kind: hf_dataset
+    tier: E
+    expected_license: cc-by-4.0
+    variety: pt-PT
+    roles: [eval_only]
+    notes: Simple Safety Tests pt-PT.
+
+  - id: amalia-llm/cultura-viva-pt-mcq
+    kind: hf_dataset
+    tier: E
+    expected_license: ""
+    variety: pt-PT
+    roles: [eval_only]
+    notes: Já no placar; atualizado em 2026-12-04 — refazer descontaminação com a versão nova.
+
+  # =========================================================================
+  # Corpora pt-PT autênticos (grounding / prompts)
+  # =========================================================================
+  - id: duarteocarmo/fineweb2-bagaco2
+    kind: hf_dataset
+    tier: B
+    expected_license: odc-by
+    variety: pt-PT
+    roles: [grounding, prompts]
+    notes: >
+      Bagaço2 — FineWeb2 por_Latn filtrado por classificador pt-PT (33M documentos, ~37 GB),
+      com pontuação educativa (0–5) e categoria. A maior reserva de pt-PT autêntico aberto.
+      ODC-By + termos Common Crawl: usar como CONTEXTO de geração ancorada e nunca como
+      resposta-alvo verbatim. Amostra espalhada (600 docs): 32,8% com pré-AO90 e 17,3% com
+      marcas pt-BR; data e metadados NÃO resolvem — filtrar documento a documento (0 pt-BR e
+      0 pré-AO90 mantém ~50–57%).
+    probe: {config: sample, split: train, format: text, text_field: text}
+
+  - id: duarteocarmo/fasttext-euptvid
+    kind: hf_model
+    tier: A
+    expected_license: mit
+    variety: pt-PT
+    roles: [filter_tool]
+    notes: >
+      Classificador fastText pt-PT vs pt-BR (usado no Bagaço). Segundo filtro independente do
+      detetor por regras — reduz o risco Goodhart de filtrar só com rules.py.
+
+  - id: booteek-ai/pt-pt-lexicon
+    kind: hf_dataset
+    tier: A
+    expected_license: mit
+    variety: pt-PT
+    roles: [filter_tool]
+    notes: Léxico SQLite pt-PT (n-gramas PMI + tokens diagnósticos pt-PT vs pt-BR). Útil para expandir HELD_OUT_RULES com cuidado.
+
+  - id: PORTULAN/parlamento-pt
+    kind: hf_dataset
+    tier: B
+    expected_license: other
+    variety: pt-PT
+    roles: [grounding]
+    notes: >
+      Debates da Assembleia da República (política de dados abertos do Parlamento). Inclui
+      textos históricos (1822–1910, ortografia antiga) — filtrar por data (>= 2012) e AO90.
+      Discursos parlamentares não são objeto de proteção (CDADC art. 7.º, n.º 1, c) e d)),
+      mas o n.º 2 restringe compilações integrais: usar como grounding, não redistribuir.
+    probe: {config: default, split: train, format: text, text_field: text}
+
+  - id: clarin.si/ParlaMint-PT
+    kind: external
+    tier: A
+    expected_license: cc-by-4.0
+    variety: pt-PT
+    roles: [grounding, prompts]
+    url: https://www.clarin.si/repository/xmlui/handle/11356/1912
+    notes: >
+      ParlaMint-PT (CLARIN.SI, CC BY 4.0), ~17,5M palavras de debates 2015–2022, com metadados
+      de orador/partido. Registo oral formal pt-PT pós-AO90. Melhor alternativa limpa ao
+      parlamento-pt para tarefas de resumo, argumentação e reformulação.
+
+  - id: stjiris/portuguese-legal-sentences-v0
+    kind: hf_dataset
+    tier: A
+    expected_license: apache-2.0
+    variety: pt-PT
+    roles: [grounding, prompts]
+    notes: >
+      Frases de acórdãos do Supremo Tribunal de Justiça (Projeto IRIS, INESC-ID). Registo jurídico
+      pt-PT com variedade impecável (0,3% pt-BR), mas 7,54 hits pré-AO90/1k (acórdãos pré-2012):
+      filtrar frase a frase com ao90.py e usar só como grounding.
+    probe: {config: default, split: train, format: text, text_field: sentence}
+
+  - id: ChatNoirAI/jurisprudencia-portuguesa
+    kind: hf_dataset
+    tier: B
+    expected_license: apache-2.0
+    variety: pt-PT
+    roles: [grounding]
+    notes: >
+      Jurisprudência portuguesa por tribunal. O cartão avisa que a Apache-2.0 cobre só a
+      compilação; decisões judiciais são textos oficiais (tradicionalmente sem proteção), mas
+      confirmar antes de release. datasets-server sem pré-visualização (501).
+
+  - id: external/dre-diario-da-republica
+    kind: external
+    tier: B
+    expected_license: public-domain
+    variety: pt-PT
+    roles: [grounding, prompts]
+    url: https://dre.pt
+    notes: >
+      Diário da República (legislação). Textos legais oficiais pós-2012 = pt-PT AO90 formal.
+      Recolha via dados abertos (dados.gov.pt) respeitando termos de uso do portal. Tarefas:
+      "explica esta lei em linguagem simples", resumos, perguntas práticas. Tier B até validar
+      termos do portal e a recolha.
+
+  - id: external/eur-lex-pt
+    kind: external
+    tier: B
+    expected_license: other
+    variety: pt-PT
+    url: https://eur-lex.europa.eu
+    roles: [grounding]
+    notes: >
+      Textos da UE em português europeu (reutilização autorizada com atribuição — Decisão
+      2011/833/UE). Registo administrativo; usar com moderação (estilo burocrático).
+
+  - id: marquesafonso/qa-ptpt
+    kind: hf_dataset
+    tier: B
+    expected_license: cc0-1.0
+    variety: mixed
+    roles: [prompts]
+    notes: >
+      Perguntas/respostas web do domínio .pt (MQA, CC0). Muitas páginas .pt são traduções
+      automáticas comerciais — usar só perguntas, filtradas pelo detetor + fastText.
+    probe: {config: default, split: semhashed_0.8, format: fields, user_field: question_title, assistant_field: answer_text}
+
+  - id: allenai/WildChat-1M
+    kind: hf_dataset
+    tier: B
+    expected_license: odc-by
+    variety: mixed
+    roles: [prompts]
+    notes: >
+      Pedidos REAIS de utilizadores. Filtro language=Portuguese AND country=Portugal → 619
+      conversas (9.835 em português no total, maioria do Brasil). Mesmo assim, 21% dos pedidos
+      têm marcas pt-BR e 72,7% das respostas são pt-BR. Usar SÓ os pedidos do utilizador que
+      passam o filtro (respostas são do GPT-4/3.5 — termos OpenAI); rever PII manualmente.
+    probe: {config: default, split: train, format: chat, where: "\"language\"='Portuguese' AND \"country\"='Portugal'"}
+
+  - id: PleIAs/Portuguese-PD
+    kind: hf_dataset
+    tier: C
+    expected_license: ""
+    variety: pt-PT
+    roles: []
+    notes: >
+      Domínio público (672M palavras), mas OCR de obras antigas em ortografia pré-1945/pré-AO90.
+      Risco direto de regressão ortográfica (lição v1.3: 3 → 78 hits pré-AO90). Excluído.
+
+  - id: liaad/PtBrVId
+    kind: hf_dataset
+    tier: P
+    expected_license: ""
+    variety: mixed
+    roles: [filter_tool]
+    notes: Corpus de identificação de variedade (multi-domínio). Sem licença agregada no Hub; útil só para treinar/validar filtros.
+
+  # =========================================================================
+  # Prompts de capacidades (traduzir/adaptar para pt-PT; respostas on-policy)
+  # =========================================================================
+  - id: nvidia/Nemotron-SFT-Agentic-v2
+    kind: hf_dataset
+    tier: B
+    expected_license: apache-2.0,cc-by-4.0,mit
+    variety: en
+    roles: [prompts, replay]
+    notes: >
+      Agentes interativos, pesquisa e tool-calling (licença por linha). Respostas geradas por
+      DeepSeek-V3.2 etc. — usar cenários/ferramentas e regenerar trajetórias com o Qwen4 no
+      formato nativo (preserve_thinking) para proteger tool_calling_pt.
+
+  - id: nvidia/Nemotron-SFT-SWE-v3
+    kind: hf_dataset
+    tier: B
+    expected_license: apache-2.0,bsd-2-clause,bsd-3-clause,cc-by-4.0,mit
+    variety: en
+    roles: [replay]
+    notes: Sucessor do SWE-v2 já usado; filtrar linha a linha por licença como na v1.0.
+
+  - id: nvidia/Nemotron-RL-Instruction-Following-MultiTurnChat-v1
+    kind: hf_dataset
+    tier: A
+    expected_license: cc-by-4.0
+    variety: en
+    roles: [prompts]
+    notes: Ambientes de instruction-following multi-turno verificáveis; adaptar para pt-PT (consistência multi-turno = objetivo do CAMÕES).
+
+  - id: nvidia/Nemotron-RL-Agentic-Function-Calling-Pivot-v1
+    kind: hf_dataset
+    tier: A
+    expected_license: cc-by-4.0
+    variety: en
+    roles: [prompts]
+    notes: Tarefas de function-calling verificáveis; base para versão pt-PT de tool_calling_pt alargada.
+
+  - id: open-r1/OpenR1-Math-220k
+    kind: hf_dataset
+    tier: A
+    expected_license: apache-2.0
+    variety: en
+    roles: [replay]
+    notes: Já usado na v1.0. No 35B, preferir problemas (não traços R1) e regenerar com Qwen4 reasoning_effort=high.
+
+  - id: Polygl0t/gigaverbo-v2-sft
+    kind: hf_dataset
+    tier: C
+    expected_license: apache-2.0
+    variety: pt-BR
+    roles: []
+    notes: >
+      4M exemplos, Apache-2.0, mas pt-BR (Tucano, Brasil) e respostas Qwen2.5. Treinar com isto
+      empurraria o modelo para pt-BR. Excluído (sonda confirma marcas pt-BR dominantes).
+    probe: {config: general, split: train, format: chat}
+
+  - id: Polygl0t/gigaverbo-v2-preferences
+    kind: hf_dataset
+    tier: C
+    expected_license: apache-2.0
+    variety: pt-BR
+    roles: []
+    notes: Preferências pt-BR (Qwen2.5-32B vs 7B). Excluído pela variedade.
+
+  - id: nvidia/Nemotron-SFT-Multilingual-v2
+    kind: hf_dataset
+    tier: C
+    expected_license: cc-by-4.0,cc-by-sa-4.0
+    variety: pt-BR
+    roles: []
+    notes: Splits *_pt são traduções automáticas (provavelmente pt-BR) e há linhas CC-BY-SA. Excluído.
+
+  # =========================================================================
+  # Avaliação adicional (benchmarks externos)
+  # =========================================================================
+  - id: JigSawPT/ptpt-failure-set-gate
+    kind: hf_dataset
+    tier: E
+    expected_license: cc-by-4.0
+    variety: pt-PT
+    roles: [eval_only]
+    notes: Seis hard-sets pt-PT com verificações determinísticas (falhas de um 27B local vs frontier). Bom complemento ao P3B3.
+
+  - id: duarteocarmo/portugal-basic-qa-ptcore
+    kind: hf_dataset
+    tier: E
+    expected_license: cc-by-4.0
+    variety: pt-PT
+    roles: [eval_only]
+    notes: QA básico sobre Portugal (sanidade cultural).
+
+  # =========================================================================
+  # Alargamento Fase 4 (2026-12-17) — Portugal, Cultura, Língua, AO90 & Oficial
+  # =========================================================================
+  - id: external/wikidata-portugal-cc0
+    kind: external
+    tier: A
+    expected_license: cc0-1.0
+    variety: pt-PT
+    roles: [facts, grounding, prompts]
+    url: https://query.wikidata.org/sparql
+    notes: >
+      Conhecimento enciclopédico estruturado sobre Portugal em domínio público (CC0-1.0):
+      308 municípios, freguesias, Património Mundial UNESCO, monumentos nacionais, castelos,
+      museus, teatros, escritores/obras, prémios Camões, pintores, arquitetos, fadistas/músicos,
+      cinema português, história (reis, presidentes, primeiros-ministros, batalhas), rios/serras/ilhas,
+      gastronomia/vinhos, desporto e tradições. Recolha reprodutível via scripts/collect_phase4_wikidata_portugal.py.
+
+  - id: external/dados-gov-pt-cultura-patrimonio
+    kind: external
+    tier: A
+    expected_license: cc-by-4.0
+    variety: pt-PT
+    roles: [facts, grounding]
+    url: https://dados.gov.pt/api/1/datasets/
+    notes: >
+      Portal oficial de Dados Abertos da Administração Pública Portuguesa (datasets filtrados
+      estritamente por cc-zero / cc-by): Monumentos Nacionais, Imóveis de Interesse Público,
+      Museus, Teatros, Praias Bandeira Azul (Turismo de Portugal), Património Arqueológico,
+      Bibliotecas, Aldeias Históricas, Aldeias do Xisto, Equipamentos Culturais de Cascais,
+      Festivais de Música e Cinema em Portugal e serviços públicos digitais (Arquivo.pt / ePortugal).
+      Recolha via scripts/collect_phase4_official_pt.py e scripts/collect_phase4_youreurope_and_dadosgov.py.
+
+  - id: external/eu-your-europe-pt
+    kind: external
+    tier: A
+    expected_license: cc-by-4.0
+    variety: pt-PT
+    roles: [grounding, prompts, facts]
+    url: https://europa.eu/youreurope/citizens/index_pt.htm
+    notes: >
+      Portal oficial «A Sua Europa» (Your Europe — Comissão Europeia, Decisão 2011/833/UE /
+      CC BY 4.0): ~380 guias práticos em português europeu contemporâneo e linguagem clara sobre
+      direitos de cidadãos e empresas na UE (viagens, passageiros aéreos/ferroviários, garantias e
+      compras, saúde/CESD, bancos, seguros, trabalho, reformas, residência, veículos, IVA e PME).
+      Filtrado por 0 pt-BR e 0 pré-AO90 via scripts/collect_phase4_youreurope_and_dadosgov.py.
+
+  - id: external/opus-elrc-cordis-pt
+    kind: external
+    tier: A
+    expected_license: cc-by-4.0
+    variety: pt-PT
+    roles: [grounding, prompts]
+    url: https://opus.nlpl.eu/
+    notes: >
+      CORDIS News & Results Briefs (Comissão Europeia, Decisão 2011/833/UE / CC BY 4.0) via OPUS:
+      auditado em 2026-12-17 — os pacotes monolingues `moses/pt.txt.zip` não estão publicados no
+      OPUS (apenas pares específicos); divulgação científica e guia UE cobertos via Bagaço3
+      Ciência (`odc-by-1.0`) e Your Europe (`CC BY 4.0`).
+
+  - id: external/opus-elrc-visitportugal-pt
+    kind: external
+    tier: B
+    expected_license: other
+    variety: pt-PT
+    roles: [facts, grounding]
+    url: https://opus.nlpl.eu/
+    notes: >
+      ELRC-2612/2614/2616/2639/2642/2623 (Turismo de Portugal — VisitPortugal, Localidades,
+      Museus, Parques Naturais, Praias, Património dos Açores; PSI). Variedade pt-PT impecável
+      (0,0–2,0% pt-BR), mas textos de 2006–2007 com grafia pré-AO90 (3–16 hits/1k) e algumas
+      linhas noutros idiomas (filtradas por looks_portuguese). Usar estritamente como factos e
+      grounding cultural/geográfico, nunca como alvo verbatim SFT.
+
+  - id: duarteocarmo/bagaco3-shuffle
+    kind: hf_dataset
+    tier: B
+    expected_license: other
+    variety: pt-PT
+    roles: [grounding, prompts]
+    notes: >
+      Bagaço3 baralhado (34,6M docs, 2026-08/10): combina FineWeb2-Bagaço2 (odc-by-1.0),
+      FinePDFs (odc-by-1.0) e FineWiki (CC-BY-SA). Licenças declaradas linha a linha!
+      OBRIGATÓRIO filtrar `license == 'odc-by-1.0'` e `source != 'finewiki'` para excluir 100%
+      do conteúdo CC-BY-SA, além de `ptpt_score >= 0.90`, `educational_score >= 3`, 0 pt-BR e
+      0 pré-AO90. Sonda bruta: 13,3% pt-BR, 2,17 pré-AO90/1k (metade do Bagaço2), mediana 243 pal.
+    probe: {config: default, split: validation, format: text, text_field: text}
+
+  - id: TigreGotico/desacordo_ortografico
+    kind: hf_dataset
+    tier: A
+    expected_license: apache-2.0
+    variety: pt-PT
+    roles: [sft_target, facts, filter_tool]
+    notes: >
+      Corpus paralelo de 24.194 frases em 5 normas ortográficas (etymological, pt_1973, ao1990_pt,
+      br_1971, ao1990_br) com etiquetas de fenómenos ortográficos. Sonda em `ao1990_pt`: 0,7% pt-BR,
+      0,00 pré-AO90/1k (limpo). Conteúdo metalinguístico de altíssimo valor para dominar AO90 e
+      evitar regressão ortográfica (lição v1.3).
+    probe: {config: parallel, split: train, format: text, text_field: ao1990_pt}
+
+  - id: TigreGotico/AO1990_pt-PT
+    kind: hf_dataset
+    tier: A
+    expected_license: apache-2.0
+    variety: pt-PT
+    roles: [facts, filter_tool]
+    notes: >
+      4.755 palavras com alterações ortográficas do AO90 em Português Europeu (antes vs depois).
+      Recurso direto para ensino ortográfico e validação determinística do ao90.py.
+
+  - id: TigreGotico/bifonia-pt-homographs
+    kind: hf_dataset
+    tier: A
+    expected_license: apache-2.0
+    variety: pt-PT
+    roles: [grounding, facts]
+    notes: >
+      348.827 frases em português europeu anotadas com homógrafos heterofónicos e pronúncia IPA
+      pt-PT. Sonda: 0,7% pt-BR, 0,00 pré-AO90/1k (limpo). Excelente para tarefas de fonética,
+      pronúncia e nuances lexicais pt-PT.
+    probe: {config: default, split: train, format: text, text_field: sentence}
+
+  - id: TigreGotico/archaisms_pt
+    kind: hf_dataset
+    tier: A
+    expected_license: apache-2.0
+    variety: pt-PT
+    roles: [facts]
+    notes: 5.523 palavras em ortografia etimológica pré-1911 (curiosidades e história da língua; só factos metalinguísticos).
+
+  - id: TigreGotico/barranquenho-ipa-dict-synthetic
+    kind: hf_dataset
+    tier: A
+    expected_license: cc-by-4.0
+    variety: pt-PT
+    roles: [facts]
+    notes: 1.855 entradas de pronúncia IPA do barranquenho (variedade linguística histórica de Barrancos, Portugal).
+
+  - id: TigreGotico/dicionario-de-toponimos-e-gentilicos
+    kind: hf_dataset
+    tier: C
+    expected_license: other
+    variety: pt-PT
+    roles: []
+    notes: >
+      Excluído pela política legal: o cartão avisa explicitamente que os dados vêm do Portal da
+      Língua Portuguesa (© ILTEC, «livre acesso», não é licença aberta permissiva).
+
+  - id: PORTULAN/extraglue
+    kind: hf_dataset
+    tier: A
+    expected_license: mit
+    variety: pt-PT
+    roles: [grounding, prompts]
+    notes: >
+      ExtraGLUE em Português Europeu (PORTULAN, Univ. Lisboa; 535k linhas totais incluindo configs
+      `*_pt-PT`: boolq, cb, mrpc, rte, stsb, wnli). Sonda em `boolq_pt-PT`: 2,0% pt-BR, 2,49 pré-AO90/1k
+      (filtrar pré-AO90).
+    probe: {config: boolq_pt-PT, split: train, format: fields, user_field: question, assistant_field: passage}
+
+  - id: benjleite/FairytaleQA-translated-ptPT
+    kind: hf_dataset
+    tier: A
+    expected_license: apache-2.0
+    variety: pt-PT
+    roles: [grounding, prompts]
+    notes: >
+      10.580 perguntas e respostas de compreensão narrativa (278 histórias) traduzidas para pt-PT
+      (DeepL, artigo arXiv:2406.04233). Sonda: 0,0% pt-BR, 0,32 pré-AO90/1k, mediana 127 pal. (limpo).
+    probe: {config: default, split: train, format: text, text_field: story_section}
+
+  - id: rufimelo/PortugueseLegalSentences-v3
+    kind: hf_dataset
+    tier: A
+    expected_license: apache-2.0
+    variety: pt-PT
+    roles: [grounding, prompts]
+    notes: >
+      467.508 frases de acórdãos do Supremo Tribunal de Justiça (versão v3, muito maior que v0).
+      Sonda: 0,7% pt-BR, 6,46 pré-AO90/1k (acórdãos antigos) — filtrar estritamente com ao90.py.
+    probe: {config: default, split: train, format: text, text_field: text}
+
+  - id: stjiris/IRIS_sts
+    kind: hf_dataset
+    tier: A
+    expected_license: mit
+    variety: pt-PT
+    roles: [grounding]
+    notes: >
+      2.779 pares de similaridade semântica jurídica portuguesa (Projeto IRIS / STJ, INESC-ID).
+      Sonda: 0,0% pt-BR, 5,46 pré-AO90/1k — filtrar com ao90.py.
+    probe: {config: default, split: train, format: text, text_field: sentence1}
+
+  - id: luist18/portuguese-parliament-interventions
+    kind: hf_dataset
+    tier: C
+    expected_license: mit
+    variety: pt-PT
+    roles: []
+    notes: >
+      Excluído após inspeção manual de amostras (Regra 3): textos totalmente em minúsculas e
+      com artigos/stopwords removidos (pré-processamento TF-IDF, ex.: «proposta de lei... que
+      visa transpor para ordem jurídica»). Substituído com vantagem por `clarin.si/ParlaMint-PT`
+      e `brunuu/Democria_IA_Dataset_Parlamento`.
+    probe: {config: default, split: train, format: text, text_field: text}
+
+  - id: brunuu/Democria_IA_Dataset_Parlamento
+    kind: hf_dataset
+    tier: B
+    expected_license: other
+    variety: pt-PT
+    roles: [grounding, prompts]
+    notes: >
+      603.043 intervenções (2.008 diários da Assembleia da República, 54M palavras, 2006–presente)
+      sob CDADC art. 7.º (textos oficiais). Sonda: 2,0% pt-BR, 2,96 pré-AO90/1k. Filtrar por data
+      (>= 2013), comprimento mínimo e 0 pré-AO90; usar como grounding/prompts, não redistribuir.
+    probe: {config: intervencoes, split: train, format: text, text_field: texto}
+
+  - id: endomorphosis/ipfs_portugal_laws
+    kind: hf_dataset
+    tier: C
+    expected_license: other
+    variety: pt-PT
+    roles: []
+    notes: >
+      Excluído após inspeção manual de amostras (Regra 3): OCR de PDFs em duas colunas do DRE
+      com linhas misturadas entre colunas («Artigo 21.º cional, modelo retributivo... Regime
+      subsidiário...»). Usar `endomorphosis/ipfs_portugal_municipal_laws` (HTML limpo dos 308
+      municípios) e `rufimelo/PortugueseLegalSentences-v3` (STJ limpo).
+    probe: {config: articles, split: train, format: text, text_field: text}
+
+  - id: endomorphosis/ipfs_portugal_municipal_laws
+    kind: hf_dataset
+    tier: B
+    expected_license: other
+    variety: pt-PT
+    roles: [grounding, facts]
+    notes: >
+      329.910 registos de regulamentos municipais dos 308 municípios portugueses (Diário da
+      República 2.ª série, 2000–2026). Sonda: 2,5% pt-BR, 3,60 pré-AO90/1k, mediana 112 pal.
+      Filtrar regulamentos pós-2013 com 0 pré-AO90 e 0 pt-BR.
+    probe: {config: data, split: train, format: text, text_field: text}
+
+  - id: liaad/Bosque_PT-PT
+    kind: hf_dataset
+    tier: C
+    expected_license: mit
+    variety: mixed
+    roles: []
+    notes: >
+      Excluído após inspeção manual de amostras (Regra 3): apesar do nome `Bosque_PT-PT`, o
+      ficheiro contém artefactos de tokenização Universal Dependencies (`Ou_seja`, `além_de`,
+      preposições decontraídas `de as`) e mistura frases da Folha de S. Paulo em pt-BR
+      (`estão expressamente contribuindo`).
+    probe: {config: default, split: train, format: text, text_field: tokens}
+
+  - id: PaulLerner/21-EuroParl
+    kind: hf_dataset
+    tier: A
+    expected_license: cc-by-4.0
+    variety: pt-PT
+    roles: [grounding]
+    notes: >
+      72.234 intervenções do Parlamento Europeu (21 línguas, incl. português europeu oficial).
+      Sonda: 0,8% pt-BR, 7,78 pré-AO90/1k (discursos antigos) — filtrar com ao90.py.
+    probe: {config: default, split: train, format: text, text_field: pt}
+
+  - id: NOVA-vision-language/calame-pt
+    kind: hf_dataset
+    tier: E
+    expected_license: mit
+    variety: pt-PT
+    roles: [eval_only]
+    notes: Benchmark de modelação de linguagem dependente de contexto em português europeu (NOVA LINCS, 4.152 itens).
+
+  - id: jgalego/bfcl-pt-pt
+    kind: hf_dataset
+    tier: E
+    expected_license: apache-2.0
+    variety: pt-PT
+    roles: [eval_only]
+    notes: >
+      3.397 itens single-turn do Berkeley Function Calling Leaderboard (BFCL v3) traduzidos para
+      pt-PT. Excelente benchmark complementar à Regra 2 (`tool_calling_pt`) no placar 35B.
+
+  - id: jgalego/function-calling-pt-pt
+    kind: hf_dataset
+    tier: C
+    expected_license: apache-2.0,cc-by-4.0
+    variety: pt-PT
+    roles: []
+    generator: google/gemma-4-31B-it
+    notes: >
+      Excluído pela política legal: apesar de declarar Apache-2.0/CC-BY-4.0, o cartão indica que
+      as traduções foram geradas com `google/gemma-4-31B-it` (Termos Gemma — zona cinzenta).
+
+  - id: ai-lugon/exames-nacionais-ptpt
+    kind: hf_dataset
+    tier: E
+    expected_license: cc-by-4.0
+    variety: pt-PT
+    roles: [eval_only]
+    notes: >
+      6.643 itens objetivos de exames nacionais portugueses 1997–2026 (EduQA/IAVE), apenas split
+      `test`. O cartão declara explicitamente "meant for evaluation, not for training". Entrará
+      na descontaminação obrigatória da Fase 4.
+
+  - id: inesc-id/FalAR
+    kind: hf_dataset
+    tier: C
+    expected_license: cc-by-4.0
+    variety: pt-PT
+    roles: []
+    notes: >
+      Corpus de áudio ASR da Assembleia da República (560 GB com coluna `wav` embutida nos parquets).
+      Auditado em 2026-12-17 via leitura real de amostras: transcrições ASR sem pontuação com erros
+      de reconhecimento (ex.: "vossa insolência") e `wrd` com ruído OCR de atas de 2006 ("quinto. Ex.ª").
+      Excluído do treino de texto porque o Parlamento português já está coberto com qualidade
+      muito superior por ParlaMint-PT 4.0 (CC-BY-4.0) e Democria (MIT).
+
+  - id: duarteocarmo/ptcore-eval
+    kind: hf_dataset
+    tier: E
+    expected_license: null
+    variety: pt-PT
+    roles: [eval_only]
+    notes: >
+      PTCORE: suite padronizada CORE-style de avaliação em escolha múltipla para Português Europeu
+      (agrega alba_mcq, cultura_viva_pt_mcq, openbookqa_mt_pt, portugal_basic_qa e exames). Só avaliação.
+
+  - id: amalia-llm/hendrycks-math-ptpt
+    kind: hf_dataset
+    tier: E
+    expected_license: null
+    variety: pt-PT
+    roles: [eval_only]
+    notes: >
+      Tradução pt-PT do Hendrycks MATH (~12,5k problemas de matemática avançada, amalia-bench).
+      Sem licença explícita no cartão; usar exclusivamente em avaliação (Regra 2) e descontaminação.
+
+  - id: amalia-llm/aime-2024-ptpt
+    kind: hf_dataset
+    tier: E
+    expected_license: null
+    variety: pt-PT
+    roles: [eval_only]
+    notes: >
+      30 problemas do AIME 2024 traduzidos para pt-PT (amalia-bench). Benchmark de referência ideal
+      para testar preservação do modo `reasoning_effort="high"` no Qwen4-35B-A3B (Regra 2).
+
+  - id: amalia-llm/aime-1983-2024-ptpt
+    kind: hf_dataset
+    tier: E
+    expected_license: null
+    variety: pt-PT
+    roles: [eval_only]
+    notes: >
+      930 problemas históricos AIME (1983–2024) em pt-PT (amalia-bench). Só avaliação e descontaminação.
+
+  - id: amalia-llm/SCIERC-PT
+    kind: hf_dataset
+    tier: E
+    expected_license: null
+    variety: pt-PT
+    roles: [eval_only]
+    notes: >
+      Extração de informação científica (NER e relações) em Português Europeu (amalia-bench).
+      Sem licença explícita no cartão; manter apenas em avaliação e descontaminação.

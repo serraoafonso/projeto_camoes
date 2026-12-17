@@ -176,7 +176,7 @@ _BR_LEXICAL_ITEMS: tuple[tuple[str, str, float], ...] = (
     (r"\bcardápios?\b", "ementa(s)", 1.0),
     (r"\bgarçons?\b|\bgarçom\b", "empregado(s) de mesa", 1.0),
     (r"\baeromoças?\b", "hospedeira(s) de bordo", 1.0),
-    (r"\btravesseiros?\b", "almofada(s)", 1.0),
+    (r"\btravesseiros?\b(?!\s+de\s+sintra\b)", "almofada(s)", 1.0),
     (r"\bguarda-roupas?\b", "roupeiro(s)", 0.9),
     (r"\bpoltronas?\b", "cadeirão/cadeirões", 0.7),
     (r"\blixeiras?\b", "caixote(s) do lixo", 1.0),
@@ -426,9 +426,19 @@ PRONOUN_SYNTAX_RULES: tuple[RegexRule, ...] = (
         rule_id="synt_ter_existencial",
         category="pronomes_sintaxe_br",
         pattern=re.compile(
-            r"(?:^|[.!?,;:\n]\s*)(?:não\s+)?tem\s+"
+            # Só no início de frase (com locativo opcional: "Lá tem muita gente") ou depois de
+            # interjeição + vírgula ("Olha, tem muita gente"). Depois de uma vírgula qualquer,
+            # "tem" é quase sempre posse com sujeito explícito em pt-PT ("O Porto, por exemplo,
+            # tem muitos turistas"; "A associação, fundada em 1990, tem como objetivo ...").
+            r"(?:(?:^|[.!?;:\n]\s*)(?:(?:aqui|aí|ali|lá|hoje|agora|ainda)\s+)?"
+            r"|\b(?:olha|olhe|bom|pois|então|cara|gente)\s*,\s*)"
+            r"(?:não\s+)?tem\s+"
             r"(?:muita|muito|muitos|muitas|vários|várias|alguém|ninguém|algo|nada|"
-            r"algum|alguma|certeza|problema|dúvida|como|jeito|bastante|um\s+monte)\b",
+            r"algum|alguma|certeza|problema|dúvida|jeito|bastante|um\s+monte|"
+            # "tem como" existencial = "é possível" (+ infinitivo/pronome), nunca "tem como objetivo".
+            r"como\s+(?!(?:objetivo|objectivo|missão|finalidade|função|fim|base|alvo|tema|lema|"
+            r"pilar|lugar|propósito|meta|prioridade|referência|principal|consequência|resultado|"
+            r"princípio|ponto)\b)(?:[a-zà-ú]+(?:ar|er|ir|or)|você|vocês|a\s+gente|eu|me|te))\b",
             re.IGNORECASE | re.UNICODE,
         ),
         weight=0.85,

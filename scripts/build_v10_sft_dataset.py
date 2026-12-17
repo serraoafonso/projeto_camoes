@@ -14,8 +14,10 @@ scripts piloto originais):
    de `smoltalk2_everyday_conv_pt` (gerado com Gemma 3).
 5. Self-replay (`tool-calling`, código e `<think>`): `data/phase1/self_replay_qwen35.jsonl`
    (`apache-2.0`, garantindo >= 10% do lote em tool-calling para proteger 20/20).
-6. `amalia-llm/ptpt-linguistics-if`: EXCLUÍDO por omissão até confirmação explícita de licença
-   (`--include-linguistics-if` só deve ser ativado se a equipa AMALIA confirmar `Apache-2.0`/`CC-BY-4.0`).
+6. `amalia-llm/ptpt-linguistics-if`: EXCLUÍDO por omissão (a `v1.0` publicada foi treinada sem ele).
+   A licença `Apache-2.0` foi confirmada pela equipa AMALIA em 2026-12-14, por isso o opt-in
+   `--include-linguistics-if` é agora legalmente limpo; mantém-se desligado por omissão para
+   reproduzir exatamente a `v1.0`.
 
 Uso:
     python scripts/build_v10_sft_dataset.py
@@ -173,7 +175,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--include-linguistics-if",
         action="store_true",
-        help="Opt-in APENAS após confirmação explícita de licença Apache-2.0/CC-BY-4.0 pela equipa AMALIA.",
+        help="Opt-in (licença Apache-2.0 confirmada pela equipa AMALIA em 2026-12-14; desligado para reproduzir a v1.0).",
     )
     parser.add_argument("--linguistics-confirmed-license", type=str, default="apache-2.0")
     parser.add_argument("--seed", type=int, default=42)

@@ -158,3 +158,40 @@ def test_core_plural_fixes_shampoos_and_pias() -> None:
     res = analyze_text("Limpei as pias da cozinha e arrumei os shampoos no armário.", rule_scope="core")
     assert res.is_pt_br is True
     assert res.hit_count >= 2
+
+
+def test_ter_existencial_ignores_pt_pt_possessive_after_comma_and_tem_como_objetivo() -> None:
+    """Falsos positivos encontrados na auditoria de fontes da Fase 4 (Bagaço2 / textos jurídicos)."""
+    pt_pt_samples = [
+        "A associação, que foi fundada em 1990, tem como objetivo apoiar os idosos do concelho.",
+        "O projeto, financiado pela câmara, tem como missão a inclusão digital.",
+        "O Porto, por exemplo, tem muitos turistas durante o verão.",
+        "A empresa, segundo o relatório, tem algum atraso nos pagamentos.",
+    ]
+    for sample in pt_pt_samples:
+        res = analyze_text(sample, rule_scope="all")
+        assert "synt_ter_existencial" not in [m.rule_id for m in res.matches], sample
+        assert res.is_pt_br is False, f"Falso positivo em pt-PT real: {sample!r}"
+
+
+def test_ter_existencial_still_detects_pt_br_existential_uses() -> None:
+    pt_br_samples = [
+        "Não tem como fazer isso hoje.",
+        "Olha, tem como você me ajudar com o relatório?",
+        "Lá tem muita gente no fim de semana.",
+        "Não tem problema nenhum.",
+    ]
+    for sample in pt_br_samples:
+        res = analyze_text(sample, rule_scope="all")
+        assert "synt_ter_existencial" in [m.rule_id for m in res.matches], sample
+
+
+def test_travesseiros_de_sintra_not_flagged_as_pt_br() -> None:
+    pt_pt = "Comi dois travesseiros de Sintra e uma queijada na vila histórica."
+    res_pt = analyze_text(pt_pt, rule_scope="all")
+    assert res_pt.hit_count == 0, res_pt.matches
+
+    pt_br = "Troquei a fronha do travesseiro e arrumei os travesseiros na cama."
+    res_br = analyze_text(pt_br, rule_scope="all")
+    assert res_br.is_pt_br is True
+    assert any(m.rule_id == "lex_012" for m in res_br.matches)

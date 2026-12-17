@@ -11,8 +11,10 @@ Política legal do `CAMÕES-v1.0` (Opção 1 — zero zonas cinzentas):
 - Excluídos por omissão:
   * `amalia-llm/amalia-Nemotron-SFT-Math-v3` (continha linhas `cc-by-sa-4.0`);
   * `amalia-llm/smoltalk2_everyday_conv_pt` (gerado com Gemma 3 / termos Google);
-  * `amalia-llm/ptpt-linguistics-if` (sem metadados de licença no HF Hub — só entra com opt-in
-    explícito caso a equipa do AMALIA confirme `Apache-2.0` ou `CC-BY-4.0`).
+  * `amalia-llm/ptpt-linguistics-if` — licença `Apache-2.0` confirmada pela equipa AMALIA em
+    2026-12-14 (e já declarada no cartão do Hub). Mantém-se fora por omissão apenas para
+    reproduzir exatamente as releases `v1.0`–`v1.4` (treinadas sem ele); entra com opt-in
+    explícito (`allow_confirmed_linguistics_if=True`), só como alvo SFT e nunca em DPO.
 """
 
 from __future__ import annotations
@@ -101,7 +103,8 @@ def assert_v10_record_compliant(
         raise ValueError(f"Fonte bloqueada na política v1.0 limpa: {src}")
     if src == "amalia-llm/ptpt-linguistics-if" and not allow_confirmed_linguistics_if:
         raise ValueError(
-            "amalia-llm/ptpt-linguistics-if está excluído por omissão na v1.0 até confirmação explícita de licença."
+            "amalia-llm/ptpt-linguistics-if está excluído por omissão na linha v1.x (reprodutibilidade); "
+            "licença Apache-2.0 confirmada em 2026-12-14 — usar allow_confirmed_linguistics_if=True para incluir."
         )
     lic = normalize_license(str(record.get("license") or ""))
     if lic not in ALLOWED_PERMISSIVE_LICENSES:
