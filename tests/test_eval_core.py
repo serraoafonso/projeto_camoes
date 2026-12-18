@@ -2,6 +2,9 @@
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
 
 from camoes.clients.llm import split_thinking
 from camoes.data.decontamination import find_contaminated_examples
@@ -10,6 +13,7 @@ from camoes.eval.extractors import (
     extract_mcq_letter,
     math_answers_equivalent,
 )
+from camoes.eval.judge import judge_pt_pt_conversation
 
 
 def test_extract_mcq_letter_variants() -> None:
@@ -60,3 +64,49 @@ def test_tool_calling_tasks_jsonl_is_valid() -> None:
     assert len(ids) == len(set(ids))
     no_tool_rows = [r for r in rows if r["expected_tool"] is None]
     assert len(no_tool_rows) >= 4
+
+
+def test_judge_pt_pt_conversation_retries_on_context_size_overflow() -> None:
+    calls: list[str] = []
+
+    class _FakeJudgeClient:
+        config = SimpleNamespace(model="granite4.2:8b")
+
+        def chat(self, messages, temperature=0.0, max_tokens=300):  # noqa: ANN001, ARG002
+            content = messages[-1]["content"]
+            calls.append(content)
+            if len(calls) == 1:
+                raise RuntimeError(
+                    "HTTP 400: prompt length (5624 tokens) exceeds the available context size (4096 tokens)"
+                )
+            return SimpleNamespace(
+                content='{"score": 95, "variety": "pt-PT", "reason": "Português Europeu natural."}'
+            )
+
+    long_turn = "Resposta longa em português europeu. " * 250
+    verdict = judge_pt_pt_conversation(
+        _FakeJudgeClient(),  # type: ignore[arg-type]
+        user_turns=["Pergunta 1", "Pergunta 2", "Pergunta 3"],
+        assistant_turns=[long_turn, long_turn, long_turn],
+    )
+    assert len(calls) == 2
+    assert len(calls[1]) < len(calls[0])
+    assert "[…]" in calls[1]
+    assert verdict.score == 95.0
+    assert verdict.variety == "pt-PT"
+    assert verdict.parse_error is None
+
+
+def test_judge_pt_pt_conversation_propagates_non_context_errors() -> None:
+    class _FailingClient:
+        config = SimpleNamespace(model="granite4.2:8b")
+
+        def chat(self, messages, temperature=0.0, max_tokens=300):  # noqa: ANN001, ARG002
+            raise RuntimeError("Connection refused")
+
+    with pytest.raises(RuntimeError, match="Connection refused"):
+        judge_pt_pt_conversation(
+            _FailingClient(),  # type: ignore[arg-type]
+            user_turns=["Olá"],
+            assistant_turns=["Olá, em que posso ajudar?"],
+        )

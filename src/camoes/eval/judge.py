@@ -42,20 +42,39 @@ def judge_pt_pt_conversation(
     assistant_turns: list[str],
 ) -> JudgeVerdict:
     """Usa um modelo juiz para classificar a fidelidade pt-PT de uma conversa."""
-    lines: list[str] = []
-    for idx, (u, a) in enumerate(zip(user_turns, assistant_turns), start=1):
-        lines.append(f"[Turno {idx} — Utilizador]\n{u}")
-        lines.append(f"[Turno {idx} — Assistente]\n{a}")
-    transcript = "\n\n".join(lines)
+    def _build_transcript(max_turn_chars: int | None = None) -> str:
+        lines: list[str] = []
+        for idx, (u, a) in enumerate(zip(user_turns, assistant_turns), start=1):
+            u_txt = u if max_turn_chars is None or len(u) <= max_turn_chars else (u[:max_turn_chars] + " […]")
+            a_txt = a if max_turn_chars is None or len(a) <= max_turn_chars else (a[:max_turn_chars] + " […]")
+            lines.append(f"[Turno {idx} — Utilizador]\n{u_txt}")
+            lines.append(f"[Turno {idx} — Assistente]\n{a_txt}")
+        return "\n\n".join(lines)
 
-    resp = judge_client.chat(
-        messages=[
-            {"role": "system", "content": PT_PT_JUDGE_SYSTEM_PROMPT},
-            {"role": "user", "content": PT_PT_JUDGE_USER_TEMPLATE.format(transcript=transcript)},
-        ],
-        temperature=0.0,
-        max_tokens=300,
-    )
+    transcript = _build_transcript()
+    try:
+        resp = judge_client.chat(
+            messages=[
+                {"role": "system", "content": PT_PT_JUDGE_SYSTEM_PROMPT},
+                {"role": "user", "content": PT_PT_JUDGE_USER_TEMPLATE.format(transcript=transcript)},
+            ],
+            temperature=0.0,
+            max_tokens=300,
+        )
+    except RuntimeError as exc:
+        if "context size" not in str(exc).lower() and "4096" not in str(exc):
+            raise
+        # Conversas multi-turno longas (@1024) podem exceder 4096 tokens em juízes locais: aparar proporcionalmente
+        per_turn = max(600, 6500 // max(1, len(assistant_turns)))
+        transcript = _build_transcript(max_turn_chars=per_turn)
+        resp = judge_client.chat(
+            messages=[
+                {"role": "system", "content": PT_PT_JUDGE_SYSTEM_PROMPT},
+                {"role": "user", "content": PT_PT_JUDGE_USER_TEMPLATE.format(transcript=transcript)},
+            ],
+            temperature=0.0,
+            max_tokens=300,
+        )
 
     raw = resp.content.strip()
     match = _JSON_OBJ_RE.search(raw)
