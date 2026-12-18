@@ -18,7 +18,7 @@ from build_phase4_qwen4_prompts import (  # noqa: E402
 )
 from generate_phase4_qwen4_data import _check_math_match, _is_ptpt_clean  # noqa: E402
 from merge_qwen4_lora_for_vllm import _load_lora_deltas  # noqa: E402
-from train_qwen4_dpo import _sequence_logp_and_nll  # noqa: E402
+from train_qwen4_dpo import _sequence_logp_and_nll, apply_lora_adapter_inplace  # noqa: E402
 from train_qwen4_sft import IM_END_ID, IM_START_ID, _mask_assistant_spans_by_tokens  # noqa: E402
 
 
@@ -102,3 +102,25 @@ def test_load_lora_deltas_extracts_base_keys(tmp_path: Path) -> None:
     la, lb, scale = deltas[key]
     assert scale == 2.0
     assert torch.allclose(scale * (lb @ la), torch.full((8, 6), 4.0))
+
+
+def test_apply_lora_adapter_inplace_updates_weights_without_moving_device(tmp_path: Path) -> None:
+    (tmp_path / "adapter_config.json").write_text(
+        json.dumps({"r": 2, "lora_alpha": 4}), encoding="utf-8"
+    )
+    a = torch.ones((2, 4), dtype=torch.float32)
+    b = torch.full((3, 2), 0.5, dtype=torch.float32)
+    torch.save(
+        {
+            "base_model.model.proj.lora_A.weight": a,
+            "base_model.model.proj.lora_B.weight": b,
+        },
+        str(tmp_path / "adapter_model.bin"),
+    )
+    mod = torch.nn.Module()
+    mod.proj = torch.nn.Linear(4, 3, bias=False)
+    with torch.no_grad():
+        mod.proj.weight.zero_()
+    applied = apply_lora_adapter_inplace(mod, tmp_path)
+    assert applied == 1
+    assert torch.allclose(mod.proj.weight, torch.full((3, 4), 2.0))

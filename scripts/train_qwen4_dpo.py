@@ -38,7 +38,35 @@ from eval_qwen4_gpu import (  # noqa: E402
     QWEN4_LORA_TARGET_MODULES_REGEX,
     load_qwen4_model_and_tokenizer,
 )
+from merge_qwen4_lora_for_vllm import _load_lora_deltas  # noqa: E402
 from train_qwen4_sft import render_qwen4_sft_example  # noqa: E402
+
+
+def apply_lora_adapter_inplace(model: Any, adapter_dir: Path) -> int:
+    """Funde um adaptador LoRA diretamente nos pesos do modelo em VRAM/RAM sem `dispatch_model`."""
+    deltas = _load_lora_deltas(adapter_dir)
+    if not deltas:
+        raise RuntimeError(f"Nenhum peso LoRA encontrado em {adapter_dir}")
+    params = dict(model.named_parameters())
+    applied = 0
+    with torch.no_grad():
+        for base_key, (lora_a, lora_b, scale) in deltas.items():
+            target_key = None
+            if base_key in params:
+                target_key = base_key
+            elif base_key.startswith("model.") and base_key[len("model.") :] in params:
+                target_key = base_key[len("model.") :]
+            elif f"model.{base_key}" in params:
+                target_key = f"model.{base_key}"
+            if target_key is None:
+                raise KeyError(f"Parâmetro LoRA {base_key} não encontrado no modelo!")
+            p = params[target_key]
+            dev = p.device
+            orig_dtype = p.dtype
+            delta = scale * (lora_b.to(device=dev, dtype=torch.float32) @ lora_a.to(device=dev, dtype=torch.float32))
+            p.data.copy_((p.data.float() + delta).to(orig_dtype))
+            applied += 1
+    return applied
 
 
 def _sequence_logp_and_nll(
@@ -177,17 +205,16 @@ def main() -> int:
     model, tokenizer, eff_mode = load_qwen4_model_and_tokenizer(args.model_id, load_mode="bf16_ple_cpu")
     print(f"[INFO] Modelo base carregado ({eff_mode}).", flush=True)
 
-    # 2. Fundir adaptador SFT em RAM (0 GB extra disco/VRAM, âncora KL exata!)
-    from peft import LoraConfig, PeftModel, get_peft_model
+    # 2. Fundir adaptador SFT diretamente in-place (0 GB extra disco/VRAM, sem mexer nos devices!)
+    from peft import LoraConfig, get_peft_model
 
     if args.sft_adapter is not None:
-        print(f"[INFO] A fundir adaptador SFT em RAM a partir de {args.sft_adapter}...", flush=True)
-        model = PeftModel.from_pretrained(model, str(args.sft_adapter))
-        model = model.merge_and_unload()
+        print(f"[INFO] A fundir adaptador SFT in-place a partir de {args.sft_adapter}...", flush=True)
+        n_merged = apply_lora_adapter_inplace(model, args.sft_adapter)
         gc.collect()
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
-        print("[OK] Adaptador SFT fundido em RAM; pesos base agora ancoram exatamente o SFT.", flush=True)
+        print(f"[OK] {n_merged} tensores SFT fundidos in-place; pesos base agora ancoram exatamente o SFT.", flush=True)
 
     # 3. Renderizar pares DPO
     pairs: list[dict[str, Any]] = []
