@@ -240,6 +240,7 @@ def main() -> int:
     ap.add_argument("--max-grad-norm", type=float, default=1.0)
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--log-every", type=int, default=5)
+    ap.add_argument("--save-every-steps", type=int, default=0, help="Guarda checkpoint LoRA intermédio a cada N passos (0=desativado).")
     ap.add_argument("--mask-audit-only", action="store_true", help="Apenas audita a máscara e sai sem treinar.")
     args = ap.parse_args()
 
@@ -407,6 +408,11 @@ def main() -> int:
                     f"vram={peak_gb:.2f}GiB ({elapsed:.0f}s)",
                     flush=True,
                 )
+            if args.save_every_steps > 0 and opt_step % args.save_every_steps == 0 and opt_step < total_opt_steps:
+                ckpt_dir = args.output_dir / f"checkpoint-step-{opt_step:04d}"
+                ckpt_dir.mkdir(parents=True, exist_ok=True)
+                peft_model.save_pretrained(str(ckpt_dir))
+                print(f"  [CKPT] Checkpoint intermédio guardado em {ckpt_dir}", flush=True)
             if opt_step % 25 == 0:
                 gc.collect()
                 if torch.cuda.is_available():

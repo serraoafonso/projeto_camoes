@@ -17,7 +17,7 @@ from typing import Any
 
 from camoes.detector.analyzer import strip_non_prose
 
-AO90_DETECTOR_VERSION = "0.1.0"
+AO90_DETECTOR_VERSION = "0.2.0"
 
 
 @dataclass(frozen=True)
@@ -326,6 +326,43 @@ _PRE_AO90_SPECS: tuple[tuple[str, str, str, str], ...] = (
         "para_composto",
         r"\bpára-(?:brisas|choques|quedas|quedistas?|raios|sol|sóis|lamas?|ventos?)\b",
         "para-brisas / para-choques (sem acento no AO90)",
+    ),
+    (
+        "ao90_accionar",
+        "accionar",
+        r"\b(?:re)?accion(?:ar|a|am|as|ou|ei|ado|ada|ados|adas|ando|amento|amentos|istas?|ári[oa]s?)\b",
+        "acionar / acionamento / acionista",
+    ),
+    (
+        "ao90_recepcao",
+        "recepcao",
+        r"\b(?:recepç|concepç|percepç|decepç|excepç|intercepç|contracepç)(?:ão|ões)\b"
+        r"|\b(?:recepcion|decepcion|excepcion|concepcion)(?:ar|a|am|ou|ado|ada|ados|adas|ando|istas?|al|ais|almente)\b",
+        "receção / conceção / perceção / deceção",
+    ),
+    (
+        "ao90_rectificar",
+        "rectificar",
+        r"\brectific(?:ar|a|am|ou|ei|ado|ada|ados|adas|ando|ação|ações|ativ[oa]s?)\b",
+        "retificar / retificação",
+    ),
+    (
+        "ao90_leccionar",
+        "leccionar",
+        r"\bleccion(?:ar|a|am|ou|ei|ado|ada|ados|adas|ando|ação)\b",
+        "lecionar",
+    ),
+    (
+        "ao90_fraccionar",
+        "fraccionar",
+        r"\bfraccion(?:ar|a|am|ou|ei|ado|ada|ados|adas|ando|amento|amentos)\b",
+        "fracionar / fracionamento",
+    ),
+    (
+        "ao90_acento_diferencial",
+        "acento_diferencial",
+        r"\b(?:pára(?!-)|pêras?|pêlos?|pólos?)\b",
+        "para / pera / pelo / polo (acento diferencial eliminado no AO90)",
     ),
 )
 

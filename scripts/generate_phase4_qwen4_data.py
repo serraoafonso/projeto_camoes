@@ -42,9 +42,12 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from camoes.clients.llm import split_thinking  # noqa: E402
 from camoes.detector.analyzer import analyze_text  # noqa: E402
 from camoes.detector.ao90 import analyze_pre_ao90  # noqa: E402
+from camoes.detector.ptpt_purity import check_ptpt_purity  # noqa: E402
 from camoes.eval.extractors import extract_math_answer, math_answers_equivalent  # noqa: E402
 from camoes.eval.stats import is_degenerate_loop, is_truncated_turn  # noqa: E402
 from eval_adapter_gpu import parse_qwen35_tool_calls  # noqa: E402
+
+_DEFAULT_BEST_OF_TEMPS: tuple[float, ...] = (0.35, 0.55, 0.72, 0.85)
 
 
 def _normalize_math_pt(ans: str | None) -> str:
@@ -67,7 +70,14 @@ def _check_math_match(response_text: str, reference: str) -> bool:
     return math_answers_equivalent(_normalize_math_pt(pred), _normalize_math_pt(reference))
 
 
-def _is_ptpt_clean(text: str, finish_reason: str | None) -> tuple[bool, dict[str, Any]]:
+def _is_ptpt_clean(
+    text: str,
+    finish_reason: str | None,
+    *,
+    prompt_text: str = "",
+    check_oov: bool = True,
+    max_oov: int = 0,
+) -> tuple[bool, dict[str, Any]]:
     if not text or len(text.strip()) < 15:
         return False, {"reason": "empty_or_short"}
     if finish_reason == "length":
@@ -76,13 +86,27 @@ def _is_ptpt_clean(text: str, finish_reason: str | None) -> tuple[bool, dict[str
         return False, {"reason": "loop"}
     if is_truncated_turn(text):
         return False, {"reason": "truncated"}
-    det_all = analyze_text(text, rule_scope="all")
-    ao90 = analyze_pre_ao90(text)
-    if det_all.hit_count > 0:
-        return False, {"reason": "pt_br", "pt_br_hits": det_all.hit_count}
-    if ao90.hit_count > 0:
-        return False, {"reason": "pre_ao90", "pre_ao90_hits": ao90.hit_count}
-    return True, {"pt_br_hits": 0, "pre_ao90_hits": 0}
+    rep = check_ptpt_purity(
+        text,
+        prompt_text=prompt_text,
+        rule_scope="all",
+        check_oov=check_oov,
+        max_oov=max_oov,
+    )
+    if not rep.is_pure:
+        primary = rep.reasons[0].split(":")[0] if rep.reasons else "impure"
+        return False, {
+            "reason": primary,
+            "reasons": rep.reasons,
+            "cjk_hits": rep.cjk_hits,
+            "pt_br_hits": rep.pt_br_hits,
+            "pre_ao90_hits": rep.pre_ao90_hits,
+            "spanish_hits": len(rep.spanish_hits),
+            "english_hits": len(rep.english_hits),
+            "gender_hits": len(rep.gender_hits),
+            "oov_count": len(rep.oov_words),
+        }
+    return True, {"pt_br_hits": 0, "pre_ao90_hits": 0, "oov_count": len(rep.oov_words)}
 
 
 class VLLMGenerator:
@@ -187,12 +211,20 @@ class VLLMGenerator:
         raise RuntimeError(f"vLLM call failed after {self.max_retries} retries: {last_err}") from last_err
 
 
-def _generate_sft_item(gen: VLLMGenerator, item: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
+def _generate_sft_item(
+    gen: VLLMGenerator,
+    item: dict[str, Any],
+    *,
+    best_of: int = 4,
+    max_oov: int = 0,
+    check_oov: bool = True,
+) -> tuple[dict[str, Any] | None, str]:
     mode = item["generation_mode"]
     effort = item.get("reasoning_effort", "off")
     preserve_thinking = bool(item.get("preserve_thinking", effort != "off"))
     gen_sys = str(item.get("generation_system_prompt") or "").strip()
     train_sys = str(item.get("train_system_prompt") or "").strip()
+    temps = _DEFAULT_BEST_OF_TEMPS[: max(1, min(best_of, len(_DEFAULT_BEST_OF_TEMPS)))]
 
     # 1. Human gold SFT target (amalia-llm/ptpt-linguistics-if Apache-2.0 — intocado!)
     if mode == "human_sft_target":
@@ -242,7 +274,13 @@ def _generate_sft_item(gen: VLLMGenerator, item: dict[str, Any]) -> tuple[dict[s
         if expected_tool is None:
             if calls:
                 return None, "tool_unexpected_call"
-            ok, info = _is_ptpt_clean(res1["content"], res1["finish_reason"])
+            ok, info = _is_ptpt_clean(
+                res1["content"],
+                res1["finish_reason"],
+                prompt_text=user_msg,
+                check_oov=check_oov,
+                max_oov=max_oov,
+            )
             if not ok:
                 return None, f"tool_notool_{info['reason']}"
             train_msgs = ([{"role": "system", "content": train_sys}] if train_sys else []) + [
@@ -291,9 +329,10 @@ def _generate_sft_item(gen: VLLMGenerator, item: dict[str, Any]) -> tuple[dict[s
                 {"role": "assistant", "content": "", "tool_calls": [api_call]},
                 tool_msg,
             ]
-            # Best-of-2 para resposta final em pt-PT AO90 limpo
+            # Best-of-N para resposta final em pt-PT AO90 estritamente pura
             final_content = None
-            for temp in (0.35, 0.65):
+            tool_prompt_ctx = f"{user_msg}\n{tool_payload}"
+            for temp in temps:
                 res2 = gen.complete(
                     followup_msgs,
                     reasoning_effort="off",
@@ -301,7 +340,13 @@ def _generate_sft_item(gen: VLLMGenerator, item: dict[str, Any]) -> tuple[dict[s
                     max_tokens=512,
                     tools=tools,
                 )
-                ok, _ = _is_ptpt_clean(res2["content"], res2["finish_reason"])
+                ok, _ = _is_ptpt_clean(
+                    res2["content"],
+                    res2["finish_reason"],
+                    prompt_text=tool_prompt_ctx,
+                    check_oov=check_oov,
+                    max_oov=max_oov,
+                )
                 if ok and not res2["tool_calls"]:
                     final_content = res2["content"]
                     break
@@ -351,10 +396,11 @@ def _generate_sft_item(gen: VLLMGenerator, item: dict[str, Any]) -> tuple[dict[s
             "messages": [{"role": "user", "content": user_msg}, asst_msg],
         }, "ok"
 
-    # 4. Tarefas pt-PT (OPCD Single-Turn, Multi-Turn, Grounded, Fact-Card, IF, Safety)
+    # 4. Tarefas pt-PT (OPCD Single-Turn, Multi-Turn, Grounded, Fact-Card, IF, Exames/MCQ, Safety)
     user_turns = list(item["user_turns"])
     g_ctx = str(item.get("grounding_context") or "").strip()
     strip_g = bool(item.get("strip_grounding_at_train", False))
+    expected_mcq = str(item.get("expected_mcq_letter") or "").strip().upper()
 
     gen_user_0 = user_turns[0]
     if g_ctx:
@@ -375,21 +421,34 @@ def _generate_sft_item(gen: VLLMGenerator, item: dict[str, Any]) -> tuple[dict[s
     if mode in {"on_policy_long_context_ptpt", "on_policy_grounded"}:
         max_tok = max(max_tok, 1200)
 
+    prompt_ctx_acc = g_ctx
     for t_idx, raw_u in enumerate(user_turns):
         u_gen = gen_user_0 if t_idx == 0 else raw_u
         u_train = train_user_0 if t_idx == 0 else raw_u
+        prompt_ctx_acc = f"{prompt_ctx_acc}\n{raw_u}"
         gen_history.append({"role": "user", "content": u_gen})
 
         chosen_res = None
         last_reason = "unknown"
-        for temp in (0.45, 0.72):
+        for temp in temps:
             res = gen.complete(
                 gen_history,
                 reasoning_effort=effort,
                 temperature=temp,
                 max_tokens=max_tok,
             )
-            ok, info = _is_ptpt_clean(res["content"], res["finish_reason"])
+            ok, info = _is_ptpt_clean(
+                res["content"],
+                res["finish_reason"],
+                prompt_text=prompt_ctx_acc,
+                check_oov=check_oov,
+                max_oov=max_oov,
+            )
+            if ok and expected_mcq and t_idx == 0:
+                m_ans = re.search(r"\b(?:resposta\s*(?:correta)?\s*[:é]\s*)?\(?([A-D])\)?\b", res["content"], re.I)
+                if not m_ans or m_ans.group(1).upper() != expected_mcq:
+                    ok = False
+                    info = {"reason": "mcq_wrong_letter"}
             if ok:
                 chosen_res = res
                 break
@@ -417,9 +476,27 @@ def _generate_sft_item(gen: VLLMGenerator, item: dict[str, Any]) -> tuple[dict[s
     }, "ok"
 
 
-def _mine_dpo_item(gen: VLLMGenerator, item: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
-    # Par curado direto (AO90 / pt-PT quotidiano)
+def _mine_dpo_item(
+    gen: VLLMGenerator,
+    item: dict[str, Any],
+    *,
+    best_of: int = 4,
+    max_oov: int = 0,
+    check_oov: bool = True,
+) -> tuple[dict[str, Any] | None, str]:
+    temps = _DEFAULT_BEST_OF_TEMPS[: max(1, min(best_of, len(_DEFAULT_BEST_OF_TEMPS)))]
+
+    # Par curado direto (AO90 / pt-PT quotidiano / anti-portunhol / anti-anglicismos)
     if item.get("kind") == "curated_pair":
+        prompt_txt = " ".join(m.get("content", "") for m in item["messages_prompt"])
+        ch_rep = check_ptpt_purity(
+            str(item["chosen"]),
+            prompt_text=prompt_txt,
+            rule_scope="all",
+            check_oov=False,
+        )
+        if not ch_rep.is_pure:
+            return None, f"curated_chosen_impure_{ch_rep.reasons[0] if ch_rep.reasons else 'unknown'}"
         return {
             "task_id": item["task_id"],
             "domain": item.get("domain", ""),
@@ -431,11 +508,12 @@ def _mine_dpo_item(gen: VLLMGenerator, item: dict[str, Any]) -> tuple[dict[str, 
             "reason": item.get("reason", "curated"),
         }, "ok_curated"
 
-    # Mineração on-policy: gera turno(s) com Base (sem system prompt) vs OPCD (limpo)
+    # Mineração on-policy: gera turno(s) com Base (sem system prompt) vs OPCD (estritamente puro)
     user_turns = list(item["user_turns"])
     g_ctx = str(item.get("grounding_context") or "").strip()
     u0 = f"{user_turns[0]}\n\nContexto de referência:\n{g_ctx}" if g_ctx else user_turns[0]
     eff_turns = [u0] + user_turns[1:]
+    full_prompt_txt = f"{g_ctx}\n" + "\n".join(user_turns)
 
     # Se multi-turno, construir prefixo limpo até ao último turno e contrastar no turno alvo
     prefix_msgs: list[dict[str, Any]] = []
@@ -443,17 +521,28 @@ def _mine_dpo_item(gen: VLLMGenerator, item: dict[str, Any]) -> tuple[dict[str, 
     if len(eff_turns) > 1:
         sys_prefix = [{"role": "system", "content": chosen_sys}] if chosen_sys else []
         for u_prev in eff_turns[:-1]:
-            res_p = gen.complete(
-                sys_prefix + prefix_msgs + [{"role": "user", "content": u_prev}],
-                reasoning_effort="off",
-                temperature=0.4,
-                max_tokens=700,
-            )
-            ok_p, _ = _is_ptpt_clean(res_p["content"], res_p["finish_reason"])
-            if not ok_p:
+            ok_p_text = None
+            for temp in temps[:2]:
+                res_p = gen.complete(
+                    sys_prefix + prefix_msgs + [{"role": "user", "content": u_prev}],
+                    reasoning_effort="off",
+                    temperature=temp,
+                    max_tokens=700,
+                )
+                ok_p, _ = _is_ptpt_clean(
+                    res_p["content"],
+                    res_p["finish_reason"],
+                    prompt_text=full_prompt_txt,
+                    check_oov=check_oov,
+                    max_oov=max_oov,
+                )
+                if ok_p:
+                    ok_p_text = res_p["content"]
+                    break
+            if not ok_p_text:
                 return None, "dpo_prefix_impure"
             prefix_msgs.append({"role": "user", "content": u_prev})
-            prefix_msgs.append({"role": "assistant", "content": res_p["content"]})
+            prefix_msgs.append({"role": "assistant", "content": ok_p_text})
 
     target_prompt = prefix_msgs + [{"role": "user", "content": eff_turns[-1]}]
 
@@ -463,29 +552,57 @@ def _mine_dpo_item(gen: VLLMGenerator, item: dict[str, Any]) -> tuple[dict[str, 
     if not rej_text or len(rej_text) < 25:
         return None, "dpo_rej_empty"
 
-    rej_ptbr = analyze_text(rej_text, rule_scope="all").hit_count
-    rej_ao90 = analyze_pre_ao90(rej_text).hit_count
+    rej_rep = check_ptpt_purity(
+        rej_text,
+        prompt_text=full_prompt_txt,
+        rule_scope="all",
+        check_oov=check_oov,
+        max_oov=0,
+    )
+    rej_ptbr = rej_rep.pt_br_hits
+    rej_ao90 = rej_rep.pre_ao90_hits
+    rej_cjk = rej_rep.cjk_hits
+    rej_spanish = len(rej_rep.spanish_hits)
+    rej_english = len(rej_rep.english_hits)
+    rej_gender = len(rej_rep.gender_hits)
+    rej_oov = len(rej_rep.oov_words)
     rej_trunc = rej["finish_reason"] == "length" or is_truncated_turn(rej_text)
     rej_loop = is_degenerate_loop(rej_text)
 
-    # 2) Chosen: Qwen4 OPCD com prompt pt-PT AO90 conciso (Best-of-2 estritamente limpo)
+    # 2) Chosen: Qwen4 OPCD com prompt pt-PT AO90 conciso (Best-of-N estritamente puro!)
     sys_chosen = [{"role": "system", "content": chosen_sys}] if chosen_sys else []
     ch_text = None
-    for temp in (0.4, 0.7):
+    for temp in temps:
         ch = gen.complete(sys_chosen + target_prompt, reasoning_effort="off", temperature=temp, max_tokens=850)
-        ok, _ = _is_ptpt_clean(ch["content"], ch["finish_reason"])
+        ok, _ = _is_ptpt_clean(
+            ch["content"],
+            ch["finish_reason"],
+            prompt_text=full_prompt_txt,
+            check_oov=check_oov,
+            max_oov=max_oov,
+        )
         if ok:
             ch_text = ch["content"]
             break
     if not ch_text:
         return None, "dpo_chosen_impure"
 
-    # Só guardar par se houver sinal claro e genuíno de melhoria!
+    # Só guardar par se houver sinal claro e genuíno de melhoria de pureza/qualidade!
     reasons: list[str] = []
-    if rej_ptbr > 0:
-        reasons.append(f"ptbr:{rej_ptbr}")
+    if rej_cjk > 0:
+        reasons.append(f"cjk:{rej_cjk}")
     if rej_ao90 > 0:
         reasons.append(f"ao90:{rej_ao90}")
+    if rej_ptbr > 0:
+        reasons.append(f"ptbr:{rej_ptbr}")
+    if rej_spanish > 0:
+        reasons.append(f"spanish:{rej_spanish}")
+    if rej_english > 0:
+        reasons.append(f"english:{rej_english}")
+    if rej_gender > 0:
+        reasons.append(f"gender:{rej_gender}")
+    if rej_oov >= 2:
+        reasons.append(f"oov:{rej_oov}")
     if rej_trunc:
         reasons.append("trunc")
     if rej_loop:
@@ -509,6 +626,11 @@ def _mine_dpo_item(gen: VLLMGenerator, item: dict[str, Any]) -> tuple[dict[str, 
         "reason": "+".join(reasons),
         "rejected_ptbr_hits": rej_ptbr,
         "rejected_ao90_hits": rej_ao90,
+        "rejected_cjk_hits": rej_cjk,
+        "rejected_spanish_hits": rej_spanish,
+        "rejected_english_hits": rej_english,
+        "rejected_gender_hits": rej_gender,
+        "rejected_oov_count": rej_oov,
         "rejected_truncated": rej_trunc,
     }, "ok_mined"
 
@@ -591,14 +713,30 @@ def main() -> int:
     ap.add_argument("--dpo-prompts", type=Path, default=ROOT / "data/phase4/qwen4_v01/dpo_prompts.jsonl")
     ap.add_argument("--out-dir", type=Path, default=ROOT / "data/phase4/qwen4_v01")
     ap.add_argument("--concurrency", type=int, default=14)
+    ap.add_argument("--best-of", type=int, default=4, help="Número de tentativas Best-of-N por turno pt-PT (1..4).")
+    ap.add_argument("--max-oov", type=int, default=0, help="Máximo de palavras OOV toleradas pelo porteiro pt-PT.")
+    ap.add_argument("--disable-oov-check", action="store_true", help="Desativa verificação Hunspell OOV (mantém CJK/AO90/pt-BR/ES/EN).")
     ap.add_argument("--skip-sft", action="store_true")
     ap.add_argument("--skip-dpo", action="store_true")
     ap.add_argument("--sft-limit", type=int, default=None)
     ap.add_argument("--dpo-limit", type=int, default=None)
     args = ap.parse_args()
 
+    check_oov = not args.disable_oov_check
+    if check_oov:
+        from camoes.detector.ptpt_purity import get_ptpt_dictionary
+
+        d_obj = get_ptpt_dictionary(auto_download=True)
+        print(f"[INFO] Porteiro pt-PT estrito: best_of={args.best_of}, max_oov={args.max_oov}, hunspell_active={d_obj is not None}", flush=True)
+
     gen = VLLMGenerator(base_url=args.base_url, model=args.model, api_key=args.api_key)
-    summary: dict[str, Any] = {"model": args.model, "base_url": args.base_url}
+    summary: dict[str, Any] = {
+        "model": args.model,
+        "base_url": args.base_url,
+        "best_of": args.best_of,
+        "max_oov": args.max_oov,
+        "check_oov": check_oov,
+    }
 
     if not args.skip_sft and args.sft_prompts.exists():
         sft_items = _load_jsonl(args.sft_prompts)
@@ -607,7 +745,9 @@ def main() -> int:
         summary["sft"] = _run_pool(
             sft_items,
             args.out_dir / "sft_train.jsonl",
-            lambda it: _generate_sft_item(gen, it),
+            lambda it: _generate_sft_item(
+                gen, it, best_of=args.best_of, max_oov=args.max_oov, check_oov=check_oov
+            ),
             concurrency=args.concurrency,
             label="SFT",
         )
@@ -619,7 +759,9 @@ def main() -> int:
         summary["dpo"] = _run_pool(
             dpo_items,
             args.out_dir / "dpo_train.jsonl",
-            lambda it: _mine_dpo_item(gen, it),
+            lambda it: _mine_dpo_item(
+                gen, it, best_of=args.best_of, max_oov=args.max_oov, check_oov=check_oov
+            ),
             concurrency=args.concurrency,
             label="DPO",
         )
