@@ -241,6 +241,7 @@ def main() -> int:
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--log-every", type=int, default=5)
     ap.add_argument("--save-every-steps", type=int, default=0, help="Guarda checkpoint LoRA intermédio a cada N passos (0=desativado).")
+    ap.add_argument("--resume-from", type=Path, default=None, help="Diretoria de checkpoint intermédio (`checkpoint-step-XXXX`) para retomar o treino exatamente de onde parou.")
     ap.add_argument("--mask-audit-only", action="store_true", help="Apenas audita a máscara e sai sem treinar.")
     args = ap.parse_args()
 
@@ -287,23 +288,33 @@ def main() -> int:
         return 0
 
     assert model is not None
-    from peft import LoraConfig, get_peft_model
+    from peft import LoraConfig, PeftModel, get_peft_model
 
-    # 3. Preparar LoRA BF16 apenas no tronco de linguagem
+    # 3. Preparar LoRA BF16 apenas no tronco de linguagem (ou retomar checkpoint existente)
     if hasattr(model, "gradient_checkpointing_enable"):
         model.gradient_checkpointing_enable()
     if hasattr(model, "config") and hasattr(model.config, "use_cache"):
         model.config.use_cache = False
 
-    lora_cfg = LoraConfig(
-        r=args.lora_r,
-        lora_alpha=args.lora_alpha,
-        lora_dropout=args.lora_dropout,
-        bias="none",
-        target_modules=QWEN4_LORA_TARGET_MODULES_REGEX,
-        task_type="CAUSAL_LM",
-    )
-    peft_model = get_peft_model(model, lora_cfg)
+    resume_state: dict[str, Any] | None = None
+    if args.resume_from is not None:
+        if not args.resume_from.exists():
+            raise FileNotFoundError(f"Checkpoint para retoma não encontrado: {args.resume_from}")
+        peft_model = PeftModel.from_pretrained(model, str(args.resume_from), is_trainable=True)
+        state_file = args.resume_from / "trainer_state.json"
+        if state_file.exists():
+            resume_state = json.loads(state_file.read_text(encoding="utf-8"))
+        print(f"[RESUME] Adaptador LoRA retomado de {args.resume_from} (estado={resume_state})", flush=True)
+    else:
+        lora_cfg = LoraConfig(
+            r=args.lora_r,
+            lora_alpha=args.lora_alpha,
+            lora_dropout=args.lora_dropout,
+            bias="none",
+            target_modules=QWEN4_LORA_TARGET_MODULES_REGEX,
+            task_type="CAUSAL_LM",
+        )
+        peft_model = get_peft_model(model, lora_cfg)
     matched = [n for n, p in peft_model.named_parameters() if p.requires_grad]
     has_visual = any("visual" in n for n in matched)
     has_ple = any("ple" in n or "ngram" in n for n in matched)
@@ -362,8 +373,23 @@ def main() -> int:
     accum_loss = 0.0
     accum_count = 0
     opt_step = 0
+    skip_micro_until = 0
+    if resume_state is not None:
+        opt_step = int(resume_state.get("opt_step", 0))
+        skip_micro_until = int(resume_state.get("micro_idx", opt_step * args.grad_accum))
+        history = list(resume_state.get("history", []))
+        opt_pt = args.resume_from / "optimizer.pt" if args.resume_from is not None else None
+        if opt_pt is not None and opt_pt.exists():
+            optimizer.load_state_dict(torch.load(opt_pt, map_location="cpu"))
+            print(f"[RESUME] Estado do otimizador AdamW carregado de {opt_pt}", flush=True)
+        print(
+            f"[RESUME] A saltar {skip_micro_until} micro-amostras já treinadas (retoma no passo {opt_step + 1}/{total_opt_steps}).",
+            flush=True,
+        )
 
     for micro_idx, sample_idx in enumerate(order, start=1):
+        if micro_idx <= skip_micro_until:
+            continue
         ex = rendered[sample_idx]
         input_ids = torch.tensor([ex["input_ids"]], dtype=torch.long, device=dev)
         labels = torch.tensor([ex["labels"]], dtype=torch.long, device=dev)
@@ -412,7 +438,24 @@ def main() -> int:
                 ckpt_dir = args.output_dir / f"checkpoint-step-{opt_step:04d}"
                 ckpt_dir.mkdir(parents=True, exist_ok=True)
                 peft_model.save_pretrained(str(ckpt_dir))
-                print(f"  [CKPT] Checkpoint intermédio guardado em {ckpt_dir}", flush=True)
+                torch.save(optimizer.state_dict(), ckpt_dir / "optimizer.pt")
+                (ckpt_dir / "trainer_state.json").write_text(
+                    json.dumps(
+                        {
+                            "opt_step": opt_step,
+                            "micro_idx": micro_idx,
+                            "total_steps": total_opt_steps,
+                            "seed": args.seed,
+                            "grad_accum": args.grad_accum,
+                            "lr": args.lr,
+                            "history": history,
+                        },
+                        indent=2,
+                        ensure_ascii=False,
+                    ),
+                    encoding="utf-8",
+                )
+                print(f"  [CKPT] Checkpoint intermédio (+optimizer/state) guardado em {ckpt_dir}", flush=True)
             if opt_step % 25 == 0:
                 gc.collect()
                 if torch.cuda.is_available():
