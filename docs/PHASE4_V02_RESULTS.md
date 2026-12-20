@@ -110,8 +110,11 @@ Esta tabela mede **diretamente** as 4 causas raiz descobertas na auditoria cega 
 
 ---
 
-## 6. Próximos Passos (Pós-Auditoria Opus + Neon)
+## 6. Auditoria Cega & Próximos Passos
 
-1. Correr a avaliação cega dos `50` pares de `v0.2` com **Opus** e **Neon** usando `RUBRICA_OPUS_NEON.md` e desocultar com `scripts/score_blind_ab_human_review.py` para medir o ganho real de pureza pt-PT face à `v0.1` (`6–19` vs AMALIA).
-2. Com base nesse veredicto:
-   - Se a pureza contra o `AMALIA-9B` ainda estiver limitada por fugas de vocabulário/CJK do `lm_head` + PLE congelados, planear a `v0.3` com: (a) **supressão de logits CJK/scripts não-latinos** em inferência + (b) **LoRA com maior capacidade (`r=32` / `modules_to_save` seletivo ou adaptação de projeções adicionais / treino `v0.3` em H200/Deucalion)** + (c) DPO mais cirúrgico focado exclusivamente em pares de contraste mínimo (mesmo conteúdo, corrigindo apenas Portunhol/AO90/CJK) para eliminar o *trade-off* em `iave_clean` e `pt_c`.
+1. **Juiz 1 (Neon High) concluído (`2026-12-20`) — ver relatório completo em [PHASE4_V02_BLIND_AUDIT.md](PHASE4_V02_BLIND_AUDIT.md):**
+   - vs `Qwen4-35B-A3B-Base` (`n=25`): **`20–3–2`** em pt-PT (`87,0%` ex-empates) e **`20–4–1`** em Qualidade Global (`83,3%` ex-empates).
+   - vs `AMALIA-9B-0626-DPO` (`n=25`): **`13–9–3`** em Qualidade Global (`59,1%` ex-empates), mas **`6–15–4`** em Pureza pt-PT (`28,6%` ex-empates) → **`NO-GO` pré-release**, confirmando o teto arquitetural do LoRA `0,034%` com PLE/`lm_head`/experts congelados.
+2. **Próximos passos:**
+   - Opcionalmente correr o 2.º juiz LLM (**Opus**) sobre o mesmo `results/blind_ab_review_35b_v02/blind_ab_pairs.json` (intacto).
+   - Atacar o teto arquitetural na próxima iteração: ou (a) supressão CJK + maior capacidade de adaptação (`lm_head`/experts) no `Qwen4-35B-A3B`, ou (b) sondagem `Fase 0` de modelos base densos `Apache-2.0` (`~30B`) onde o LoRA/FT adapta 100% das camadas FFN e o `lm_head` sem tabela PLE congelada.
