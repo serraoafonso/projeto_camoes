@@ -15,6 +15,7 @@ from muse_utils import (  # noqa: E402
     MUSE_LORA_TARGET_MODULES_REGEX,
     MUSE_START_TOKEN_ID,
     build_muse_vllm_serve_command,
+    chunked_muse_lm_head_logp_and_nll,
     chunked_sequence_logp_and_nll,
     chunked_sft_loss,
     isolate_last_assistant_turn_labels,
@@ -86,6 +87,38 @@ def test_chunked_logp_and_grad_match_naive_log_softmax():
     # SFT helper matches
     sft = chunked_sft_loss(logits_b.detach(), labels, chunk_size=16)
     assert torch.allclose(sft, ref_nll.detach(), atol=1e-4, rtol=1e-4)
+
+
+def test_chunked_muse_lm_head_matches_exact_softcap_forward():
+    torch.manual_seed(13)
+    hidden_dim, vocab, seq = 32, 256, 70
+    mult, softcap = 0.19611613513818404, 20.0
+    lm_head = torch.nn.Linear(hidden_dim, vocab, bias=False, dtype=torch.bfloat16)
+    h_a = torch.randn(1, seq, hidden_dim, dtype=torch.bfloat16, requires_grad=True)
+    h_b = h_a.detach().clone().requires_grad_(True)
+    labels = torch.randint(0, vocab, (1, seq))
+    labels[:, :35] = -100  # Primeira metade mascarada (salta lm_head no chunked!)
+    weights = torch.ones((1, seq), dtype=torch.float32)
+    weights[:, :35] = 0.0
+    weights[:, 40:50] = 0.15
+
+    # Exato como em MuseGlimmerForConditionalGeneration.forward()
+    logits = lm_head(h_a)
+    logits = logits * mult
+    logits = torch.tanh(logits / softcap) * softcap
+    ref_w, ref_raw, ref_nll = chunked_sequence_logp_and_nll(logits, labels, weights=weights, chunk_size=100)
+    (ref_w - 0.15 * ref_nll).backward()
+
+    # Chunked lm_head + softcap
+    cw, craw, cnll = chunked_muse_lm_head_logp_and_nll(
+        h_b, lm_head, labels, output_multiplier=mult, final_logit_softcapping=softcap, weights=weights, chunk_size=12
+    )
+    (cw - 0.15 * cnll).backward()
+
+    assert torch.allclose(cw, ref_w, atol=1e-4, rtol=1e-4)
+    assert torch.allclose(craw, ref_raw, atol=1e-4, rtol=1e-4)
+    assert torch.allclose(cnll, ref_nll, atol=1e-4, rtol=1e-4)
+    assert torch.allclose(h_a.grad.float(), h_b.grad.float(), atol=1e-3, rtol=1e-3)
 
 
 def test_mask_fallback_and_isolate_last_turn():

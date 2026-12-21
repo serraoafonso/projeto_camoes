@@ -42,7 +42,7 @@ from muse_utils import (  # noqa: E402
     MUSE_DEFAULT_TRAIN_DATE,
     MUSE_LORA_TARGET_MODULES_REGEX,
     MUSE_MODEL_ID,
-    chunked_sequence_logp_and_nll,
+    chunked_muse_lm_head_logp_and_nll,
     isolate_last_assistant_turn_labels,
     load_muse_bf16_text_gpu,
     render_muse_sft_example,
@@ -234,6 +234,9 @@ def main() -> int:
 
     # 4. Pré-calcular reference log-probs UMA SÓ VEZ antes de anexar o LoRA DPO
     dev = model.model.language_model.embed_tokens.weight.device
+    text_cfg = model.config.text_config
+    out_mult = float(getattr(text_cfg, "output_multiplier", 1.0))
+    softcap = getattr(text_cfg, "final_logit_softcapping", None)
     model.eval()
     t_ref = time.perf_counter()
     print("[INFO] A pré-calcular reference log-probs (modelo referência congelado)...", flush=True)
@@ -246,12 +249,28 @@ def main() -> int:
             r_lbl = torch.tensor([p["rejected_labels"]], dtype=torch.long, device=dev)
             r_w = torch.tensor([p["rejected_weights"]], dtype=torch.float32, device=dev)
 
-            c_out = model(input_ids=c_ids, attention_mask=torch.ones_like(c_ids))
-            ref_cw, ref_craw, _ = chunked_sequence_logp_and_nll(c_out.logits, c_lbl, weights=c_w, chunk_size=args.chunk_size)
+            c_out = model.model(input_ids=c_ids, attention_mask=torch.ones_like(c_ids), use_cache=False)
+            ref_cw, ref_craw, _ = chunked_muse_lm_head_logp_and_nll(
+                c_out.last_hidden_state,
+                model.lm_head,
+                c_lbl,
+                output_multiplier=out_mult,
+                final_logit_softcapping=softcap,
+                weights=c_w,
+                chunk_size=args.chunk_size,
+            )
             del c_out
 
-            r_out = model(input_ids=r_ids, attention_mask=torch.ones_like(r_ids))
-            ref_rw, ref_rraw, _ = chunked_sequence_logp_and_nll(r_out.logits, r_lbl, weights=r_w, chunk_size=args.chunk_size)
+            r_out = model.model(input_ids=r_ids, attention_mask=torch.ones_like(r_ids), use_cache=False)
+            ref_rw, ref_rraw, _ = chunked_muse_lm_head_logp_and_nll(
+                r_out.last_hidden_state,
+                model.lm_head,
+                r_lbl,
+                output_multiplier=out_mult,
+                final_logit_softcapping=softcap,
+                weights=r_w,
+                chunk_size=args.chunk_size,
+            )
             del r_out
 
             p["ref_chosen_wlogp"] = float(ref_cw.cpu().item())
@@ -333,6 +352,8 @@ def main() -> int:
     }
     opt_step = 0
 
+    base_gen_model = peft_model.base_model.model
+
     for micro_idx, pair_idx in enumerate(order, start=1):
         p = pairs[pair_idx]
         c_ids = torch.tensor([p["chosen_ids"]], dtype=torch.long, device=dev)
@@ -342,15 +363,27 @@ def main() -> int:
         r_lbl = torch.tensor([p["rejected_labels"]], dtype=torch.long, device=dev)
         r_w = torch.tensor([p["rejected_weights"]], dtype=torch.float32, device=dev)
 
-        c_out = peft_model(input_ids=c_ids, attention_mask=torch.ones_like(c_ids))
-        pol_cw, pol_craw, nll_c = chunked_sequence_logp_and_nll(
-            c_out.logits, c_lbl, weights=c_w, chunk_size=args.chunk_size
+        c_out = base_gen_model.model(input_ids=c_ids, attention_mask=torch.ones_like(c_ids), use_cache=False)
+        pol_cw, pol_craw, nll_c = chunked_muse_lm_head_logp_and_nll(
+            c_out.last_hidden_state,
+            base_gen_model.lm_head,
+            c_lbl,
+            output_multiplier=out_mult,
+            final_logit_softcapping=softcap,
+            weights=c_w,
+            chunk_size=args.chunk_size,
         )
         del c_out
 
-        r_out = peft_model(input_ids=r_ids, attention_mask=torch.ones_like(r_ids))
-        pol_rw, pol_rraw, _ = chunked_sequence_logp_and_nll(
-            r_out.logits, r_lbl, weights=r_w, chunk_size=args.chunk_size
+        r_out = base_gen_model.model(input_ids=r_ids, attention_mask=torch.ones_like(r_ids), use_cache=False)
+        pol_rw, pol_rraw, _ = chunked_muse_lm_head_logp_and_nll(
+            r_out.last_hidden_state,
+            base_gen_model.lm_head,
+            r_lbl,
+            output_multiplier=out_mult,
+            final_logit_softcapping=softcap,
+            weights=r_w,
+            chunk_size=args.chunk_size,
         )
         del r_out
 

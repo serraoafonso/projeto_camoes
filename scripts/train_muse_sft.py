@@ -37,7 +37,7 @@ from muse_utils import (  # noqa: E402
     MUSE_EOT_TOKEN_ID,
     MUSE_LORA_TARGET_MODULES_REGEX,
     MUSE_MODEL_ID,
-    chunked_sft_loss,
+    chunked_muse_lm_head_logp_and_nll,
     load_muse_bf16_text_gpu,
     render_muse_sft_example,
     unwrap_text_tokenizer,
@@ -257,6 +257,11 @@ def main() -> int:
         if opt_pt is not None and opt_pt.exists():
             optimizer.load_state_dict(torch.load(opt_pt, map_location="cpu"))
 
+    base_gen_model = peft_model.base_model.model
+    text_cfg = base_gen_model.config.text_config
+    out_mult = float(getattr(text_cfg, "output_multiplier", 1.0))
+    softcap = getattr(text_cfg, "final_logit_softcapping", None)
+
     for micro_idx, sample_idx in enumerate(order, start=1):
         if micro_idx <= skip_micro_until:
             continue
@@ -265,14 +270,21 @@ def main() -> int:
         labels = torch.tensor([ex["labels"]], dtype=torch.long, device=dev)
         attention_mask = torch.ones_like(input_ids)
 
-        out = peft_model(input_ids=input_ids, attention_mask=attention_mask)
-        sample_loss = chunked_sft_loss(out.logits, labels, chunk_size=args.chunk_size)
+        backbone_out = base_gen_model.model(input_ids=input_ids, attention_mask=attention_mask, use_cache=False)
+        _, _, sample_loss = chunked_muse_lm_head_logp_and_nll(
+            backbone_out.last_hidden_state,
+            base_gen_model.lm_head,
+            labels,
+            output_multiplier=out_mult,
+            final_logit_softcapping=softcap,
+            chunk_size=args.chunk_size,
+        )
         # Escala exata no último passo parcial (evita bug de grad_accum com resto)
         remaining_in_window = min(args.grad_accum, len(order) - ((micro_idx - 1) // args.grad_accum) * args.grad_accum)
         (sample_loss / float(max(1, remaining_in_window))).backward()
         accum_loss += float(sample_loss.detach().cpu().item())
         accum_count += 1
-        del out, sample_loss, input_ids, labels, attention_mask
+        del backbone_out, sample_loss, input_ids, labels, attention_mask
 
         is_step = (micro_idx % args.grad_accum == 0) or (micro_idx == len(order))
         if is_step:

@@ -344,3 +344,61 @@ def chunked_sft_loss(
     """Loss SFT (cross-entropy média sobre `labels != -100`) em blocos de baixa VRAM."""
     _, _, mean_nll = chunked_sequence_logp_and_nll(logits, labels, chunk_size=chunk_size)
     return mean_nll
+
+
+def chunked_muse_lm_head_logp_and_nll(
+    hidden_states: torch.Tensor,
+    lm_head: torch.nn.Module,
+    labels: torch.Tensor,
+    *,
+    output_multiplier: float = 0.19611613513818404,
+    final_logit_softcapping: float | None = 20.0,
+    weights: torch.Tensor | None = None,
+    chunk_size: int = 256,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Projeta `lm_head` + softcapping nativo do Muse + log-prob APENAS nos blocos ativos.
+
+    Evita materializar 5× tensores `(1, seq_len, 202_048)` no grafo autograd de
+    `MuseGlimmerForConditionalGeneration.forward()` (poupa ~4,5 GB de VRAM em `seq_len=2048`
+    e salta 100% dos tokens mascarados do prompt!). Numericamente idêntico ao `forward()` oficial:
+      `logits = T * tanh((lm_head(h) * output_multiplier) / T)`.
+    """
+    shift_hidden = hidden_states[:, :-1, :]
+    shift_labels = labels[:, 1:]
+    shift_weights = weights[:, 1:] if weights is not None else None
+
+    seq_len = shift_labels.size(1)
+    weighted_logp = torch.zeros((), dtype=torch.float32, device=hidden_states.device)
+    raw_logp = torch.zeros((), dtype=torch.float32, device=hidden_states.device)
+    tok_count = torch.zeros((), dtype=torch.float32, device=hidden_states.device)
+
+    for start in range(0, seq_len, chunk_size):
+        end = min(seq_len, start + chunk_size)
+        lbl_chunk = shift_labels[:, start:end]
+        mask_chunk = lbl_chunk != -100
+        if not bool(mask_chunk.any().item()):
+            continue
+        h_chunk = shift_hidden[:, start:end, :]
+        logits_chunk = lm_head(h_chunk)
+        if output_multiplier is not None and output_multiplier != 1.0:
+            logits_chunk = logits_chunk * output_multiplier
+        if final_logit_softcapping is not None and final_logit_softcapping > 0:
+            logits_chunk = torch.tanh(logits_chunk / final_logit_softcapping) * final_logit_softcapping
+        logits_fp32 = logits_chunk.float()
+        safe_lbl = lbl_chunk.clamp(min=0)
+        nll_chunk = F.cross_entropy(
+            logits_fp32.reshape(-1, logits_fp32.size(-1)),
+            safe_lbl.reshape(-1),
+            reduction="none",
+        ).reshape_as(safe_lbl)
+        per_tok_logp = -nll_chunk * mask_chunk.float()
+        raw_logp = raw_logp + per_tok_logp.sum()
+        tok_count = tok_count + mask_chunk.float().sum()
+        if shift_weights is not None:
+            w_chunk = shift_weights[:, start:end].float()
+            weighted_logp = weighted_logp + (per_tok_logp * w_chunk).sum()
+        else:
+            weighted_logp = weighted_logp + per_tok_logp.sum()
+
+    mean_nll = -raw_logp / tok_count.clamp(min=1.0)
+    return weighted_logp, raw_logp, mean_nll
