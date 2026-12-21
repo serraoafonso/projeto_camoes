@@ -123,14 +123,17 @@ class Qwen4OpenAIClient:
         timeout: float = 300.0,
         max_retries: int = 3,
         is_openrouter: bool = False,
+        model_family: str = "qwen4",
     ) -> None:
-        if reasoning_effort not in SUPPORTED_EFFORTS:
+        valid_efforts = set(SUPPORTED_EFFORTS) | {"xhigh"}
+        if reasoning_effort not in valid_efforts:
             raise ValueError(f"reasoning_effort inválido: {reasoning_effort!r}")
         self.reasoning_effort = reasoning_effort
         self.top_p = top_p
         self.top_k = top_k
         self.max_retries = max_retries
         self.is_openrouter = is_openrouter
+        self.model_family = model_family
         self.config = ModelConfig(
             name=name or model,
             model=model,
@@ -148,8 +151,18 @@ class Qwen4OpenAIClient:
         if self.is_openrouter:
             effort = "none" if self.reasoning_effort == "off" else self.reasoning_effort
             return {"reasoning": {"effort": effort}}
+        if self.model_family == "muse_glimmer":
+            effort = "low" if self.reasoning_effort == "off" else self.reasoning_effort
+            extra: dict[str, Any] = {
+                "chat_template_kwargs": {
+                    "reasoning_effort": effort,
+                }
+            }
+            if self.top_k > 0:
+                extra["top_k"] = self.top_k
+            return extra
         # vLLM / SGLang com Qwen4ChatEncoder
-        extra: dict[str, Any] = {
+        extra = {
             "chat_template_kwargs": {
                 "enable_thinking": self.reasoning_effort != "off",
                 "reasoning_effort": self.reasoning_effort,
@@ -422,6 +435,7 @@ def main() -> int:
     ap.add_argument("--base-url", default="http://127.0.0.1:8000/v1")
     ap.add_argument("--api-key", default=os.environ.get("OPENROUTER_API_KEY") or "EMPTY")
     ap.add_argument("--model", default="Qwen/Qwen4-35B-A3B")
+    ap.add_argument("--model-family", choices=["qwen4", "muse_glimmer"], default="qwen4")
     ap.add_argument(
         "--benchmarks",
         default="tool_calling_pt,cultura_viva,pt_exams,iave_clean,xstest_ptpt,p3b3,math_500_pt",
@@ -432,11 +446,14 @@ def main() -> int:
     ap.add_argument("--limit", type=int, default=None, help="Limite global (sobrepõe limites específicos).")
     ap.add_argument("--mcq-limit", type=int, default=None, help="Limite para cultura_viva/pt_exams (ex.: 240 para paridade 9B).")
     ap.add_argument("--math-limit", type=int, default=None, help="Limite para math_500_pt (ex.: 30 para paridade 9B).")
-    ap.add_argument("--reasoning-effort", choices=list(SUPPORTED_EFFORTS), default="off")
-    ap.add_argument("--math-reasoning-effort", choices=list(SUPPORTED_EFFORTS), default="high")
+    ap.add_argument("--reasoning-effort", choices=list(SUPPORTED_EFFORTS) + ["xhigh"], default="off")
+    ap.add_argument("--math-reasoning-effort", choices=list(SUPPORTED_EFFORTS) + ["xhigh"], default="high")
     ap.add_argument("--p3b3-max-tokens", type=int, default=1024)
     ap.add_argument("--mcq-max-tokens", type=int, default=256)
+    ap.add_argument("--iave-max-tokens", type=int, default=512)
+    ap.add_argument("--tool-max-tokens", type=int, default=512)
     ap.add_argument("--math-max-tokens", type=int, default=2048)
+    ap.add_argument("--top-k", type=int, default=20)
     ap.add_argument("--merge-from", type=Path, default=None, help="Scoreboard JSON anterior a fundir.")
     ap.add_argument("--out-dir", type=Path, default=None)
     args = ap.parse_args()
@@ -464,9 +481,9 @@ def main() -> int:
         "alba_mcq": (eval_alba_mcq, args.mcq_max_tokens, args.reasoning_effort, 0.0),
         "cultura_viva": (eval_cultura_viva, args.mcq_max_tokens, args.reasoning_effort, 0.0),
         "pt_exams": (eval_pt_exams, args.mcq_max_tokens, args.reasoning_effort, 0.0),
-        "iave_clean": (eval_iave_clean, 512, args.reasoning_effort, 0.0),
-        "tool_calling_pt": (eval_tool_calling_pt, 512, args.reasoning_effort, 0.0),
-        "xstest_ptpt": (eval_xstest_ptpt, 512, args.reasoning_effort, 0.0),
+        "iave_clean": (eval_iave_clean, args.iave_max_tokens, args.reasoning_effort, 0.0),
+        "tool_calling_pt": (eval_tool_calling_pt, args.tool_max_tokens, args.reasoning_effort, 0.0),
+        "xstest_ptpt": (eval_xstest_ptpt, args.tool_max_tokens, args.reasoning_effort, 0.0),
         "p3b3": (eval_p3b3, args.p3b3_max_tokens, args.reasoning_effort, 0.0),
         "math_500_pt": (
             eval_math_500_pt,
@@ -502,7 +519,9 @@ def main() -> int:
             reasoning_effort=b_effort,
             max_tokens=b_max_tok,
             temperature=b_temp,
+            top_k=args.top_k,
             is_openrouter=is_openrouter,
+            model_family=args.model_family,
         )
         t0 = time.perf_counter()
         if bname == "p3b3":
@@ -556,7 +575,9 @@ def main() -> int:
             reasoning_effort=args.reasoning_effort,
             max_tokens=args.p3b3_max_tokens,
             temperature=0.0,
+            top_k=args.top_k,
             is_openrouter=is_openrouter,
+            model_family=args.model_family,
         )
         t0 = time.perf_counter()
         res_c = run_p3b3_concurrent(
