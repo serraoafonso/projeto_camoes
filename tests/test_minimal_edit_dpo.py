@@ -111,6 +111,11 @@ def test_expanded_lexical_and_contextual_hints():
     assert "câmbio" not in fin_texts
     assert "anti-humidade" not in fin_texts
 
+    # Zero falsos positivos: preposição "a" em "sabor a queijo" / "cheira a café" não é erro de género
+    assert collect_flags("A levedura nutricional dá um sabor umami a queijo fantástico e cheira a pão quente.") == []
+    # "bonde" é pt-BR -> elétrico
+    assert any(f.text.lower() == "bonde" for f in collect_flags("Apanhámos o bonde no centro histórico."))
+
 
 def test_build_token_diff_weights_focuses_on_changed_spans():
     # Prompt tokens (3) + response tokens (7), only index 5 changed (10 -> 99)

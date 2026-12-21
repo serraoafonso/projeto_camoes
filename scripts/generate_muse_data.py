@@ -257,7 +257,7 @@ def _mine_minimal_edit_dpo_item(
     target_prompt = prefix_msgs + [{"role": "user", "content": eff_turns[-1]}]
 
     # 2. Gerar resposta natural do Muse Base (SEM system prompt!)
-    rej = gen.complete(target_prompt, reasoning_effort="low", temperature=0.30, max_tokens=1000)
+    rej = gen.complete(target_prompt, reasoning_effort="low", temperature=0.30, max_tokens=1450)
     rej_text = rej["content"]
     if not rej_text or len(rej_text) < 30:
         return None, "dpo_rej_empty"

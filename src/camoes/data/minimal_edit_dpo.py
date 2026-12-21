@@ -75,6 +75,8 @@ EXTRA_LEXICAL_HINTS: dict[str, str] = {
     "bocina": "buzina",
     "tranvia": "elétrico",
     "tranvias": "elétricos",
+    "bonde": "elétrico",
+    "bondes": "elétricos",
     # Família, desporto e sociedade (pt-BR -> pt-PT)
     "babá": "ama",
     "babás": "amas",

@@ -523,7 +523,20 @@ def check_ptpt_purity(
     # 4. Expressões espanholas/portunhol multi-palavra + erros grosseiros de género
     prose_no_quotes = _strip_quoted_titles(prose_clean)
     spanish_hits: list[str] = [m.group(0) for m in _SPANISH_PHRASES_RE.finditer(prose_no_quotes)]
-    gender_hits: list[str] = [m.group(0) for m in _GENDER_ERROR_RE.finditer(prose_no_quotes)]
+    gender_hits: list[str] = []
+    _PREP_A_PREFIX_RE = re.compile(
+        r"\b(?:sabor|sabe|saber|sabem|cheiro|cheira|cheirar|cheiram|aroma|gosto|toque|notas|umami|"
+        r"al[eé]rgic\w*|alergia|intolerant\w*|intoler[aâ]ncia|resistent\w*|exposiç[aã]o|sensibilidade|"
+        r"saltead\w*|regad\w*|temperad\w*|rechead\w*|aromatizad\w*)\b[^.,;:\n]{0,20}\s+$",
+        re.IGNORECASE | re.UNICODE,
+    )
+    for m in _GENDER_ERROR_RE.finditer(prose_no_quotes):
+        hit = m.group(0)
+        if hit.lower().startswith("a "):
+            before = prose_no_quotes[max(0, m.start() - 36) : m.start()]
+            if _PREP_A_PREFIX_RE.search(before):
+                continue
+        gender_hits.append(hit)
 
     # 5. Tokenização única para espanholismos, anglicismos intrusos e OOV pt-PT
     english_hits: list[str] = []
