@@ -1,5 +1,6 @@
 from camoes.data.minimal_edit_dpo import (
     build_rewrite_messages,
+    build_token_diff_weights,
     changed_words,
     collect_flags,
     validate_minimal_edit,
@@ -74,3 +75,63 @@ def test_validate_rejects_incomplete_fix_and_unchanged():
 def test_validate_rejects_when_nothing_to_fix():
     _, rep = validate_minimal_edit(FIXED, FIXED + " ")
     assert not rep.accepted and "nothing_to_fix" in rep.reasons
+
+
+def test_expanded_lexical_and_contextual_hints():
+    # Palavras pt-BR / pré-AO90 de hifenização apanhadas na sonda Muse
+    txt = (
+        "No fim-de-semana fomos fazer duas baldeações com você para comprar rejuntes "
+        "e limpar o box da casa de banho e as encimeiras da cozinha."
+    )
+    flags = collect_flags(txt)
+    texts = {f.text.lower() for f in flags}
+    assert "fim-de-semana" in texts
+    assert "baldeações" in texts
+    assert "com você" in texts
+    assert "rejuntes" in texts
+    assert "box" in texts
+    assert "encimeiras" in texts
+
+    # Zero falsos positivos: "box" fora de contexto de casa de banho (ex.: box de televisão/boxe)
+    tv_txt = "A box da operadora de televisão reiniciou durante a noite e voltou a ligar."
+    assert not any(f.text.lower() == "box" for f in collect_flags(tv_txt))
+
+    # v0.3.0: coifa, embutidos, leite integral, sob demanda, câmbio (em contexto automóvel), anti-bolor
+    v3_txt = (
+        "A coifa da cozinha precisa de limpeza, evita embutidos e leite integral, "
+        "usa tinta anti-bolor e verifica o câmbio do automóvel sob demanda."
+    )
+    v3_texts = {f.text.lower() for f in collect_flags(v3_txt)}
+    for expected in ("coifa", "embutidos", "leite integral", "anti-bolor", "câmbio", "sob demanda"):
+        assert expected in v3_texts
+
+    # Zero falsos positivos: "câmbio" em contexto financeiro (taxa de câmbio) e "anti-humidade" (AO90 válido!)
+    fin_txt = "A taxa de câmbio entre o euro e o dólar subiu; aplica tinta anti-humidade na parede."
+    fin_texts = {f.text.lower() for f in collect_flags(fin_txt)}
+    assert "câmbio" not in fin_texts
+    assert "anti-humidade" not in fin_texts
+
+
+def test_build_token_diff_weights_focuses_on_changed_spans():
+    # Prompt tokens (3) + response tokens (7), only index 5 changed (10 -> 99)
+    prompt = [1, 2, 3]
+    rej = prompt + [10, 11, 12, 13, 14, 15, 16]
+    cho = prompt + [10, 11, 99, 13, 14, 15, 16]
+    rej_lbl = [-100, -100, -100, 10, 11, 12, 13, 14, 15, 16]
+    cho_lbl = [-100, -100, -100, 10, 11, 99, 13, 14, 15, 16]
+
+    # bg_weight=1.0 => exact standard DPO (all response tokens = 1.0, prompt = 0.0)
+    cw_std, rw_std, stats = build_token_diff_weights(
+        cho, rej, chosen_labels=cho_lbl, rejected_labels=rej_lbl, bg_weight=1.0, context_window=1
+    )
+    assert cw_std[:3] == [0.0, 0.0, 0.0]
+    assert cw_std[3:] == [1.0] * 7
+    assert rw_std[3:] == [1.0] * 7
+    assert stats["chosen_diff_tokens"] == 3  # index 5 +/- 1
+
+    # bg_weight=0.1 => diff span + window gets 1.0, rest gets 0.1
+    cw_f, rw_f, _ = build_token_diff_weights(
+        cho, rej, chosen_labels=cho_lbl, rejected_labels=rej_lbl, bg_weight=0.1, context_window=1
+    )
+    assert cw_f == [0.0, 0.0, 0.0, 0.1, 1.0, 1.0, 1.0, 0.1, 0.1, 0.1]
+    assert rw_f == [0.0, 0.0, 0.0, 0.1, 1.0, 1.0, 1.0, 0.1, 0.1, 0.1]

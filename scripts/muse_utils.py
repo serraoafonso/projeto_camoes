@@ -1,0 +1,346 @@
+#!/usr/bin/env python3
+r"""Utilitários partilhados para `meta-models/Muse-Glimmer-1.5-30B` (Fase 5 — Projeto CAMÕES).
+
+Centraliza:
+- Constantes de arquitetura e tokens especiais verificados em `config.json` / `tokenizer_config.json`.
+- Expressão regular estrita para LoRA (`MUSE_LORA_TARGET_MODULES_REGEX`) ancorada exclusivamente
+  a `model.language_model.layers.\d+` (0 fuga para `vision_tower` / `vision_adapter`).
+- Carregador BF16 texto-só (`load_muse_bf16_text_gpu`) que descarta o encoder visual (~1,8B / ~4 GB)
+  antes de mover para CUDA, baixando a pegada de ~59,6 GB para ~55,6 GB num único A100 80 GB.
+- Renderizador SFT/DPO *assistant-only* (`render_muse_sft_example`) usando a máscara nativa
+  `return_assistant_tokens_mask=True` do `chat_template.jinja` (tags `{%- generation %}`), com
+  fallback determinístico verificado pelos tokens especiais `<|start|>`, `<|message|>`, `<|eot|>`,
+  e data fixa (`current_date`) para reprodutibilidade total.
+- Cálculo de *log-probs* e NLL por blocos (`chunked_sequence_logp_and_nll`) que reduz a VRAM de
+  pico dos logits (`vocab_size=202_048`) de ~5,0 GB para ~0,4 GB em `seq_len=2048`.
+- Construtor do comando oficial `vllm serve` para BF16 texto-só com parsers nativos `muse_glimmer`.
+"""
+
+from __future__ import annotations
+
+import gc
+from typing import Any
+
+import torch
+import torch.nn.functional as F
+
+MUSE_MODEL_ID = "meta-models/Muse-Glimmer-1.5-30B"
+
+# Tokens especiais verificados em `meta-models/Muse-Glimmer-1.5-30B/tokenizer_config.json`
+MUSE_BOS_TOKEN_ID = 200000       # <|begin_of_text|>
+MUSE_EOS_TOKEN_ID = 200001       # <|end_of_text|>
+MUSE_EOM_TOKEN_ID = 200007       # <|eom|>
+MUSE_EOT_TOKEN_ID = 200008       # <|eot|>
+MUSE_PAD_TOKEN_ID = 200018       # <|finetune_right_pad|>
+MUSE_START_TOKEN_ID = 200022     # <|start|>
+MUSE_MESSAGE_TOKEN_ID = 200023   # <|message|>
+
+MUSE_SUPPORTED_EFFORTS: tuple[str, ...] = ("low", "medium", "high", "xhigh")
+
+# Regex estrita: adapta TODAS as 8 projeções lineares das 52 camadas de texto
+# (atenção com gating `self_attn.gate_proj` + q/k/v/o + SwiGLU MLP gate/up/down),
+# garantindo 0 adaptação em `model.vision_tower`, `vision_adapter` ou `vision_projection`.
+MUSE_LORA_TARGET_MODULES_REGEX = (
+    r"^model\.language_model\.layers\.\d+\."
+    r"(self_attn\.(q_proj|k_proj|v_proj|o_proj|gate_proj)|mlp\.(gate_proj|up_proj|down_proj))$"
+)
+
+# Data fixa para o `chat_template.jinja` do Muse-Glimmer-1.5 (reprodutibilidade entre dias)
+MUSE_DEFAULT_TRAIN_DATE = "2026-12-21"
+
+
+def normalize_muse_effort(effort: str | None) -> str:
+    """Mapeia `reasoning_effort` do pipeline CAMÕES para os níveis nativos do Muse (`low..xhigh`)."""
+    eff = (effort or "low").strip().lower()
+    if eff in {"off", "none", ""}:
+        return "low"
+    if eff not in MUSE_SUPPORTED_EFFORTS:
+        return "low"
+    return eff
+
+
+def unwrap_text_tokenizer(tokenizer_or_processor: Any) -> Any:
+    """Extrai o tokenizer de texto caso o objeto carregado seja `MuseGlimmerProcessor`."""
+    return getattr(tokenizer_or_processor, "tokenizer", tokenizer_or_processor)
+
+
+def build_muse_vllm_serve_command(
+    model_id: str = MUSE_MODEL_ID,
+    *,
+    host: str = "127.0.0.1",
+    port: int = 8000,
+    max_model_len: int = 8192,
+    gpu_memory_utilization: float = 0.92,
+    dtype: str = "bfloat16",
+    text_only: bool = True,
+    lora_modules: dict[str, str] | None = None,
+    max_lora_rank: int = 64,
+) -> list[str]:
+    """Constrói o comando oficial `vllm serve` para `Muse-Glimmer-1.5-30B` em 1× A100 80 GB."""
+    cmd = [
+        "vllm",
+        "serve",
+        model_id,
+        "--host",
+        host,
+        "--port",
+        str(port),
+        "--dtype",
+        dtype,
+        "--tensor-parallel-size",
+        "1",
+        "--max-model-len",
+        str(max_model_len),
+        "--gpu-memory-utilization",
+        str(gpu_memory_utilization),
+        "--generation-config",
+        "auto",
+        "--enable-prefix-caching",
+        "--enable-auto-tool-choice",
+        "--tool-call-parser",
+        "muse_glimmer",
+        "--reasoning-parser",
+        "muse_glimmer",
+    ]
+    if text_only:
+        cmd.append("--language-model-only")
+    if lora_modules:
+        cmd.extend(["--enable-lora", "--max-lora-rank", str(max_lora_rank), "--lora-modules"])
+        for name, path in lora_modules.items():
+            cmd.append(f"{name}={path}")
+    return cmd
+
+
+def load_muse_bf16_text_gpu(
+    model_id: str = MUSE_MODEL_ID,
+    *,
+    device: str = "cuda:0",
+    drop_vision: bool = True,
+) -> tuple[Any, Any]:
+    """Carrega `Muse-Glimmer-1.5-30B` em BF16 puro, descartando o encoder visual (~4 GB VRAM)."""
+    from transformers import AutoModelForMultimodalLM, AutoTokenizer
+
+    tokenizer = AutoTokenizer.from_pretrained(model_id)
+    # Carregar primeiro em CPU em BF16 puro para podermos podar o encoder visual antes de mover
+    # para CUDA (evita pico de ~60 GB na GPU durante o carregamento).
+    model = AutoModelForMultimodalLM.from_pretrained(
+        model_id,
+        dtype=torch.bfloat16,
+        low_cpu_mem_usage=True,
+        device_map=None,
+    )
+    if drop_vision and hasattr(model, "model"):
+        for attr in ("vision_tower", "vision_adapter", "vision_projection", "perception_emb_norm"):
+            if hasattr(model.model, attr):
+                delattr(model.model, attr)
+        gc.collect()
+
+    model = model.to(device)
+    if hasattr(model, "config") and hasattr(model.config, "use_cache"):
+        model.config.use_cache = False
+    return model, tokenizer
+
+
+def mask_muse_assistant_spans_by_tokens(
+    input_ids: list[int],
+    tokenizer: Any,
+    *,
+    start_id: int = MUSE_START_TOKEN_ID,
+    eot_id: int = MUSE_EOT_TOKEN_ID,
+    eom_id: int = MUSE_EOM_TOKEN_ID,
+) -> list[int]:
+    """Fallback determinístico de máscara *assistant-only* para o template nativo do Muse.
+
+    O `chat_template.jinja` do Muse envolve cada turno do assistente em:
+      `<|start|>assistant to=<recipient><|message|><body><|eom|>` (opcional: `self`, `commentary`, tool)
+      ... terminando com `<|eot|>`.
+    O prompt de geração (`add_generation_prompt=True`) termina em `<|start|>assistant`, pelo que
+    os tokens treináveis de cada bloco do assistente incluem `<|start|>assistant ... <|eot|>`
+    (ou a partir de `to=` até `<|eot|>`, alinhado com `{%- generation %}...{%- endgeneration %}`).
+    """
+    tok = unwrap_text_tokenizer(tokenizer)
+    asst_toks = tok.encode("assistant", add_special_tokens=False)
+    labels = [-100] * len(input_ids)
+    n = len(input_ids)
+    alen = len(asst_toks)
+    i = 0
+    while i < n:
+        if input_ids[i] == start_id and input_ids[i + 1 : i + 1 + alen] == asst_toks:
+            # Alinhado com `{%- generation %}`: inclui desde `<|start|>assistant...` até `<|eot|>` ou `<|eom|>`
+            j = i
+            while j < n:
+                labels[j] = input_ids[j]
+                if input_ids[j] in (eot_id, eom_id):
+                    j += 1
+                    break
+                j += 1
+            i = j
+        else:
+            i += 1
+    return labels
+
+
+def _clean_messages_for_muse(record: dict[str, Any]) -> list[dict[str, Any]]:
+    msgs: list[dict[str, Any]] = []
+    for m in record["messages"]:
+        clean: dict[str, Any] = {"role": m["role"], "content": m.get("content", "")}
+        if m.get("reasoning_content"):
+            clean["reasoning_content"] = m["reasoning_content"]
+        elif m.get("reasoning"):
+            clean["reasoning_content"] = m["reasoning"]
+        if m.get("tool_calls"):
+            clean["tool_calls"] = m["tool_calls"]
+        if m.get("tool_call_id"):
+            clean["tool_call_id"] = m["tool_call_id"]
+        if m.get("name"):
+            clean["name"] = m["name"]
+        msgs.append(clean)
+    return msgs
+
+
+def render_muse_sft_example(
+    tokenizer: Any,
+    record: dict[str, Any],
+    *,
+    max_seq_len: int = 2048,
+    fixed_current_date: str = MUSE_DEFAULT_TRAIN_DATE,
+) -> dict[str, Any] | None:
+    """Renderiza 1 exemplo SFT para `Muse-Glimmer-1.5-30B` com máscara estrita *assistant-only*."""
+    tok = unwrap_text_tokenizer(tokenizer)
+    messages = _clean_messages_for_muse(record)
+    tools = record.get("tools") or None
+    effort = normalize_muse_effort(record.get("reasoning_effort"))
+
+    kwargs: dict[str, Any] = {
+        "tokenize": True,
+        "add_generation_prompt": False,
+        "reasoning_effort": effort,
+        "current_date": fixed_current_date,
+    }
+    if tools:
+        kwargs["tools"] = tools
+
+    used_native_mask = False
+    input_ids: list[int]
+    labels: list[int]
+
+    try:
+        out = tok.apply_chat_template(
+            messages,
+            return_dict=True,
+            return_assistant_tokens_mask=True,
+            **kwargs,
+        )
+        ids_raw = out["input_ids"]
+        if isinstance(ids_raw, list) and ids_raw and isinstance(ids_raw[0], list):
+            ids_raw = ids_raw[0]
+        input_ids = [int(x) for x in ids_raw]
+        mask = out.get("assistant_masks")
+        if mask is not None:
+            if isinstance(mask, list) and mask and isinstance(mask[0], list):
+                mask = mask[0]
+            labels = [t if int(m) == 1 else -100 for t, m in zip(input_ids, mask, strict=True)]
+            used_native_mask = True
+        else:
+            labels = mask_muse_assistant_spans_by_tokens(input_ids, tok)
+    except Exception:
+        out = tok.apply_chat_template(messages, **kwargs)
+        if isinstance(out, dict):
+            out = out["input_ids"]
+        if isinstance(out, list) and out and isinstance(out[0], list):
+            out = out[0]
+        input_ids = [int(x) for x in out]
+        labels = mask_muse_assistant_spans_by_tokens(input_ids, tok)
+
+    if len(input_ids) > max_seq_len:
+        input_ids = input_ids[:max_seq_len]
+        labels = labels[:max_seq_len]
+
+    trainable_tokens = sum(1 for x in labels if x != -100)
+    masked_tokens = sum(1 for x in labels if x == -100)
+    if trainable_tokens < 4 or masked_tokens < 4:
+        return None
+
+    return {
+        "task_id": record.get("task_id", ""),
+        "input_ids": input_ids,
+        "labels": labels,
+        "trainable_tokens": trainable_tokens,
+        "masked_tokens": masked_tokens,
+        "used_native_mask": used_native_mask,
+        "effort": effort,
+        "has_tools": bool(tools),
+    }
+
+
+def isolate_last_assistant_turn_labels(labels: list[int]) -> list[int]:
+    """Em conversas multi-turno DPO, mascara todos os turnos anteriores deixando só o último turno."""
+    # Encontra a última transição `-100 -> != -100` (início do último bloco do assistente).
+    # Se o último turno tiver vários sub-blocos (`to=self<|eom|><|start|>assistant to=user<|eot|>`),
+    # eles são contíguos dentro do mesmo `{%- generation %}...{%- endgeneration %}`, logo há
+    # apenas uma transição `-100 -> != -100` para todo o turno final do assistente!
+    last_start = 0
+    for i in range(1, len(labels)):
+        if labels[i] != -100 and labels[i - 1] == -100:
+            last_start = i
+    return [-100 if i < last_start else v for i, v in enumerate(labels)]
+
+
+def chunked_sequence_logp_and_nll(
+    logits: torch.Tensor,
+    labels: torch.Tensor,
+    *,
+    weights: torch.Tensor | None = None,
+    chunk_size: int = 256,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Calcula `(weighted_logp_sum, raw_logp_sum, mean_nll)` em blocos sem explodir VRAM.
+
+    Com `vocab_size = 202_048`, converter `(1, 2048, 202048)` inteiro para FP32 consome ~5 GB;
+    processar em blocos de `chunk_size=256` mantém o pico abaixo de ~0,4 GB com resultado
+    numericamente idêntico ao `log_softmax` completo em FP32.
+    """
+    shift_logits = logits[:, :-1, :]
+    shift_labels = labels[:, 1:]
+    shift_weights = weights[:, 1:] if weights is not None else None
+
+    seq_len = shift_labels.size(1)
+    weighted_logp = torch.zeros((), dtype=torch.float32, device=logits.device)
+    raw_logp = torch.zeros((), dtype=torch.float32, device=logits.device)
+    tok_count = torch.zeros((), dtype=torch.float32, device=logits.device)
+
+    for start in range(0, seq_len, chunk_size):
+        end = min(seq_len, start + chunk_size)
+        lbl_chunk = shift_labels[:, start:end]
+        mask_chunk = lbl_chunk != -100
+        if not bool(mask_chunk.any().item()):
+            continue
+        logits_chunk = shift_logits[:, start:end, :].float()
+        safe_lbl = lbl_chunk.clamp(min=0)
+        # -cross_entropy(reduction='none') é exatamente per-token log_softmax gather, mas fundido!
+        nll_chunk = F.cross_entropy(
+            logits_chunk.reshape(-1, logits_chunk.size(-1)),
+            safe_lbl.reshape(-1),
+            reduction="none",
+        ).reshape_as(safe_lbl)
+        per_tok_logp = -nll_chunk * mask_chunk.float()
+        raw_logp = raw_logp + per_tok_logp.sum()
+        tok_count = tok_count + mask_chunk.float().sum()
+        if shift_weights is not None:
+            w_chunk = shift_weights[:, start:end].float()
+            weighted_logp = weighted_logp + (per_tok_logp * w_chunk).sum()
+        else:
+            weighted_logp = weighted_logp + per_tok_logp.sum()
+
+    mean_nll = -raw_logp / tok_count.clamp(min=1.0)
+    return weighted_logp, raw_logp, mean_nll
+
+
+def chunked_sft_loss(
+    logits: torch.Tensor,
+    labels: torch.Tensor,
+    *,
+    chunk_size: int = 256,
+) -> torch.Tensor:
+    """Loss SFT (cross-entropy média sobre `labels != -100`) em blocos de baixa VRAM."""
+    _, _, mean_nll = chunked_sequence_logp_and_nll(logits, labels, chunk_size=chunk_size)
+    return mean_nll

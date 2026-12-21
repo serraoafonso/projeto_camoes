@@ -19,6 +19,7 @@ data/cache/
 data/raw/
 data/phase1/
 data/phase4/
+data/phase5/
 outputs/
 *.gguf
 *.safetensors

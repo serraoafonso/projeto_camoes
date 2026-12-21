@@ -28,14 +28,155 @@ from camoes.detector.analyzer import analyze_text, strip_non_prose
 from camoes.detector.ao90 import analyze_pre_ao90
 from camoes.detector.ptpt_purity import check_ptpt_purity
 
-MINIMAL_EDIT_VERSION = "0.1.0"
+MINIMAL_EDIT_VERSION = "0.3.0"
 
-# Léxico pt-BR frequente no `Muse-Glimmer-1.5` que o detetor `rules.py` ainda não cobre (surge como
-# OOV no porteiro). Usado só como *dica* de reescrita; não altera métricas do placar.
+# Léxico pt-BR / espanholismos / pré-AO90 de hifenização frequentes no `Muse-Glimmer-1.5` que o
+# detetor `rules.py` ou `ao90.py` ainda não cobre (verificados na auditoria cega de 60 pares).
+# Usado só como *dica* de reescrita; nunca altera as métricas oficiais do placar.
 EXTRA_LEXICAL_HINTS: dict[str, str] = {
+    # Casa, construção e limpeza (pt-BR -> pt-PT)
     "porcelanato": "grés porcelânico",
     "porcelanatos": "grés porcelânicos",
+    "rejunte": "betume das juntas / junta",
+    "rejuntes": "betume das juntas / juntas",
+    "coifa": "exaustor",
+    "coifas": "exaustores",
+    "duto": "conduta",
+    "dutos": "condutas",
+    "contrapiso": "betonilha / base de pavimento",
+    "contrapisos": "betonilhas / bases de pavimento",
+    "gaxeta": "vedante",
+    "gaxetas": "vedantes",
+    "encimeira": "bancada",
+    "encimeiras": "bancadas",
+    # Gastronomia e quotidiano (pt-BR -> pt-PT)
+    "aboborinha": "courgette / curgete",
+    "aboborinhas": "courgettes / curgetes",
+    "muçarela": "mozzarella",
+    "embutido": "enchido",
+    "embutidos": "enchidos",
+    "pirulito": "chupa-chupa",
+    "pirulitos": "chupa-chupas",
+    "picolé": "gelado de pauzinho",
+    "picolés": "gelados de pauzinho",
+    "caqui": "dióspiro",
+    "caquis": "dióspiros",
+    "fraldinha": "vazia / aba",
+    "costelinha": "entrecosto / costeleta",
+    "costelinhas": "costeletas",
+    # Transportes, automóvel e serviços (pt-BR / ES -> pt-PT)
+    "baldeação": "transbordo",
+    "baldeações": "transbordos",
+    "autopeças": "peças automóvel",
+    "maçaneta": "puxador",
+    "maçanetas": "puxadores",
+    "bagageiro": "bagageira",
+    "embrague": "embraiagem",
+    "bocina": "buzina",
+    "tranvia": "elétrico",
+    "tranvias": "elétricos",
+    # Família, desporto e sociedade (pt-BR -> pt-PT)
+    "babá": "ama",
+    "babás": "amas",
+    "meio-campista": "médio",
+    "meio-campistas": "médios",
+    "boliche": "bowling",
+    "patinação": "patinagem",
+    "acúmulo": "acumulação",
+    "acúmulos": "acumulações",
+    "maciez": "macieza / suavidade",
+    # Ortografia e hifenização pré-AO90 (AO90 rigoroso; mantém hífen antes de h/i como anti-humidade)
+    "jardim-de-infância": "jardim de infância (sem hífen no AO90)",
+    "jardins-de-infância": "jardins de infância (sem hífen no AO90)",
+    "fim-de-semana": "fim de semana (sem hífen no AO90)",
+    "fins-de-semana": "fins de semana (sem hífen no AO90)",
+    "dia-a-dia": "dia a dia (sem hífen no AO90)",
+    "pão-de-ló": "pão de ló (sem hífen no AO90)",
+    "não-político": "não político (sem hífen no AO90)",
+    "não-políticos": "não políticos (sem hífen no AO90)",
+    "anti-bolor": "antibolor (sem hífen no AO90)",
+    "anti-calcário": "anticalcário (sem hífen no AO90)",
+    "anti-gordura": "antigordura (sem hífen no AO90)",
+    "anti-manchas": "antimanchas (sem hífen no AO90)",
+    "anti-envelhecimento": "antienvelhecimento (sem hífen no AO90)",
+    "anti-derrapante": "antiderrapante (sem hífen no AO90)",
+    "anti-mofo": "antimofo (sem hífen no AO90)",
+    "geléia": "geleia (AO90)",
+    "geléias": "geleias (AO90)",
+    "idéia": "ideia (AO90)",
+    "idéias": "ideias (AO90)",
+    "européia": "europeia (AO90)",
+    "européias": "europeias (AO90)",
+    "heróico": "heroico (AO90)",
+    "heróica": "heroica (AO90)",
+    "assembléia": "assembleia (AO90)",
+    "estréia": "estreia (AO90)",
+    "platéia": "plateia (AO90)",
 }
+
+# Regras contextuais (0 falsos positivos em pt-PT): só disparam com padrão inequívoco de pt-BR.
+_CONTEXTUAL_HINTS: tuple[tuple[re.Pattern[str], re.Pattern[str] | None, str], ...] = (
+    (
+        re.compile(r"\b(?:com|para|de|a|em)\s+você\b", re.IGNORECASE | re.UNICODE),
+        None,
+        "usar 'consigo'/'contigo', 'para si'/'para ti', 'de si'/'de ti' (nunca 'com/para você' em pt-PT)",
+    ),
+    (
+        re.compile(r"\bvasos?\s+sanitários?\b", re.IGNORECASE | re.UNICODE),
+        None,
+        "sanita / sanitas",
+    ),
+    (
+        re.compile(r"\bleite\s+integral\b", re.IGNORECASE | re.UNICODE),
+        None,
+        "leite gordo",
+    ),
+    (
+        re.compile(r"\bsob\s+demanda\b", re.IGNORECASE | re.UNICODE),
+        None,
+        "a pedido / consoante a procura",
+    ),
+    (
+        re.compile(r"\b(?:papel\s+de\s+bolha|plástico\s+bolha)\b", re.IGNORECASE | re.UNICODE),
+        None,
+        "plástico de bolhas",
+    ),
+    (
+        re.compile(r"\bpapel\s+carbono\b", re.IGNORECASE | re.UNICODE),
+        None,
+        "papel químico",
+    ),
+    (
+        re.compile(r"\bbalas?\s+duras?\b", re.IGNORECASE | re.UNICODE),
+        None,
+        "rebuçados",
+    ),
+    (
+        re.compile(r"\bsumos?\s+de\s+caixinha\b", re.IGNORECASE | re.UNICODE),
+        None,
+        "sumos de pacote",
+    ),
+    (
+        re.compile(r"\bna\s+Espanha\b", re.UNICODE),
+        None,
+        "em Espanha",
+    ),
+    (
+        re.compile(r"\bbox\b", re.IGNORECASE | re.UNICODE),
+        re.compile(r"\b(?:duche|chuveiro|banheira|casa\s+de\s+banho|banheiro|vidro|azulej|calc[áa]ri|bolor|mofo)\b", re.IGNORECASE | re.UNICODE),
+        "cabine de duche / resguardo de duche",
+    ),
+    (
+        re.compile(r"\bcâmbio\b", re.IGNORECASE | re.UNICODE),
+        re.compile(r"\b(?:carro|automóvel|volante|embraiagem|mudanças|marcha|condu[çz]|motor|pedal)\b", re.IGNORECASE | re.UNICODE),
+        "caixa de velocidades / mudanças",
+    ),
+    (
+        re.compile(r"\bpisos?\b", re.IGNORECASE | re.UNICODE),
+        re.compile(r"\b(?:azulej|mármore|cerâmic|madeira|flutuante|laminado|vinílico|betão|grés|porcelanat|lavar\s+o\s+chão|esfregona)\b", re.IGNORECASE | re.UNICODE),
+        "pavimento / chão",
+    ),
+)
 
 _HEADER_RE = re.compile(r"^\s{0,3}#{1,6}\s", re.MULTILINE)
 _BULLET_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s", re.MULTILINE)
@@ -93,12 +234,22 @@ def collect_flags(text: str, *, prompt_text: str = "") -> list[EditFlag]:
         _add("gender", w, "corrigir o género/concordância")
 
     prompt_lower = (prompt_text or "").lower()
-    prose = strip_non_prose(text).lower()
+    prose_raw = strip_non_prose(text)
+    prose = prose_raw.lower()
     for word, sug in EXTRA_LEXICAL_HINTS.items():
         if word in prompt_lower:
             continue
-        if re.search(rf"\b{re.escape(word)}\b", prose):
+        if re.search(rf"(?<!\w){re.escape(word)}(?!\w)", prose):
             _add("lexical_hint", word, sug)
+
+    for pattern, ctx_re, sug in _CONTEXTUAL_HINTS:
+        if ctx_re is not None and not ctx_re.search(prose_raw):
+            continue
+        for m in pattern.finditer(prose_raw):
+            matched = m.group(0).strip()
+            if matched.lower() in prompt_lower:
+                continue
+            _add("lexical_hint", matched, sug)
     return flags
 
 
@@ -204,3 +355,61 @@ def changed_words(original: str, chosen: str) -> list[tuple[str, str]]:
         if op != "equal":
             out.append((" ".join(a[i1:i2]), " ".join(b[j1:j2])))
     return out
+
+
+def build_token_diff_weights(
+    chosen_ids: list[int],
+    rejected_ids: list[int],
+    *,
+    chosen_labels: list[int],
+    rejected_labels: list[int],
+    bg_weight: float = 1.0,
+    context_window: int = 1,
+) -> tuple[list[float], list[float], dict[str, int]]:
+    """Constrói pesos por token para DPO focado nas edições (Token-Focused Minimal-Edit DPO).
+
+    Tokens nos *spans* onde `chosen` e `rejected` divergem (mais uma janela `context_window` à
+    volta para preservar concordância) recebem peso `1.0`; tokens idênticos fora do diff recebem
+    `bg_weight` (`1.0` = DPO padrão exato; `0.0 < bg_weight < 1.0` = foca o gradiente de
+    preferência nos tokens editados, eliminando ruído de KV-cache no sufixo longo).
+    Tokens mascarados (`label == -100`) recebem sempre `0.0`.
+    """
+    c_start = next((i for i, v in enumerate(chosen_labels) if v != -100), len(chosen_ids))
+    r_start = next((i for i, v in enumerate(rejected_labels) if v != -100), len(rejected_ids))
+    c_resp = chosen_ids[c_start:]
+    r_resp = rejected_ids[r_start:]
+
+    c_diff = [False] * len(c_resp)
+    r_diff = [False] * len(r_resp)
+    sm = difflib.SequenceMatcher(None, r_resp, c_resp, autojunk=False)
+    for op, i1, i2, j1, j2 in sm.get_opcodes():
+        if op == "equal":
+            continue
+        r_lo = max(0, i1 - context_window)
+        r_hi = min(len(r_resp), max(i2, i1 + 1) + context_window)
+        for k in range(r_lo, r_hi):
+            r_diff[k] = True
+        c_lo = max(0, j1 - context_window)
+        c_hi = min(len(c_resp), max(j2, j1 + 1) + context_window)
+        for k in range(c_lo, c_hi):
+            c_diff[k] = True
+
+    c_weights = [0.0] * len(chosen_ids)
+    for offset, is_d in enumerate(c_diff):
+        idx = c_start + offset
+        if chosen_labels[idx] != -100:
+            c_weights[idx] = 1.0 if is_d else float(bg_weight)
+
+    r_weights = [0.0] * len(rejected_ids)
+    for offset, is_d in enumerate(r_diff):
+        idx = r_start + offset
+        if rejected_labels[idx] != -100:
+            r_weights[idx] = 1.0 if is_d else float(bg_weight)
+
+    stats = {
+        "chosen_resp_tokens": sum(1 for v in chosen_labels if v != -100),
+        "rejected_resp_tokens": sum(1 for v in rejected_labels if v != -100),
+        "chosen_diff_tokens": sum(1 for offset, d in enumerate(c_diff) if d and chosen_labels[c_start + offset] != -100),
+        "rejected_diff_tokens": sum(1 for offset, d in enumerate(r_diff) if d and rejected_labels[r_start + offset] != -100),
+    }
+    return c_weights, r_weights, stats
