@@ -305,7 +305,7 @@ def _mine_minimal_edit_dpo_item(
             rw_msgs,
             reasoning_effort=rewrite_effort,
             temperature=temp,
-            max_tokens=min(1400, int(len(rej_text) * 0.6) + 500),
+            max_tokens=min(2400, int(len(rej_text) * 0.7) + 900),
         )
         if not rw["content"] or rw["finish_reason"] == "length":
             last_reasons = ["rewrite_empty_or_length"]
