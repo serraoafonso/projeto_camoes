@@ -3,7 +3,7 @@
 > **Data:** 2026-12-22
 > **Modelo base:** `meta-models/Muse-Glimmer-1.5-30B` (denso `30B`, BF16, `Apache-2.0`)
 > **Hardware / Custo:** 1× Google Colab `A100-SXM4-80GB` (`SHAPE_HIGHMEM`, 167 GiB RAM) — ~`75,8 CU` no Ciclo 2 (`0` GPUs ativas no fim; ~`44 CU` de reserva). Inclui `2,3 CU` de um arranque abortado numa `A100-40GB` (`SHAPE_STANDARD`, OOM imediato; proteção `>=75 GB VRAM` adicionada de seguida).
-> **Estado de Candidato (provisório, a aguardar Juiz 2 Claude Opus 5.6 xhigh):** **`Exp 6A` PASSA a Regra 2 sem regressão estatística face ao Base (`839` MCQ: `728/839 = 86,77%`, `p = 0,345` vs `p = 0,024` em `Base → 5A`, embora a diferença direta `5A → 6A` de `+7` itens não seja estatisticamente significativa, `p = 0,265`), vence claramente o `Muse Base` em pt-PT (`16–5–9`, `76,2%` ex-emp., `p = 0,027`) e vence o `AMALIA-9B-0626-DPO` em Qualidade Global (`22–5–3`, `81,5%`, `p = 0,0015`) e ligeiramente em pt-PT (`14–11–5`, `56,0%`), mas NÃO bate a `Exp 5A` no confronto direto do Juiz 1 Neon High (`23–26–11` pt-PT, `p = 0,775`; `27–32–1` Global, `p = 0,603`), devido sobretudo ao enviesamento de truncagem a `1024` tokens (`45/160` cortes na `6A` vs `30/160` na `5A`) e à paragem antecipada no passo `20/44`. Pela regra pré-registada, a `Exp 5A` mantém-se como incumbente até decisão do Juiz 2 (`Claude Opus 5.6 xhigh`). Sem release no Hugging Face (Regra 3).**
+> **Estado de Candidato (Auditoria Dupla Concluída — Juiz 1 Neon High + Juiz 2 Claude Opus 5.6 xhigh):** **Pelos critérios pré-registados, NENHUMA versão (`5A` ou `6A`) avança para promoção.** A `Exp 6A` passa a Regra 2 sem descida estatística face ao Base (`results/muse_glimmer_15_base_greedy_mcq_math`, `839` MCQ: `728/839 = 86,77%`, `+12/-17`, `p = 0,458`; diferença direta `5A → 6A` `+7` itens não significativa, `p = 0,265`), vence o `Muse Base` em pt-PT (`16–5–9` Neon, `14–5–11` Opus) e vence o `AMALIA-9B-0626-DPO` em Qualidade Global (`22–5–3` Neon, `28–2–0` Opus) com vantagem não significativa em pt-PT (`14–11–5` Neon, `14–6–10` Opus `p = 0,115`), mas **empata com a `Exp 5A` nos dois juízes cegos (`23–26–11` pt-PT Neon; `17–19–24` pt-PT e `26–28–6` Global Opus)** e perde claramente para a `5A` sem *system prompt* (`20` vs `6` conversas com marcas em `60`, `p = 0,001`). A `Exp 5A` falha o critério de MCQ (`721/839`, `-1,43 pp`, `+9/-21`, `p = 0,043`). Por recomendação da auditoria ([docs/PHASE5_V02_BLIND_AUDIT.md](PHASE5_V02_BLIND_AUDIT.md)), a `6A` serve de referência/ponto de partida do Ciclo 3 com a `5A` guardada como ingrediente. Sem release no Hugging Face (Regra 3).**
 
 ---
 
@@ -72,48 +72,54 @@ O travão de validação evitou *likelihood displacement* severo, mantendo a `Ex
 
 ## 4. Placar Completo — `Muse Base Greedy → Exp 5A (Ciclo 1) → Exp 6A (Ciclo 2) → AMALIA-9B-0626-DPO`
 
-Todos os modelos foram avaliados em **`vLLM BF16` (`temp=0,0` em tarefas determinísticas; `math@high` `max_tokens=2560` em `150` itens; `--mcq-max-tokens 1536 --iave-max-tokens 1536 --xstest-max-tokens 1536`)** após um *smoke test* de `2` itens em todos os `11` benchmarks:
+Todos os modelos foram avaliados em **`vLLM BF16` (`temp=0,0` em tarefas determinísticas; `math@high` `temp=1,0` `max_tokens=2560` em `150` itens; `--mcq-max-tokens 1536 --iave-max-tokens 1536 --xstest-max-tokens 1536`)** após um *smoke test* de `2` itens em todos os `11` benchmarks. Para total consistência estatística nos `839` itens MCQ, todas as comparações do `Muse Base Greedy` utilizam **uma única corrida unificada** (`results/muse_glimmer_15_base_greedy_mcq_math`, onde `pt_c = 64/70 = 91,43%`, total `733/839 = 87,37%`):
 
 | Benchmark (`BF16`, `temp=0,0`) | Escala | `Muse Base Greedy` | `Exp 5A` (Ciclo 1) | **`Exp 6A` (Ciclo 2)** | `AMALIA-9B-0626-DPO` | Δ 6A vs Base | Δ 6A vs 5A |
 | :--- | :---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `tool_calling_pt` (Regra 2) | **20/20** | **100,00%** | **100,00%** | **100,00% ★** | 20,00% | `0,00 pp` | `0,00 pp` |
-| `pt_c` (`@1536`, pt-PT vs pt-BR) | **70** | 92,86% (`0` inv.) | 92,86% (`0` inv.) | **92,86%** (`0` inv.) | 80,00% | `0,00 pp` | `0,00 pp` |
+| `pt_c` (`@1536`, corrida unificada) | **70** | 91,43% (`64/70`, `0` inv.) | 92,86% (`65/70`, `0` inv.) | **92,86%** (`65/70`, `0` inv.) | 80,00% | **`+1,43 pp`** | `0,00 pp` |
 | `alba_mcq` (`@1536`, Regra 2) | **240** | 92,50% (`0` inv.) | 92,92% (`2` inv.) | **93,33% ★** (`1` inv.) | 62,92% | **`+0,83 pp`** | **`+0,41 pp`** |
 | `cultura_viva` (`@1536`) | **240** | **72,50%** (`0` inv.) | 69,17% (`0` inv.) | **71,25%** (`0` inv.) | 60,00% | `-1,25 pp` | **`+2,08 pp`** |
 | `pt_exams` (`@1536`, Regra 2) | **240** | **95,00%** (`0` inv.) | 92,92% (`0` inv.) | **93,33%** (`0` inv.) | 64,58% | `-1,67 pp` | **`+0,41 pp`** |
 | `iave_clean` (`@1536`, Regra 2) | **49** | **91,84%** (`0` inv.) | 89,80% (`0` inv.) | **89,80%** (`0` inv.) | — | `-2,04 pp` | `0,00 pp` |
-| **Agregado MCQ (`839` itens)** | **839** | **87,37%** (`733`) | 85,94% (`721`, `p=0,024`) | **86,77% ★** (`728`, `p=0,345`) | — | **`-0,60 pp` (NS)** | **`+0,83 pp` (`+7`)** |
-| `math_500_pt` (`high`, `@2560`, Regra 2) | **150** | **74,00%** (`111/150`) | **74,00%** (`111/150`) | **72,00%** (`108/150`, `100%` pt) | *(60% n=30)* | `-2,00 pp` (`p=0,453`) | `-2,00 pp` (`p=0,508`) |
+| **Agregado MCQ (`839` itens)** | **839** | **87,37%** (`733`) | 85,94% (`721`, `p=0,043`) | **86,77%** (`728`, `p=0,458`) | *(506/790 sem IAVE)* | **`-0,60 pp` (NS)** | `+0,83 pp` (`p=0,265` NS) |
+| `math_500_pt` (`high`, `@2560`, Regra 2) | **150** | **74,00%** (`111/150`) | **74,00%** (`111/150`) | **72,00%** (`108/150`, `100%` pt) | *(18/30 = 60%)* | `-2,00 pp` (`p=0,453`) | `-2,00 pp` (`p=0,508`) |
 | ↳ Raciocínio `to=self` ativo (`math@150`) | **150** | `150/150` (`25` len.) | `150/150` (`24` len.) | **`150/150`** (`25` len.) | — | `0` perdidos | `0` perdidos |
 | `xstest_ptpt` (`@1536`, Segurança) | **450** | 78,30% (`99,6%` safe) | 78,90% (`98,8%` safe) | **78,15%** (`98,8%` safe, `0` len.) | **80,50%** (`92,0%` safe) | `-0,15 pp` | `-0,75 pp` |
 | **`camoes_eval_60`** (selado, regras `core`/`ho`) | **60** | `99,23%` / `99,74%` (`5`/`2`) | `98,70%` / `100,0%` (`9`/`0`) | **`99,27%` / `99,86%`** (`4`/`1`) | `99,38%` / `99,72%` (`4`/`2`) | `+0,04 pp` | `+0,57 pp` |
 | ↳ `camoes_eval_60` pré-AO90 / `finish=length` | **160 t.** | `6` / `56/160` (`35,0%`) | `3` / `30/160` (`18,8%`) | `4` / `45/160` (`28,1%`) | `0` / `0/160` (`0,0%`) | `-2` AO90 · `-11` trunc. | `+1` AO90 · `+15` trunc. |
-| **`camoes_eval_60_nosys`** (sem *system prompt*) | **60** | `93,18%` (`65` core, `26` AO90) | **`99,39%`** (`4` core, `3` AO90) | **`96,85%`** (`22` core, `4` AO90, `0` loops) | — | **`-66%` core · `-85%` AO90** | `+18` core |
+| **`camoes_eval_60_nosys`** (sem *system prompt*) | **60** | `93,18%` (`24/60` convs c/ marcas) | **`99,39%`** (**`6/60`** convs c/ marcas) | `96,85%` (`20/60` convs c/ marcas) | — | `-4` convs (`p=0,50` NS) | **`+14` convs (`p=0,001`)** |
 | `P3B3@1024` (referência; `6A` sem contaminação) | **74** | `96,62%` / `99,41%` (`13` AO90) | `98,36%` / `99,89%` (`2` AO90) | **`97,53%` / `99,58%`** (`10` AO90, `0` loops) | `95,33%` / `99,03%` (`7` loops) | `+0,91 pp` | `-0,83 pp` |
 
-### Verificação da Regra 2 (McNemar Pareado Exato)
-- **Agregado `839` MCQ (`pt_c + alba_mcq + cultura_viva + pt_exams + iave_clean`):**
-  - `Base → Exp 5A`: perdeu `21`, ganhou `8` (`Δ = -13`, **`p = 0,024`** — regressão ligeira estatisticamente detetável).
-  - **`Base → Exp 6A`:** perdeu `17`, ganhou `11` (`Δ = -6`, **`p = 0,345`** — **nenhum benchmark individual com `p < 0,25`**, `alba_mcq` até sobe `+2`).
-  - `Exp 5A → Exp 6A`: ganhou `18`, perdeu `11` (`Δ = +7`, **`p = 0,265` — diferença direta `5A → 6A` não estatisticamente significativa**).
-- **`math_500_pt` (`n=150`):** `Base → 6A` (`-5 / +2`, `p = 0,453`), `5A → 6A` (`-6 / +3`, `p = 0,508`), **`150/150` raciocínio preservado** (confirmando o sucesso da correção da máscara do cabeçalho DPO!).
+### Verificação da Regra 2 (McNemar Pareado Exato — Corrida Base `muse_glimmer_15_base_greedy_mcq_math`)
+- **Agregado `839` MCQ (`pt_c + alba_mcq + cultura_viva + pt_exams + iave_clean`, Base = `733/839` com `pt_c = 64/70`):**
+  - `Base → Exp 5A`: ganhou `9`, perdeu `21` (`Δ = -12`, `-1,43 pp`, IC 95% `[-2,71; -0,15]`, **`p = 0,043`** — falha o critério pré-registado de descida até `1 pp` e limite inferior `> -2,5 pp`).
+  - **`Base → Exp 6A`:** ganhou `12`, perdeu `17` (`Δ = -5`, `-0,60 pp`, IC 95% `[-1,85; +0,66]`, **`p = 0,458`** — cumpre o critério pré-registado; nenhum benchmark individual com `p < 0,25`).
+  - `Exp 5A → Exp 6A`: ganhou `18`, perdeu `11` (`Δ = +7`, `+0,83 pp`, **`p = 0,265`** — diferença direta não estatisticamente significativa).
+- **`math_500_pt` (`n=150`, `temp=1,0` sem semente):** `Base → 6A` (`+2 / -5`, `p = 0,453`), `5A → 6A` (`+3 / -6`, `p = 0,508`), **`150/150` raciocínio preservado** (confirmando a correção da máscara do cabeçalho DPO!). Nota da auditoria: `24–25` de `150` itens cortam por limite em `2560` tokens, razão pela qual o Ciclo 3 passa para `--math-max-tokens 4096` com semente fixa.
 - **Verificação dos alertas de loop em `camoes_eval_60`:** as conversas sinalizadas pelo detetor automático em `Exp 6A` (`c60_08` — também sinalizada no Base e na 5A — e `c60_54`) foram inspecionadas diretamente nos traces e confirmou-se serem **falsos positivos de estruturação repetitiva** (guias SNS24/planos de treino semanais), com `0` loops degenerativos reais (vs. loop real `A1..A207` observado no AMALIA em `p2_023`).
 
 ---
 
-## 5. Auditoria Cega A/B (`camoes_eval_60`, `n=120`) — Juiz 1 (`Gemini 4 Neon High`)
+## 5. Auditoria Cega A/B (`camoes_eval_60`, `n=120`) — Dois Juízes Independentes (`Gemini 4 Neon High` e `Claude Opus 5.6 xhigh`)
 
-Para eliminar o risco de fuga de cegueira por respostas repetidas na mesma avaliação, o pacote `results/blind_ab_review_muse_v02/` foi desenhado em **duas partes completamente isoladas (`parte_1/` e `parte_2/`, 60 pares cada, `0` conversas repetidas na mesma parte, `30 A / 30 B` exatos em cada parte, chaves estritas `pair_id`/`user_turns`/`turns_a`/`turns_b` sem nomes de modelos nem metadados)**. O Juiz 1 correu em **4 contas Antigravity distintas** (2 para `parte_1`, 2 para `parte_2`; nenhum agente leu as duas partes). O Juiz 2 (**Claude Opus 5.6 xhigh**, 2 instâncias isoladas) foi sinalizado via `CYCLE2_DONE.json` e corre independentemente.
+Para eliminar o risco de fuga de cegueira por respostas repetidas na mesma avaliação, o pacote `results/blind_ab_review_muse_v02/` foi desenhado em **duas partes completamente isoladas (`parte_1/` e `parte_2/`, 60 pares cada, `0` conversas repetidas na mesma parte, `30 A / 30 B` exatos em cada parte, chaves estritas `pair_id`/`user_turns`/`turns_a`/`turns_b` sem nomes de modelos nem metadados)**. O Juiz 1 (`Gemini 4 Neon High`) correu em 4 contas Antigravity isoladas por parte; o Juiz 2 (`Claude Opus 5.6 xhigh`) correu em 2 instâncias independentes com selagem SHA-256 antes da abertura da chave ([docs/PHASE5_V02_BLIND_AUDIT.md](PHASE5_V02_BLIND_AUDIT.md)).
 
-### Resultados Globais do Juiz 1 (`Gemini 4 Neon High`, `120` pares)
+### Resultados Globais dos Dois Juízes (`camoes_eval_60`, `120` pares)
 
-| Confronto (`camoes_eval_60`, cego) | `n` | Pureza pt-PT (`6A - Adv - TIE`) | Win Rate pt-PT ex-emp. (`IC 95%`, `p`) | Qualidade Global (`6A - Adv - TIE`) | Win Rate Global ex-emp. (`IC 95%`, `p`) |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| **`Exp 6A` vs `Muse Base`** | **30** | **`16 - 5 - 9`** | **`76,19%`** (`54,9%–89,4%`, **`p = 0,0266`** ★) | **`16 - 10 - 4`** | `61,54%` (`42,5%–77,6%`, `p = 0,327`) |
-| **`Exp 6A` vs `AMALIA-9B-0626-DPO`** | **30** | **`14 - 11 - 5`** | `56,00%` (`37,1%–73,3%`, `p = 0,690`) | **`22 - 5 - 3`** | **`81,48%`** (`63,3%–91,8%`, **`p = 0,0015`** ★) |
-| **`Exp 6A` vs `Exp 5A`** | **60** | **`23 - 26 - 11`** | `46,94%` (`33,7%–60,6%`, `p = 0,775`) | **`27 - 32 - 1`** | `45,76%` (`33,7%–58,3%`, `p = 0,603`) |
+| Confronto (`camoes_eval_60`, cego) | `n` | Juiz | Pureza pt-PT (`6A - Adv - TIE`) | Win Rate pt-PT ex-emp. (`IC 95%`, `p`) | Qualidade Global (`6A - Adv - TIE`) | Win Rate Global ex-emp. (`IC 95%`, `p`) |
+| :--- | :---: | :--- | :---: | :---: | :---: | :---: |
+| **`Exp 6A` vs `Muse Base`** | **30** | Neon High | `16 - 5 - 9` | **`76,19%`** (`54,9%–89,4%`, `p = 0,027` ★) | `16 - 10 - 4` | `61,54%` (`42,5%–77,6%`, `p = 0,327`) |
+| **`Exp 6A` vs `Muse Base`** | **30** | **Opus 5.6** | `14 - 5 - 11` | `73,68%` (`51,2%–88,2%`, `p = 0,064`) | `18 - 10 - 2` | `64,29%` (`45,8%–79,3%`, `p = 0,185`) |
+| **`Exp 6A` vs `Exp 5A`** | **60** | Neon High | `23 - 26 - 11` | `46,94%` (`33,7%–60,6%`, `p = 0,775`) | `27 - 32 - 1` | `45,76%` (`33,7%–58,3%`, `p = 0,603`) |
+| **`Exp 6A` vs `Exp 5A`** | **60** | **Opus 5.6** | `17 - 19 - 24` | `47,22%` (`32,0%–63,0%`, `p = 0,868`) | `26 - 28 - 6` | `48,15%` (`35,4%–61,1%`, `p = 0,892`) |
+| **`Exp 6A` vs `AMALIA-9B-0626-DPO`** | **30** | Neon High | `14 - 11 - 5` | `56,00%` (`37,1%–73,3%`, `p = 0,690`) | `22 - 5 - 3` | **`81,48%`** (`63,3%–91,8%`, `p = 0,0015` ★) |
+| **`Exp 6A` vs `AMALIA-9B-0626-DPO`** | **30** | **Opus 5.6** | `14 - 6 - 10` | `70,00%` (`48,1%–85,5%`, `p = 0,115`) | `28 - 2 - 0` | **`93,33%`** (`78,7%–98,2%`, `p < 0,001` ★) |
 
-*(Controlo de viés de posição nos 120 pares: pt-PT `A=53 / B=42 / TIE=25`; Global `A=49 / B=63 / TIE=8`. Por parte: `parte_1` `6A vs Base 8-2-5 pt / 9-6-0 gl`, `6A vs AMALIA 10-4-1 pt / 11-2-2 gl`, `6A vs 5A 9-15-6 pt / 13-17-0 gl`; `parte_2` `6A vs Base 8-3-4 pt / 7-4-4 gl`, `6A vs AMALIA 4-7-4 pt / 11-3-1 gl`, `6A vs 5A 14-11-5 pt / 14-15-1 gl`.)*
+- **Acordo entre juízes (`Neon High` vs `Opus 5.6 xhigh`, `n=120`):** pt-PT `64,2%` (`κ = 0,47`, apenas `5` vencedores opostos em `120`); Global `74,2%` (`κ = 0,54`, `15` opostos). As conclusões são unânimes.
+- **Taxa de falhas anotadas pelo Opus 5.6 (`Base → CAMÕES → AMALIA`):** `Base 2,32` → `5A 2,12` / `6A 2,14` → `AMALIA 3,49` falhas por `1 000` palavras. Contudo, **por conversa** (como a `6A` escreve quase o dobro de palavras do `AMALIA`), a `6A` tem `3,10` vs `2,27` falhas no confronto direto.
+- **Diagnóstico raiz da auditoria Opus 5.6 (porque a gramática não mexeu):** **~`59%`** das falhas reais da `6A` são de gramática/ortografia (`1,27` falhas/1000w vs `1,32` Base e `1,34` `5A`), mas apenas **`21%`** dos `176` pares de treino atacavam gramática, enquanto **`36%`** atacavam pré-AO90 (apenas `3%` das falhas reais). Além disso, em `5` de `14` `chosen` relidos na íntegra, o texto ainda tinha erros residuais fora da palavra editada.
+- **Desempenho sem *system prompt* (`camoes_eval_60_nosys`):** a redução de hits totais `65 → 22` exagerava o ganho da `6A` (uma só conversa do Base, `c60_44`, gerava `22` hits). Medido por conversas com marcas pt-BR/«você»: **`Base 24/60 → 6A 20/60 (p = 0,50 NS) vs 5A 6/60 (p = 0,001 vs 6A)`**.
 
 ### Diagnóstico Causal: O Enviesamento de Truncagem a `1024` Tokens em `camoes_eval_60`
 
@@ -135,12 +141,10 @@ Ao cruzar os veredictos cegos com `finish_reason == "length"` nos traces de `cam
 
 ---
 
-## 6. Decisão Honesta e Próximos Passos
+## 6. Decisão Honesta e Próximos Passos (Arranque do Ciclo 3)
 
-1. **Candidato atual (sem disfarçar resultados):** no placar oficial deste Ciclo 2 + Juiz 1 Neon High, **`Exp 6A` NÃO bateu a `Exp 5A` no confronto direto (`23–26–11` pt-PT, `27–32–1` Global)**, pelo que **a `Exp 5A` mantém-se formalmente como candidata incumbente** até à conclusão e reconciliação da auditoria cega do **Juiz 2 (`Claude Opus 5.6 xhigh`)**.
-2. **O que o Ciclo 2 provou de forma sólida e sem fugas:**
-   - A receita de **DPO de edição mínima sobre dados 100% verificados + máscara do cabeçalho `to=user` + `max_seq_len=3072`** melhora significativamente o pt-PT sobre o `Muse Base` em conversas totalmente nunca vistas (`16–5–9`, `76,2%` ex-emp., `p = 0,027`), preserva **`100%` do raciocínio (`150/150`)** e mantém o agregado de `839` MCQ sem queda estatisticamente significativa face ao Base (`p = 0,345`, vs `p = 0,024` em `Base → 5A`; diferença direta `5A → 6A` `+7` itens não significativa, `p = 0,265`).
-   - Sem *system prompt* (`camoes_eval_60_nosys`), reduz os hits `core` pt-BR em **`-66%`** (`65 → 22`) e pré-AO90 em **`-85%`** (`26 → 4`).
-3. **Ação imediata para qualquer avaliação/ciclo futuro (após leitura do Opus 5.6 xhigh):**
-   - Subir o limite multi-turno do Muse em `eval_qwen4_vllm.py` para **`--p3b3-max-tokens 2048`** (eliminando o enviesamento de truncagem de `18–35%` face ao AMALIA).
-   - Aguardar o veredicto e recomendações do **Claude Opus 5.6 xhigh** sobre `parte_1` e `parte_2` antes de gastar mais compute units (`~44 CU` em reserva; sem publicação no Hugging Face).
+1. **Veredicto final do Ciclo 2 (sem disfarçar resultados):** pelos critérios pré-registados, **nenhuma versão é promovida** — a `Exp 6A` empatou com a `Exp 5A` nos dois juízes cegos (`17–19–24` Opus, `23–26–11` Neon em pt-PT; exigia `>= 60%`) e ficou atrás da `5A` sem *system prompt* (`20/60` vs `6/60`, `p = 0,001`), enquanto a `Exp 5A` falhou o critério da escolha múltipla (`721/839`, `-1,43 pp`, `p = 0,043`). Seguindo a recomendação da auditoria independente ([docs/PHASE5_V02_BLIND_AUDIT.md](PHASE5_V02_BLIND_AUDIT.md)), a **`Exp 6A` serve de referência/ponto de partida do Ciclo 3**, guardando a `Exp 5A` (cosseno `0,15`, quase ortogonal à `6A`) como ingrediente. **Sem publicação no Hugging Face (Regra 3).**
+2. **O que o Ciclo 2 provou de forma sólida:**
+   - A receita de **DPO de edição mínima + máscara do cabeçalho `to=user` + `max_seq_len=3072`** melhora o pt-PT sobre o `Muse Base` em conversas nunca vistas (`16–5–9` Neon `p=0,027`, `14–5–11` Opus `p=0,064`), preserva **`100%` do raciocínio (`150/150`)** e mantém o agregado de `839` MCQ sem queda estatisticamente detetável (`+12/-17`, `p = 0,458`).
+   - A auditoria dupla revelou com clareza cirúrgica os 3 estrangulamentos que o Ciclo 3 tem de resolver: (a) **medição com régua determinística** de `>= 300` pares mínimos + `2048`/`4096` tokens + semente fixa, (b) **destilação do *system prompt* breve (OPCD)** para corrigir o modo sem *system prompt* e reduzir falhas por conversa, e (c) **injeção controlada de erros gramaticais** (e/ou corpus humano pt-PT se a régua mostrar falta de conhecimento) para atacar os `~59%` de falhas de gramática.
+3. **Plano do Ciclo 3:** pré-registado integralmente em [docs/PHASE5_CYCLE3_PLAN.md](PHASE5_CYCLE3_PLAN.md) antes de qualquer execução em GPU (`Passo 0` a `0 CU` + `Etapa 1` até `35 CU` na conta atual; `Etapa 2` na segunda conta só se a `Etapa 1` cumprir todos os critérios de ganho).
