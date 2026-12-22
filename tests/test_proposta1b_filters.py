@@ -55,3 +55,56 @@ def test_proposta1b_accepts_real_ptpt_and_ao90_edits():
         "Podes reformar-te aos 66 anos se tiveres os descontos completos.",
     )
     assert ok2 and r2 == "ok" and primary_swap_key(cw2) == "reformares-te->reformar-te"
+
+
+def test_prepare_v02_split_has_zero_conv_id_overlap(tmp_path):
+    """Confirma que `build_v02_split` nunca repete `conv_id` entre treino e validação."""
+    import json
+    from prepare_muse_v02_dpo_split import build_v02_split
+
+    mined_p = tmp_path / "mined.jsonl"
+    prompts_p = tmp_path / "prompts.jsonl"
+
+    # Criar 50 conversas com 2 pares cada (100 pares minerados) + 10 pares curados
+    mined_rows = []
+    for i in range(50):
+        sys_flag = (i % 2 == 0)
+        for t in (1, 2):
+            mined_rows.append(
+                {
+                    "task_id": f"conv_{i:03d}_t{t}",
+                    "conv_id": f"conv_{i:03d}",
+                    "dpo_mode": "proposta1b_dual_verify",
+                    "turn_index": t,
+                    "used_eval_system_prompt": sys_flag,
+                    "source": "test",
+                    "messages_prompt": [{"role": "user", "content": f"Pergunta única {i} turno {t} em Portugal."}],
+                    "chosen": f"Resposta limpa {i} turno {t} no frigorífico em Portugal.",
+                    "rejected": f"Resposta suja {i} turno {t} na geladeira em Portugal.",
+                    "changed_words": [["geladeira", "frigorífico"]],
+                }
+            )
+    mined_p.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in mined_rows) + "\n", encoding="utf-8")
+
+    cur_rows = []
+    for j in range(10):
+        cur_rows.append(
+            {
+                "task_id": f"cur_{j:03d}",
+                "kind": "curated_pair",
+                "use_eval_system_prompt": (j % 2 == 0),
+                "messages_prompt": [{"role": "user", "content": f"Pergunta AO90 {j} sobre o teto."}],
+                "chosen": f"Verifica o teto da sala {j} com cuidado antes de pintar.",
+                "rejected": f"Verifica o tecto da sala {j} com cuidado antes de pintar.",
+            }
+        )
+    prompts_p.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in cur_rows) + "\n", encoding="utf-8")
+
+    out_dir = tmp_path / "out"
+    manifest = build_v02_split(mined_path=mined_p, prompts_path=prompts_p, out_dir=out_dir, val_size=20, qa_sample_size=30)
+    assert manifest["train_val_conv_overlap"] == 0
+    assert manifest["val_count"] == 20
+    assert manifest["qa_sample_count"] == 30
+    train_cids = {json.loads(l)["conv_id"] for l in (out_dir / "dpo_train.jsonl").read_text().splitlines() if l.strip()}
+    val_cids = {json.loads(l)["conv_id"] for l in (out_dir / "dpo_val.jsonl").read_text().splitlines() if l.strip()}
+    assert len(train_cids & val_cids) == 0

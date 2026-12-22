@@ -1,0 +1,240 @@
+#!/usr/bin/env python3
+"""Prepara o split final DPO do Ciclo 2 (`dpo_train.jsonl` + `dpo_val.jsonl` + amostra cega de 60 pares QA).
+
+Garantias:
+1. Junta os pares minerados pela Proposta 1b (`dpo_p1b_mined.jsonl`) com os 50 pares curados
+   auditados de edição mínima AO90 (`kind == 'curated_pair'` de `dpo_prompts.jsonl`, 50/50 com
+   `DEFAULT_PT_PT_SYSTEM_PROMPT`).
+2. Revalida descontaminação de 13-grams contra TODOS os benchmarks oficiais + `camoes_eval_60`
+   e verifica 0 sobreposição de `conv_id` entre treino e validação.
+3. Constrói `dpo_val.jsonl` fixo com exatamente 40 pares estratificados (`conv_id` estritamente
+   disjuntos do treino!) e `qa_sample_60.json` com 60 pares sorteados do conjunto de treino
+   para o gate obrigatório de ≥ 90% (≥ 54/60) antes de ligar a GPU da Sessão B.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import random
+import sys
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from build_muse_v02_prompts import _collect_all_eval_texts_including_c60  # noqa: E402
+from camoes.data.decontamination import find_contaminated_examples  # noqa: E402
+from camoes.data.minimal_edit_dpo import changed_words, check_integral_ptpt_variety, collect_flags  # noqa: E402
+from camoes.eval.prompts import DEFAULT_PT_PT_SYSTEM_PROMPT  # noqa: E402
+
+
+def _load_jsonl(path: Path) -> list[dict[str, Any]]:
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def _pair_text_for_decontam(row: dict[str, Any]) -> str:
+    msgs = row.get("messages_prompt") or []
+    user_txt = "\n".join(str(m.get("content", "")) for m in msgs if m.get("role") == "user")
+    return f"{user_txt}\n{row.get('chosen', '')}\n{row.get('rejected', '')}"
+
+
+def build_v02_split(
+    *,
+    mined_path: Path,
+    prompts_path: Path,
+    out_dir: Path,
+    val_size: int = 40,
+    qa_sample_size: int = 60,
+    seed: int = 20261222,
+) -> dict[str, Any]:
+    rng = random.Random(seed)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    # 1. Carregar pares minerados Proposta 1b (deduplicar por task_id)
+    mined_raw = _load_jsonl(mined_path)
+    seen_ids: set[str] = set()
+    mined_pairs: list[dict[str, Any]] = []
+    for r in mined_raw:
+        tid = str(r["task_id"])
+        if tid in seen_ids:
+            continue
+        seen_ids.add(tid)
+        if not r.get("conv_id"):
+            r["conv_id"] = tid.rsplit("_t", 1)[0]
+        mined_pairs.append(r)
+
+    # 2. Carregar os 50 pares curados auditados AO90 (aplicando DEFAULT_PT_PT_SYSTEM_PROMPT em 50%)
+    curated_pairs: list[dict[str, Any]] = []
+    for item in _load_jsonl(prompts_path):
+        if item.get("kind") != "curated_pair":
+            continue
+        used_sys = bool(item.get("use_eval_system_prompt", False))
+        base_msgs = [m for m in item["messages_prompt"] if m.get("role") != "system"]
+        prompt_msgs = ([{"role": "system", "content": DEFAULT_PT_PT_SYSTEM_PROMPT}] if used_sys else []) + base_msgs
+        prompt_txt = " ".join(m.get("content", "") for m in base_msgs)
+        chosen_s = str(item["chosen"]).strip()
+        rejected_s = str(item["rejected"]).strip()
+        if collect_flags(chosen_s, prompt_text=prompt_txt, rule_scope="core", include_extra_hints=False):
+            continue
+        ok_var, _ = check_integral_ptpt_variety(chosen_s, prompt_text=prompt_txt)
+        if not ok_var:
+            continue
+        curated_pairs.append(
+            {
+                "task_id": item["task_id"],
+                "conv_id": item["task_id"],
+                "domain": item.get("domain", "ao90"),
+                "source": item.get("source", "camoes/curated_ao90"),
+                "license": item.get("license", "apache-2.0"),
+                "dpo_mode": "curated_ao90",
+                "turn_index": 1,
+                "used_eval_system_prompt": used_sys,
+                "messages_prompt": prompt_msgs,
+                "chosen": chosen_s,
+                "rejected": rejected_s,
+                "reason": item.get("reason", "curated_ao90"),
+                "changed_words": changed_words(rejected_s, chosen_s),
+            }
+        )
+
+    all_raw = mined_pairs + curated_pairs
+
+    # 3. Descontaminação obrigatória de 13-grams contra TODOS os benchmarks + camoes_eval_60
+    bench_texts = _collect_all_eval_texts_including_c60()
+    rep13 = find_contaminated_examples(bench_texts, [_pair_text_for_decontam(r) for r in all_raw], n=13)
+    bad_idx = set(rep13.contaminated_indices)
+    clean_all = [r for i, r in enumerate(all_raw) if i not in bad_idx]
+
+    # Verificar também 8-grams contra P3B3 e camoes_eval_60 (apenas diagnóstico informativo)
+    c60_path = ROOT / "data" / "benchmarks" / "camoes_eval_60" / "conversations.jsonl"
+    c60_texts = ["\n".join(r["user_turns"]) for r in _load_jsonl(c60_path)] if c60_path.exists() else []
+    rep8_c60 = find_contaminated_examples(c60_texts, [_pair_text_for_decontam(r) for r in clean_all], n=8) if c60_texts else None
+
+    # 4. Separar por `conv_id` (ZERO conversas partilhadas entre treino e validação!)
+    mined_clean = [r for r in clean_all if r.get("dpo_mode") != "curated_ao90"]
+    curated_clean = [r for r in clean_all if r.get("dpo_mode") == "curated_ao90"]
+
+    by_conv: dict[str, list[dict[str, Any]]] = {}
+    for r in mined_clean:
+        by_conv.setdefault(str(r["conv_id"]), []).append(r)
+
+    # Reservar 6 pares curados AO90 (3 sys=True, 3 sys=False) + ~34 pares minerados de conversas exclusivas
+    cur_sys_t = [r for r in curated_clean if r.get("used_eval_system_prompt")]
+    cur_sys_f = [r for r in curated_clean if not r.get("used_eval_system_prompt")]
+    rng.shuffle(cur_sys_t)
+    rng.shuffle(cur_sys_f)
+    val_cur_n = min(6, len(curated_clean) // 5)
+    val_cur = cur_sys_t[: val_cur_n // 2] + cur_sys_f[: val_cur_n - val_cur_n // 2]
+    val_cur_ids = {r["task_id"] for r in val_cur}
+    train_cur = [r for r in curated_clean if r["task_id"] not in val_cur_ids]
+
+    # Agrupar conv_ids minerados por (eval_sys) e sortear até atingir val_size
+    conv_ids_t = [cid for cid, grp in by_conv.items() if grp[0].get("used_eval_system_prompt")]
+    conv_ids_f = [cid for cid, grp in by_conv.items() if not grp[0].get("used_eval_system_prompt")]
+    rng.shuffle(conv_ids_t)
+    rng.shuffle(conv_ids_f)
+
+    val_mined: list[dict[str, Any]] = []
+    val_conv_ids: set[str] = set()
+    target_mined_val = max(0, val_size - len(val_cur))
+    it_t, it_f = iter(conv_ids_t), iter(conv_ids_f)
+    turn_toggle = True
+    while len(val_mined) < target_mined_val:
+        cid = next(it_t, None) if turn_toggle else next(it_f, None)
+        if cid is None:
+            cid = next(it_f, None) if turn_toggle else next(it_t, None)
+        if cid is None:
+            break
+        turn_toggle = not turn_toggle
+        grp = by_conv[cid]
+        # Se adicionar o grupo inteiro ultrapassar, escolher 1 par deste conv_id e ainda assim excluir o conv_id do treino!
+        val_conv_ids.add(cid)
+        if len(val_mined) + len(grp) <= target_mined_val:
+            val_mined.extend(grp)
+        else:
+            val_mined.append(grp[0])
+
+    train_mined = [r for r in mined_clean if str(r["conv_id"]) not in val_conv_ids]
+    val_rows = val_mined + val_cur
+    train_rows = train_mined + train_cur
+    rng.shuffle(train_rows)
+    rng.shuffle(val_rows)
+
+    # Invariante absoluto: ZERO conv_ids em comum entre treino e validação!
+    overlap_convs = {str(r["conv_id"]) for r in train_rows} & {str(r["conv_id"]) for r in val_rows}
+    if overlap_convs:
+        raise RuntimeError(f"BUG: sobreposição de conv_id entre treino e validação: {overlap_convs}")
+
+    train_path = out_dir / "dpo_train.jsonl"
+    val_path = out_dir / "dpo_val.jsonl"
+    for p, rows in ((train_path, train_rows), (val_path, val_rows)):
+        with p.open("w", encoding="utf-8") as fh:
+            for r in rows:
+                fh.write(json.dumps(r, ensure_ascii=False) + "\n")
+
+    # 5. Sortear amostra aleatória de 60 pares do TREINO para o gate QA >= 90% (Neon High + side chat)
+    sample_pool = list(train_rows)
+    rng.shuffle(sample_pool)
+    qa_sample = sample_pool[: min(qa_sample_size, len(sample_pool))]
+    qa_path = out_dir / "qa_sample_60.json"
+    qa_path.write_text(json.dumps(qa_sample, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    manifest = {
+        "seed": seed,
+        "mined_input_count": len(mined_pairs),
+        "curated_ao90_count": len(curated_pairs),
+        "contaminated_13gram_removed": rep13.contaminated_count,
+        "c60_8gram_overlap_diagnostic": rep8_c60.contaminated_count if rep8_c60 else 0,
+        "train_count": len(train_rows),
+        "train_mined_count": len(train_mined),
+        "train_curated_count": len(train_cur),
+        "val_count": len(val_rows),
+        "val_mined_count": len(val_mined),
+        "val_curated_count": len(val_cur),
+        "train_val_conv_overlap": 0,
+        "train_eval_sys_counts": dict(Counter(bool(r.get("used_eval_system_prompt")) for r in train_rows)),
+        "val_eval_sys_counts": dict(Counter(bool(r.get("used_eval_system_prompt")) for r in val_rows)),
+        "train_turn_index_counts": dict(Counter(int(r.get("turn_index", 1)) for r in train_rows)),
+        "train_sources": dict(Counter(str(r.get("source", "")) for r in train_rows)),
+        "qa_sample_count": len(qa_sample),
+        "qa_sample_mined_count": sum(1 for r in qa_sample if r.get("dpo_mode") != "curated_ao90"),
+        "qa_sample_task_ids": [r["task_id"] for r in qa_sample],
+        "train_sha256": hashlib.sha256(train_path.read_bytes()).hexdigest(),
+        "val_sha256": hashlib.sha256(val_path.read_bytes()).hexdigest(),
+    }
+    (out_dir / "split_manifest.json").write_text(
+        json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
+    return manifest
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--mined", type=Path, default=ROOT / "data/phase5/muse_v02/dpo_p1b_mined.jsonl")
+    ap.add_argument("--prompts", type=Path, default=ROOT / "data/phase5/muse_v02/dpo_prompts.jsonl")
+    ap.add_argument("--out-dir", type=Path, default=ROOT / "data/phase5/muse_v02")
+    ap.add_argument("--val-size", type=int, default=40)
+    ap.add_argument("--qa-sample-size", type=int, default=60)
+    ap.add_argument("--seed", type=int, default=20261222)
+    args = ap.parse_args()
+    m = build_v02_split(
+        mined_path=args.mined,
+        prompts_path=args.prompts,
+        out_dir=args.out_dir,
+        val_size=args.val_size,
+        qa_sample_size=args.qa_sample_size,
+        seed=args.seed,
+    )
+    print(json.dumps(m, indent=2, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
