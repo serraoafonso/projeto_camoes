@@ -161,11 +161,16 @@ def render_opcd_example(
     if len(target_ids) < 4:
         return None
 
+    sft_alpha_override = row.get("sft_alpha_override")
+    if sft_alpha_override is None and row.get("has_detector_marks"):
+        sft_alpha_override = 0.0
+
     return {
         "task_id": row.get("task_id", ""),
         "kind": kind,
         "subkind": str(row.get("subkind", kind)),
         "kl_mode": kl_mode,
+        "sft_alpha_override": float(sft_alpha_override) if sft_alpha_override is not None else None,
         "num_turns": int(row.get("num_turns", sum(1 for m in s_prompt if m.get("role") == "user"))),
         "student_ids": s_ex["input_ids"],
         "teacher_ids": t_ex["input_ids"],
@@ -265,9 +270,10 @@ def main() -> int:
     n_rev = sum(1 for e in examples if e["kl_mode"] == "reverse_kl")
     n_fwd = sum(1 for e in examples if e["kl_mode"] == "forward_kl")
     n_mt = sum(1 for e in examples if e["kind"] == "chat" and e["num_turns"] >= 2)
+    n_sft0 = sum(1 for e in examples if e.get("sft_alpha_override") == 0.0)
     print(
         f"[INFO] Exemplos OPCD alinhados: {len(examples)} "
-        f"(chat={n_chat} [mt={n_mt}], replay={n_rep}, revKL={n_rev}, fwdKL={n_fwd}, descartados={dropped})",
+        f"(chat={n_chat} [mt={n_mt}], replay={n_rep}, revKL={n_rev}, fwdKL={n_fwd}, sft0={n_sft0}, descartados={dropped})",
         flush=True,
     )
 
@@ -374,6 +380,9 @@ def main() -> int:
         peft_model.set_adapter("student")
         peft_model.train()
         s_out = backbone(input_ids=s_ids, attention_mask=torch.ones_like(s_ids), use_cache=False)
+        eff_sft_alpha = (
+            float(ex["sft_alpha_override"]) if ex.get("sft_alpha_override") is not None else float(args.sft_alpha)
+        )
         total_loss, mean_kl, mean_nll = chunked_muse_kl_distill_loss(
             s_out.last_hidden_state,
             t_hidden,
@@ -385,7 +394,7 @@ def main() -> int:
             final_logit_softcapping=softcap,
             mode=ex["kl_mode"],
             temperature=args.kl_temperature,
-            sft_alpha=args.sft_alpha,
+            sft_alpha=eff_sft_alpha,
             chunk_size=args.chunk_size,
         )
         del s_out, t_hidden
@@ -475,6 +484,7 @@ def main() -> int:
         "num_replay": n_rep,
         "num_reverse_kl": n_rev,
         "num_forward_kl": n_fwd,
+        "num_sft_alpha_zero": n_sft0,
         "dropped": dropped,
         "max_seq_len": args.max_seq_len,
         "lr": args.lr,

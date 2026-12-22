@@ -300,6 +300,8 @@ def test_end_to_end_tiny_model_dpo_opcd_and_ruler_cli(tmp_path):
             "kind": "chat",
             "subkind": "chat_student_revkl",
             "kl_mode": "reverse_kl",
+            "has_detector_marks": True,
+            "sft_alpha_override": 0.0,
             "student_messages": [{"role": "user", "content": "o pedido de bloqueio do cartão ?"}],
             "teacher_messages": [
                 {"role": "system", "content": "breve pt PT AO90"},
@@ -378,6 +380,7 @@ def test_end_to_end_tiny_model_dpo_opcd_and_ruler_cli(tmp_path):
     ts_opcd = json.loads((adp_opcd / "train_summary.json").read_text(encoding="utf-8"))
     assert ts_opcd["num_chat"] == 3 and ts_opcd["num_replay"] == 1
     assert ts_opcd["num_reverse_kl"] == 2 and ts_opcd["num_forward_kl"] == 2
+    assert ts_opcd["num_sft_alpha_zero"] == 1
     assert ts_opcd["num_chat_multiturn"] == 1
     assert ts_opcd["steps_completed"] == 4
 
@@ -448,6 +451,8 @@ def test_end_to_end_tiny_model_dpo_opcd_and_ruler_cli(tmp_path):
         assert scored["specs_summary"][key]["overall"]["n"] == 4  # 2 itens × (with_sp + no_sp)
         assert set(scored["specs_summary"][key]["by_prompt_mode"].keys()) == {"with_sp", "no_sp"}
         assert scored["specs_summary"][key]["shared_prefix_kv_used"] is True
+        kv_chk = scored["specs_summary"][key]["kv_margin_check"]
+        assert kv_chk["passed"] is True and kv_chk["mean_abs_margin_diff_nats"] <= 0.2
     assert "5a_vs_base_amalia_pt_br" in scored["validation_check_amalia_only"]
     assert "sum_1_1_vs_5a" in scored["paired_unbiased_bootstrap"]
     assert "sum_07_07" in scored["candidate_selection_unbiased"]
@@ -718,10 +723,11 @@ def test_opcd_fails_loudly_without_kind_and_rollout_generator_end_to_end(tmp_pat
         encoding="utf-8",
     )
     prompts_rows = [
-        {"task_id": "c1", "kind": "chat", "subkind": "chat_student_revkl", "kl_mode": "reverse_kl", "rollout_source": "student_6a_nosys", "user_turns": ["Como marco consulta?", "E online?"], "source": "s", "license": "apache-2.0"},
-        {"task_id": "c2", "kind": "chat", "subkind": "chat_teacher_fwdkl", "kl_mode": "forward_kl", "rollout_source": "teacher_6a_brief", "user_turns": ["Como poupo luz?", "E no inverno?"], "source": "s", "license": "apache-2.0"},
-        {"task_id": "c3_trunc", "kind": "chat", "subkind": "chat_student_revkl", "kl_mode": "reverse_kl", "rollout_source": "student_6a_nosys", "user_turns": ["FORCE_TRUNC pergunta"], "source": "s", "license": "apache-2.0"},
-        {"task_id": "c4_ptbr", "kind": "chat", "subkind": "chat_teacher_fwdkl", "kl_mode": "forward_kl", "rollout_source": "teacher_6a_brief", "user_turns": ["FORCE_PTBR pergunta"], "source": "s", "license": "apache-2.0"},
+        {"task_id": "c1", "kind": "chat", "subkind": "chat_student_revkl", "kl_mode": "reverse_kl", "rollout_source": "student_6a_nosys", "user_turns": ["Como marco consulta?", "E online?"], "source": "s1", "license": "apache-2.0"},
+        {"task_id": "c2", "kind": "chat", "subkind": "chat_teacher_fwdkl", "kl_mode": "forward_kl", "rollout_source": "teacher_6a_brief", "user_turns": ["Como poupo luz?", "E no inverno?"], "source": "s2", "license": "apache-2.0"},
+        {"task_id": "c3_trunc", "kind": "chat", "subkind": "chat_student_revkl", "kl_mode": "reverse_kl", "rollout_source": "student_6a_nosys", "user_turns": ["FORCE_TRUNC pergunta"], "source": "s1", "license": "apache-2.0"},
+        {"task_id": "c4_ptbr_fwd", "kind": "chat", "subkind": "chat_teacher_fwdkl", "kl_mode": "forward_kl", "rollout_source": "teacher_6a_brief", "user_turns": ["FORCE_PTBR pergunta"], "source": "s2", "license": "apache-2.0"},
+        {"task_id": "c5_ptbr_rev", "kind": "chat", "subkind": "chat_student_revkl", "kl_mode": "reverse_kl", "rollout_source": "student_6a_nosys", "user_turns": ["FORCE_PTBR aluno", "E agora?"], "source": "s3", "license": "apache-2.0"},
         {"task_id": "m1", "kind": "replay", "subkind": "replay_math", "kl_mode": "reverse_kl", "rollout_source": "base", "prompt_messages": [{"role": "system", "content": "pt-PT"}, {"role": "user", "content": "Quanto é 2+2?"}], "source": "open-r1", "license": "apache-2.0"},
         {"task_id": "t1", "kind": "replay", "subkind": "replay_tool", "kl_mode": "reverse_kl", "rollout_source": "base", "tools": [{"type": "function", "function": {"name": "ver_clima", "parameters": {"type": "object", "properties": {"cidade": {"type": "string"}}}}}], "prompt_messages": [{"role": "system", "content": "pt-PT"}, {"role": "user", "content": "Tempo em Lisboa?"}], "source": "camoes", "license": "apache-2.0"},
     ]
@@ -737,23 +743,43 @@ def test_opcd_fails_loudly_without_kind_and_rollout_generator_end_to_end(tmp_pat
                 [sys.executable, str(ROOT / "scripts/generate_cycle3_opcd_rollouts.py"), "--mode", "brief_teacher_40", "--prompts", str(brief_path), "--base-url", url, "--output", str(tmp_path / "bt/pairs.jsonl"), "--concurrency", "2"],
                 [sys.executable, str(ROOT / "scripts/generate_cycle3_opcd_rollouts.py"), "--mode", "chat_6a", "--prompts", str(prompts_path), "--base-url", url, "--output", str(tmp_path / "chat.jsonl"), "--concurrency", "2"],
                 [sys.executable, str(ROOT / "scripts/generate_cycle3_opcd_rollouts.py"), "--mode", "replay_base", "--prompts", str(prompts_path), "--base-url", url, "--output", str(tmp_path / "replay.jsonl"), "--concurrency", "2"],
-                [sys.executable, str(ROOT / "scripts/generate_cycle3_opcd_rollouts.py"), "--mode", "combine", "--chat-rollouts", str(tmp_path / "chat.jsonl"), "--replay-rollouts", str(tmp_path / "replay.jsonl"), "--output", str(tmp_path / "combined.jsonl")],
             ):
                 r = subprocess.run(cmd, capture_output=True, text=True, check=False)
                 assert r.returncode == 0, f"Falhou {cmd}:\n{r.stdout}\n{r.stderr}"
         finally:
             srv.shutdown()
 
+    # `combine` deve FALHAR por omissão quando chat < 350!
+    r_fail_min = subprocess.run(
+        [sys.executable, str(ROOT / "scripts/generate_cycle3_opcd_rollouts.py"), "--mode", "combine", "--chat-rollouts", str(tmp_path / "chat.jsonl"), "--replay-rollouts", str(tmp_path / "replay.jsonl"), "--output", str(tmp_path / "combined_fail.jsonl")],
+        capture_output=True, text=True, check=False,
+    )
+    assert r_fail_min.returncode != 0
+    assert "350" in (r_fail_min.stderr + r_fail_min.stdout)
+
+    # Com --min-chat 1 passa e valida `reverse_kl` marcado mantido com `sft_alpha_override=0.0`!
+    r_ok = subprocess.run(
+        [sys.executable, str(ROOT / "scripts/generate_cycle3_opcd_rollouts.py"), "--mode", "combine", "--min-chat", "1", "--chat-rollouts", str(tmp_path / "chat.jsonl"), "--replay-rollouts", str(tmp_path / "replay.jsonl"), "--output", str(tmp_path / "combined.jsonl")],
+        capture_output=True, text=True, check=False,
+    )
+    assert r_ok.returncode == 0, f"combine falhou:\n{r_ok.stdout}\n{r_ok.stderr}"
+
     bt_sum = json.loads((tmp_path / "bt/brief_teacher_summary.json").read_text(encoding="utf-8"))
     assert bt_sum["length_criterion_ge_25pct_passed"] is True
+    assert (tmp_path / "bt/blind_package/RUBRICA_CEGA.md").exists()
     chat_sum = json.loads((tmp_path / "chat_summary.json").read_text(encoding="utf-8"))
-    assert chat_sum["kept_total"] == 2
-    assert chat_sum["discarded_total"] == 2  # FORCE_TRUNC + FORCE_PTBR descartados!
+    assert chat_sum["kept_total"] == 3  # c1 + c2 + c5_ptbr_rev (mantido!)
+    assert chat_sum["kept_reverse_kl_with_marks_sft0"] == 1
+    assert chat_sum["discarded_total"] == 2  # c3_trunc + c4_ptbr_fwd descartados!
     assert chat_sum["kept_multiturn_pct"] == 100.0
+    chat_lines = [json.loads(l) for l in (tmp_path / "chat.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+    c5 = next(r for r in chat_lines if r["task_id"] == "c5_ptbr_rev")
+    assert c5["has_detector_marks"] is True and c5["sft_alpha_override"] == 0.0
     comb_man = json.loads((tmp_path / "combined_manifest.json").read_text(encoding="utf-8"))
-    assert comb_man["total_examples"] == 4
-    assert comb_man["by_kind"] == {"chat": 2, "replay": 2}
-    assert comb_man["by_kl_mode"] == {"reverse_kl": 3, "forward_kl": 1}
+    assert comb_man["total_examples"] == 5
+    assert comb_man["by_kind"] == {"chat": 3, "replay": 2}
+    assert comb_man["by_kl_mode"] == {"reverse_kl": 4, "forward_kl": 1}
+    assert comb_man["sft_alpha_zero_count"] == 1
 
 
 def test_real_muse_tokenizer_all_rows_and_stage1_driver_dry_run():
@@ -832,3 +858,148 @@ def test_validate_tool_prompt_sequence_and_merge_weights_math(tmp_path):
     loaded = load_file(str(out_merged / "model-00001-of-00001.safetensors"))["model.layers.0.q_proj.weight"].float()
     expected = (0.7 * 2.0) * (b1 @ a1) + (0.7 * 2.0) * (b2 @ a2)
     assert torch.allclose(loaded, expected.to(torch.bfloat16).float(), atol=1e-2)
+
+
+def test_stage1_driver_mock_colab_zero_syntax_errors_and_resilience(tmp_path, monkeypatch):
+    """Simulador oficial do driver (2.ª revisão, Pontos 1–7): valida `ast.parse` a 0 erros, régua não-fatal, ledger e resume."""
+    import ast
+    import run_phase5_cycle3_stage1_driver as drv
+
+    syntax_errors: list[str] = []
+    exec_log: list[str] = []
+    deleted_remote_dirs: list[str] = []
+    dl_excludes: list[tuple[str, list[str] | None]] = []
+    deleted_runtime = {"n": 0}
+    fail_ruler_rc = {"step2": 0, "step5b": 0}
+
+    class _MockRT(drv.Stage1ColabClient):
+        def exec(self, code: str, *, timeout: int = 90, retries: int = 20) -> dict[str, Any]:
+            del timeout, retries
+            exec_log.append(code)
+            try:
+                ast.parse(code)
+            except SyntaxError as exc:
+                syntax_errors.append(f"SYNTAX {exc.msg} line {exc.lineno}: {(exc.text or '')[:160]!r}")
+            if "PID=" in code:
+                return {"stdout": "PID=123"}
+            if "DONE=" in code:
+                if "c3_step2_ruler.log" in code and fail_ruler_rc["step2"]:
+                    return {"stdout": f"DONE=True RC={fail_ruler_rc['step2']}\n---TAIL---\n"}
+                if "c3_step5_ruler_ckpts.log" in code and fail_ruler_rc["step5b"]:
+                    return {"stdout": f"DONE=True RC={fail_ruler_rc['step5b']}\n---TAIL---\n"}
+                return {"stdout": "DONE=True RC=0\n---TAIL---\nok"}
+            if "READY" in code:
+                return {"stdout": "READY"}
+            if "VRAM_USED_MB=" in code:
+                return {"stdout": "VRAM_USED_MB=120"}
+            if "glob" in code:
+                return {
+                    "stdout": json.dumps(
+                        [
+                            ["checkpoint_step_020", "outputs/muse_c3_opcd_pilot/checkpoint-step-020"],
+                            ["final", "outputs/muse_c3_opcd_pilot"],
+                        ]
+                    )
+                }
+            return {"stdout": ""}
+
+        def rm_remote_dir(self, remote_dir: str) -> None:
+            deleted_remote_dirs.append(remote_dir)
+
+        def download_file(self, remote_path: str, local_path: Path, *, timeout: int = 300) -> int:
+            del timeout
+            local_path.parent.mkdir(parents=True, exist_ok=True)
+            if "ruler_step2" in remote_path:
+                local_path.write_text(json.dumps({"candidate_selection_unbiased": {}}), encoding="utf-8")
+            elif "ruler_opcd" in remote_path:
+                local_path.write_text(
+                    json.dumps({"specs_summary": {"final": {"overall": {"mean_margin_nats": 1.2}}}}),
+                    encoding="utf-8",
+                )
+            else:
+                local_path.write_text("{}", encoding="utf-8")
+            return 10
+
+        def download_dir(self, remote_dir: str, local_dir: Path, *, exclude_globs: list[str] | None = None) -> None:
+            dl_excludes.append((remote_dir, exclude_globs))
+            local_dir.mkdir(parents=True, exist_ok=True)
+            if "brief_teacher_40" in remote_dir:
+                (local_dir / "brief_teacher_summary.json").write_text(
+                    json.dumps({"length_criterion_ge_25pct_passed": True, "median_word_reduction_pct": 33.0}),
+                    encoding="utf-8",
+                )
+                (local_dir.parent / "BRIEF_TEACHER_VERDICT.json").write_text('{"passed": true}', encoding="utf-8")
+            elif "eval_" in remote_dir:
+                (local_dir / "scoreboard.json").write_text("{}", encoding="utf-8")
+            elif "opcd_rollouts" in remote_dir:
+                (local_dir / "chat_6a_rollouts.jsonl").write_text("{}\n", encoding="utf-8")
+                (local_dir / "opcd_train_480.jsonl").write_text("{}\n", encoding="utf-8")
+            elif "muse_c3_opcd_pilot" in remote_dir:
+                (local_dir / "adapter_config.json").write_text("{}", encoding="utf-8")
+
+        def upload_dir(self, local_dir: Path, remote_dir: str) -> None:
+            del local_dir, remote_dir
+
+        def upload_file(self, local_path: Path, remote_path: str, chunk_bytes: int = 0) -> None:
+            del local_path, remote_path, chunk_bytes
+
+        def delete(self) -> None:
+            deleted_runtime["n"] += 1
+
+    monkeypatch.setattr(
+        drv.Stage1ColabClient,
+        "allocate_gpu_ge75gb",
+        classmethod(
+            lambda cls, **k: _MockRT(
+                "r-mock",
+                "s-mock",
+                project=k["project"],
+                out_dir=k["out_dir"],
+                remaining_budget_s_fn=k.get("remaining_budget_s_fn"),
+            )
+        ),
+    )
+    monkeypatch.setattr(drv.time, "sleep", lambda _s: None)
+
+    # 1) Corrida completa normal -> 0 SyntaxErrors, apaga merged_*, exclui checkpoint-step-*, grava cu_ledger.json
+    out1 = tmp_path / "run1"
+    best1 = tmp_path / "best1"
+    monkeypatch.setattr(sys, "argv", ["drv", "--out-dir", str(out1), "--opcd-best-dir", str(best1)])
+    assert drv.main() == 0
+    assert syntax_errors == [], f"Erros de sintaxe nos códigos remotos: {syntax_errors}"
+    assert deleted_runtime["n"] == 1
+    assert "/content/merged_6a" in deleted_remote_dirs
+    assert "/content/merged_opcd" in deleted_remote_dirs
+    assert "/content/merged_5a" in deleted_remote_dirs
+    assert any("VLLM::EngineCore" in c and "2048" in c for c in exec_log)
+    assert any("df" in c and "/content" in c for c in exec_log)
+    assert any("muse_c3_opcd_pilot" in r and ex == ["checkpoint-step-*"] for r, ex in dl_excludes)
+    done1 = json.loads((out1 / "STAGE1_DONE.json").read_text(encoding="utf-8"))
+    assert "step5_opcd" in done1["steps_completed"] and "step6_eval_opcd" in done1["steps_completed"]
+    assert (out1 / "cu_ledger.json").exists()
+
+    # 2) Corrida com régua a devolver exit 2 nos Passos 2 e 5b -> NÃO-FATAL, completa passos 3–6 usando `final`!
+    fail_ruler_rc["step2"] = 2
+    fail_ruler_rc["step5b"] = 2
+    out2 = tmp_path / "run2_nonfatal"
+    best2 = tmp_path / "best2"
+    monkeypatch.setattr(sys, "argv", ["drv", "--out-dir", str(out2), "--opcd-best-dir", str(best2)])
+    assert drv.main() == 0
+    assert syntax_errors == []
+    done2 = json.loads((out2 / "STAGE1_DONE.json").read_text(encoding="utf-8"))
+    assert done2["step2_ruler_status"] == "nonfatal_rc_2"
+    assert done2["step5b_ruler_status"] == "fallback_final_rc_2"
+    assert done2["best_opcd_ckpt"] == "final"
+    assert "step6_eval_opcd" in done2["steps_completed"]
+
+    # 3) `--resume` sobre `out1` salta passos já no Mac; e ledger esgotado bloqueia alocação de GPU!
+    fail_ruler_rc["step2"] = 0
+    fail_ruler_rc["step5b"] = 0
+    monkeypatch.setattr(sys, "argv", ["drv", "--out-dir", str(out1), "--opcd-best-dir", str(best1), "--resume"])
+    assert drv.main() == 0
+    assert syntax_errors == []
+
+    (out1 / "cu_ledger.json").write_text(json.dumps({"cumulative_cu": 35.5, "sessions": []}), encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["drv", "--out-dir", str(out1), "--opcd-best-dir", str(best1), "--max-cu", "35.0"])
+    with pytest.raises(drv.BudgetExhaustedError):
+        drv.main()

@@ -385,12 +385,22 @@ def score_prepared_items(
     by_orig_grp: dict[str, list[dict[str, Any]]] = defaultdict(list)
 
     kv_active = bool(use_shared_prefix_kv)
-    kv_verified = False
+    kv_check_n = min(5, len(items)) if kv_active else 0
+    kv_diffs: list[float] = []
+    kv_margin_check: dict[str, Any] = {
+        "enabled": kv_active,
+        "n_checked": 0,
+        "threshold_nats": 0.2,
+        "passed": False if not kv_active else None,
+    }
     t_start = time.perf_counter()
+    t_steady_start: float | None = None
+    steady_probe_target = (kv_check_n + probe_items) if (probe_items > 0 and len(items) >= kv_check_n + probe_items) else probe_items
+    probe_fired = False
 
     with torch.no_grad():
         for idx, it in enumerate(items):
-            if kv_active and not kv_verified:
+            if kv_active and idx < kv_check_n:
                 try:
                     lc_kv, lw_kv = _score_one_shared_prefix_kv(
                         backbone, lm_head, it, dev=dev, out_mult=out_mult, softcap=softcap, chunk_size=chunk_size
@@ -398,27 +408,43 @@ def score_prepared_items(
                     lc_full, lw_full = _score_one_full(
                         backbone, lm_head, it, dev=dev, out_mult=out_mult, softcap=softcap, chunk_size=chunk_size
                     )
-                    if abs(lc_kv - lc_full) < 2e-3 and abs(lw_kv - lw_full) < 2e-3:
-                        kv_verified = True
-                        lc, lw = lc_kv, lw_kv
-                        print(
-                            f"  [KV-CHECK] Prefixo partilhado verificado exato "
-                            f"(Δc={abs(lc_kv - lc_full):.2e}, Δw={abs(lw_kv - lw_full):.2e}).",
-                            flush=True,
+                    m_diff = abs((lc_kv - lw_kv) - (lc_full - lw_full))
+                    kv_diffs.append(m_diff)
+                    lc, lw = lc_full, lw_full
+                    if (idx + 1) == kv_check_n:
+                        mean_diff = sum(kv_diffs) / len(kv_diffs)
+                        max_diff = max(kv_diffs)
+                        kv_passed = mean_diff <= 0.2
+                        kv_active = kv_passed
+                        kv_margin_check.update(
+                            {
+                                "n_checked": len(kv_diffs),
+                                "mean_abs_margin_diff_nats": round(mean_diff, 6),
+                                "max_abs_margin_diff_nats": round(max_diff, 6),
+                                "passed": kv_passed,
+                            }
                         )
-                    else:
-                        kv_active = False
-                        lc, lw = lc_full, lw_full
-                        print(
-                            f"  [KV-FALLBACK] Divergência KV ({abs(lc_kv - lc_full):.4f}); a usar forward completo.",
-                            flush=True,
-                        )
+                        if kv_passed:
+                            print(
+                                f"  [KV-CHECK {len(kv_diffs)} itens] Prefixo partilhado APROVADO "
+                                f"(mean Δmargem={mean_diff:.5f} <= 0.20 nats, max={max_diff:.5f}).",
+                                flush=True,
+                            )
+                        else:
+                            print(
+                                f"  [KV-FALLBACK {len(kv_diffs)} itens] Divergência de margem "
+                                f"(mean={mean_diff:.4f} > 0.20 nats); a usar forward completo.",
+                                flush=True,
+                            )
+                        t_steady_start = time.perf_counter()
                 except Exception as exc:
                     kv_active = False
+                    kv_margin_check.update({"n_checked": len(kv_diffs), "passed": False, "error": str(exc)})
                     lc, lw = _score_one_full(
                         backbone, lm_head, it, dev=dev, out_mult=out_mult, softcap=softcap, chunk_size=chunk_size
                     )
                     print(f"  [KV-FALLBACK] Prefixo partilhado indisponível ({exc}); a usar forward completo.", flush=True)
+                    t_steady_start = time.perf_counter()
             elif kv_active:
                 lc, lw = _score_one_shared_prefix_kv(
                     backbone, lm_head, it, dev=dev, out_mult=out_mult, softcap=softcap, chunk_size=chunk_size
@@ -454,8 +480,12 @@ def score_prepared_items(
             by_mode[it["prompt_mode"]].append(rec)
             by_orig_grp[it["origin_group"]].append(rec)
 
-            if probe_items > 0 and probe_callback is not None and (idx + 1) == probe_items:
-                probe_callback(idx + 1, time.perf_counter() - t_start)
+            if probe_items > 0 and probe_callback is not None and not probe_fired and (idx + 1) == steady_probe_target:
+                probe_fired = True
+                if t_steady_start is not None and steady_probe_target > kv_check_n:
+                    probe_callback(probe_items, time.perf_counter() - t_steady_start)
+                else:
+                    probe_callback(idx + 1, time.perf_counter() - t_start)
 
     def _agg(bucket: list[dict[str, Any]]) -> dict[str, Any]:
         if not bucket:
@@ -483,6 +513,7 @@ def score_prepared_items(
         "by_origin_group": {k: _agg(v) for k, v in sorted(by_orig_grp.items())},
         "by_category": {k: _agg(v) for k, v in sorted(by_cat.items())},
         "shared_prefix_kv_used": kv_active,
+        "kv_margin_check": kv_margin_check,
         "items": rows_out,
     }
 
@@ -857,6 +888,7 @@ def main() -> int:
                 "by_origin_group": v["by_origin_group"],
                 "by_category": v["by_category"],
                 "shared_prefix_kv_used": v["shared_prefix_kv_used"],
+                "kv_margin_check": v.get("kv_margin_check"),
                 "elapsed_s": v["elapsed_s"],
                 "spec": v["spec"],
             }

@@ -64,25 +64,86 @@ def _write_jsonl(path: Path, rows: list[dict[str, Any]]) -> None:
             fh.write(json.dumps(r, ensure_ascii=False) + "\n")
 
 
-def _check_chat_turn_clean(text: str, finish_reason: str | None) -> tuple[bool, str]:
-    """Filtra respostas de chat OPCD: sem cortes (`length`), sem loops e sem marcas dos detetores."""
+def _inspect_chat_turn(text: str, finish_reason: str | None, *, allow_detector_marks: bool) -> tuple[bool, str, list[str]]:
+    """Valida um turno de chat OPCD.
+
+    - Descarta SEMPRE cortes (`length`), texto vazio/curto, loops e truncagens.
+    - Para `forward_kl` (`allow_detector_marks=False`), descarta também marcas dos detetores.
+    - Para `reverse_kl` (`allow_detector_marks=True`), MANTÉM respostas com marcas pt-BR/pré-AO90
+      (são exatamente os casos onde o professor corrige o aluno!), devolvendo a lista de marcas
+      para o treino aplicar `sft_alpha=0` nessas linhas.
+    """
     if finish_reason == "length":
-        return False, "finish_length"
+        return False, "finish_length", []
     s = (text or "").strip()
     if len(s) < 20:
-        return False, "too_short_or_empty"
+        return False, "too_short_or_empty", []
     if is_degenerate_loop(s):
-        return False, "degenerate_loop"
+        return False, "degenerate_loop", []
     if is_truncated_turn(s):
-        return False, "truncated_text"
+        return False, "truncated_text", []
+
+    marks: list[str] = []
     if analyze_text(s, rule_scope="core").matches:
-        return False, "ptbr_core_mark"
+        marks.append("ptbr_core_mark")
     if analyze_pre_ao90(s).matches:
-        return False, "pre_ao90_mark"
+        marks.append("pre_ao90_mark")
     pur = check_ptpt_purity(s, rule_scope="core", check_oov=False, allow_foreign_scripts=False)
     if not pur.is_pure:
-        return False, f"purity:{pur.reasons[0] if pur.reasons else 'impure'}"
-    return True, "ok"
+        marks.append(f"purity:{pur.reasons[0] if pur.reasons else 'impure'}")
+
+    if marks and not allow_detector_marks:
+        return False, marks[0], marks
+    return True, "ok", marks
+
+
+def _select_stratified_chat(rows: list[dict[str, Any]], target: int, *, seed: int) -> list[dict[str, Any]]:
+    """Seleção com semente estratificada por `(num_turns >= 2, source)` (evita enviesamento por `task_id`)."""
+    if target <= 0 or len(rows) <= target:
+        out = list(rows)
+        random.Random(seed).shuffle(out)
+        return out
+
+    rng = random.Random(seed)
+    mt_rows = [r for r in rows if int(r.get("num_turns", 1)) >= 2]
+    st_rows = [r for r in rows if int(r.get("num_turns", 1)) < 2]
+
+    def _pick_balanced_by_source(bucket: list[dict[str, Any]], k: int) -> list[dict[str, Any]]:
+        if k <= 0 or not bucket:
+            return []
+        if len(bucket) <= k:
+            res = list(bucket)
+            rng.shuffle(res)
+            return res
+        by_src: dict[str, list[dict[str, Any]]] = {}
+        for r in bucket:
+            by_src.setdefault(str(r.get("source", "unknown")), []).append(r)
+        for v in by_src.values():
+            rng.shuffle(v)
+        srcs = sorted(by_src.keys())
+        rng.shuffle(srcs)
+        picked: list[dict[str, Any]] = []
+        while len(picked) < k and srcs:
+            next_srcs: list[str] = []
+            for s in srcs:
+                if len(picked) >= k:
+                    break
+                if by_src[s]:
+                    picked.append(by_src[s].pop())
+                if by_src[s]:
+                    next_srcs.append(s)
+            srcs = next_srcs
+        return picked
+
+    # Preservar a proporção multi-turno real do pool (garantindo >= 50% quando disponível)
+    natural_mt = len(mt_rows) / max(1, len(rows))
+    mt_target = min(len(mt_rows), int(round(target * max(0.50, natural_mt))))
+    st_target = min(len(st_rows), target - mt_target)
+    if mt_target + st_target < target:
+        mt_target = min(len(mt_rows), target - st_target)
+    sel = _pick_balanced_by_source(mt_rows, mt_target) + _pick_balanced_by_source(st_rows, st_target)
+    rng.shuffle(sel)
+    return sel
 
 
 def _check_replay_clean(
@@ -234,6 +295,13 @@ def run_brief_teacher_40(args: argparse.Namespace) -> int:
     blind_dir = out_dir / "blind_package"
     blind_dir.mkdir(parents=True, exist_ok=True)
     (blind_dir / "blind_pairs.json").write_text(json.dumps(blind_pairs, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    rubric_text = (
+        "# Rubrica Cega — Avaliação do Professor Breve (40 pares A/B)\n\n"
+        "Para cada par (`pair_id`), compara a conversa A e a conversa B produzidas pelo mesmo modelo com instruções distintas.\n"
+        "Avalia **Qualidade Global** (utilidade, completude, correção factual, clareza e naturalidade em pt-PT AO90) e **Pureza pt-PT**.\n"
+        "Devolve um veredicto por par (`A`, `B` ou `TIE`) em JSON/CSV sem consultar qualquer ficheiro fora desta pasta.\n"
+    )
+    (blind_dir / "RUBRICA_CEGA.md").write_text(rubric_text, encoding="utf-8")
     (out_dir / "brief_teacher_answer_key.json").write_text(
         json.dumps(answer_key, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )
@@ -285,13 +353,19 @@ def run_chat_6a(args: argparse.Namespace) -> int:
         )
         shared_history: list[dict[str, Any]] = []
         last_resp = None
+        all_marks: list[str] = []
+        allow_marks = (kl_mode == "reverse_kl")
 
         for t_idx, u in enumerate(user_turns):
             gen_msgs.append({"role": "user", "content": u})
             resp = client.chat(gen_msgs, max_tokens=args.chat_max_tokens)
-            ok, reason = _check_chat_turn_clean(resp.content, resp.finish_reason)
+            ok, reason, marks = _inspect_chat_turn(
+                resp.content, resp.finish_reason, allow_detector_marks=allow_marks
+            )
             if not ok:
                 return None, f"t{t_idx + 1}:{reason}"
+            if marks:
+                all_marks.extend(marks)
             if t_idx < len(user_turns) - 1:
                 # Turnos anteriores gerados pelo próprio modelo entram no histórico partilhado!
                 shared_history.append({"role": "user", "content": u})
@@ -302,6 +376,7 @@ def run_chat_6a(args: argparse.Namespace) -> int:
                 last_resp = resp
 
         assert last_resp is not None
+        has_marks = bool(all_marks)
         student_messages = [dict(m) for m in shared_history]
         teacher_messages = [{"role": "system", "content": MUSE_BRIEF_PTPT_SYSTEM_PROMPT}] + [dict(m) for m in shared_history]
         rec: dict[str, Any] = {
@@ -314,6 +389,9 @@ def run_chat_6a(args: argparse.Namespace) -> int:
             "teacher_adapter": "teacher",
             "reasoning_effort": "low",
             "num_turns": len(user_turns),
+            "has_detector_marks": has_marks,
+            "detector_marks": sorted(set(all_marks)),
+            "sft_alpha_override": 0.0 if has_marks else None,
             "student_messages": student_messages,
             "teacher_messages": teacher_messages,
             "response_text": last_resp.content.strip(),
@@ -335,22 +413,25 @@ def run_chat_6a(args: argparse.Namespace) -> int:
             else:
                 kept_fwd.append(rec)
 
-    kept_rev.sort(key=lambda r: r["task_id"])
-    kept_fwd.sort(key=lambda r: r["task_id"])
-    sel_rev = kept_rev[: args.target_student_chat]
-    sel_fwd = kept_fwd[: args.target_teacher_chat]
+    sel_rev = _select_stratified_chat(kept_rev, args.target_student_chat, seed=args.seed)
+    sel_fwd = _select_stratified_chat(kept_fwd, args.target_teacher_chat, seed=args.seed + 1)
     kept = sel_rev + sel_fwd
     _write_jsonl(args.output, kept)
 
     n_mt = sum(1 for r in kept if r["num_turns"] >= 2)
+    n_rev_marked = sum(1 for r in sel_rev if r.get("has_detector_marks"))
+    mark_counter: Counter[str] = Counter(m for r in sel_rev for m in r.get("detector_marks", []))
     summary = {
         "mode": "chat_6a",
         "prompts_attempted": len(prompts),
         "kept_total": len(kept),
         "kept_reverse_kl_student": len(sel_rev),
+        "kept_reverse_kl_with_marks_sft0": n_rev_marked,
+        "kept_reverse_kl_mark_breakdown": dict(mark_counter.most_common()),
         "kept_forward_kl_teacher": len(sel_fwd),
         "kept_multiturn_count": n_mt,
         "kept_multiturn_pct": round(100.0 * n_mt / max(1, len(kept)), 1),
+        "kept_by_source": dict(Counter(r.get("source", "unknown") for r in kept).most_common()),
         "discarded_total": sum(discard_reasons.values()),
         "discard_reasons": dict(discard_reasons.most_common()),
         "elapsed_s": round(time.perf_counter() - t0, 1),
@@ -475,10 +556,20 @@ def run_combine(args: argparse.Namespace) -> int:
             if not validate_tool_prompt_sequence(r["student_messages"]):
                 raise ValueError(f"Sequência user->tool inválida em {r.get('task_id')}")
 
-    _write_jsonl(args.output, combined)
     n_chat = len(chat_rows)
     n_mt = sum(1 for r in chat_rows if int(r.get("num_turns", 1)) >= 2)
     mt_pct = round(100.0 * n_mt / max(1, n_chat), 1)
+    if n_chat < args.min_chat:
+        raise ValueError(
+            f"Combine abortado: apenas {n_chat} exemplos de chat (< mínimo obrigatório {args.min_chat})."
+        )
+    if mt_pct < args.min_multiturn_pct:
+        raise ValueError(
+            f"Combine abortado: apenas {mt_pct:.1f}% multi-turno no chat (< mínimo obrigatório {args.min_multiturn_pct:.1f}%)."
+        )
+
+    _write_jsonl(args.output, combined)
+    n_sft0 = sum(1 for r in combined if r.get("sft_alpha_override") == 0.0 or r.get("has_detector_marks"))
     manifest = {
         "total_examples": len(combined),
         "sha256": hashlib.sha256(args.output.read_bytes()).hexdigest(),
@@ -488,6 +579,7 @@ def run_combine(args: argparse.Namespace) -> int:
         "by_rollout_source": dict(Counter(r.get("rollout_source", "?") for r in combined)),
         "chat_multiturn_count": n_mt,
         "chat_multiturn_pct": mt_pct,
+        "sft_alpha_zero_count": n_sft0,
         "by_license": dict(Counter(r.get("license", "unknown") for r in combined)),
         "by_source": dict(Counter(r.get("source", "unknown") for r in combined)),
     }
@@ -517,6 +609,8 @@ def main() -> int:
     ap.add_argument("--target-teacher-chat", type=int, default=204)
     ap.add_argument("--target-math", type=int, default=36)
     ap.add_argument("--target-tool", type=int, default=36)
+    ap.add_argument("--min-chat", type=int, default=350, help="Mínimo obrigatório de exemplos chat no `combine`.")
+    ap.add_argument("--min-multiturn-pct", type=float, default=40.0, help="Mínimo obrigatório (%%) de chat multi-turno no `combine`.")
     ap.add_argument("--limit", type=int, default=None)
     ap.add_argument("--seed", type=int, default=42)
     args = ap.parse_args()
