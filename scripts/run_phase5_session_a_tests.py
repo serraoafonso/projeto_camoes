@@ -30,6 +30,7 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from camoes.data.minimal_edit_dpo import (  # noqa: E402
+    build_direct_rewrite_critic_messages,
     build_llm_critic_messages,
     changed_words,
     parse_llm_critic_response,
@@ -54,7 +55,68 @@ def _run_critic_on_turn(
     original: str,
     effort: str,
     temperature: float,
+    mode: str = "direct_rewrite",
 ) -> dict[str, Any]:
+    prompt_txt = "\n".join(user_turns_so_far)
+    if mode == "direct_rewrite":
+        msgs = build_direct_rewrite_critic_messages(user_turns_so_far, original)
+        max_toks = min(4096, max(2200, int(len(original) * 0.85) + 1200))
+        res = gen.complete(
+            msgs,
+            reasoning_effort=effort,
+            temperature=temperature,
+            max_tokens=max_toks,
+        )
+        raw_out = (res.get("content") or "").strip()
+        if not raw_out or res["finish_reason"] == "length":
+            return {
+                "finish_reason": res["finish_reason"],
+                "reasoning_len": len(res.get("reasoning_content") or ""),
+                "raw_len": len(raw_out),
+                "parse_ok": False,
+                "status": "length_cut" if res["finish_reason"] == "length" else "empty",
+                "issues": [],
+                "rewritten": None,
+                "validated_accepted": False,
+                "validation_reasons": ["empty_or_length"],
+                "changed_words": [],
+            }
+        chosen, rep = validate_critic_minimal_edit(
+            original,
+            raw_out,
+            prompt_text=prompt_txt,
+            min_similarity=0.84,
+            max_length_delta=0.10,
+            rule_scope="core",
+        )
+        if chosen == original:
+            return {
+                "finish_reason": res["finish_reason"],
+                "reasoning_len": len(res.get("reasoning_content") or ""),
+                "raw_len": len(raw_out),
+                "parse_ok": True,
+                "status": "clean",
+                "issues": [],
+                "rewritten": chosen,
+                "validated_accepted": False,
+                "validation_reasons": [],
+                "changed_words": [],
+            }
+        c_words = changed_words(original, chosen)
+        return {
+            "finish_reason": res["finish_reason"],
+            "reasoning_len": len(res.get("reasoning_content") or ""),
+            "raw_len": len(raw_out),
+            "parse_ok": True,
+            "status": "edited",
+            "issues": [{"original": a, "fix": b, "category": "direct_rewrite"} for a, b in c_words],
+            "rewritten": chosen,
+            "validated_accepted": bool(rep.accepted and not is_truncated_turn(chosen) and not is_degenerate_loop(chosen)),
+            "validation_reasons": list(rep.reasons),
+            "minimal_edit_report": rep.to_dict(),
+            "changed_words": c_words,
+        }
+
     msgs = build_llm_critic_messages(user_turns_so_far, original)
     max_toks = min(4096, max(2400, int(len(original) * 0.65) + 1800))
     res = gen.complete(
@@ -64,7 +126,6 @@ def _run_critic_on_turn(
         max_tokens=max_toks,
     )
     parsed = parse_llm_critic_response(res["content"])
-    prompt_txt = "\n".join(user_turns_so_far)
 
     out: dict[str, Any] = {
         "finish_reason": res["finish_reason"],
@@ -103,6 +164,8 @@ def run_critic_120(
     effort: str,
     temperature: float,
     concurrency: int,
+    mode: str = "direct_rewrite",
+    limit: int | None = None,
 ) -> dict[str, Any]:
     pairs = json.loads(blind_pairs_path.read_text(encoding="utf-8"))
     tasks: list[dict[str, Any]] = []
@@ -121,11 +184,13 @@ def run_critic_120(
                         "original": orig,
                     }
                 )
+    if limit is not None:
+        tasks = tasks[:limit]
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     done_ids = {r["unit_id"] for r in _load_jsonl(out_path)}
     pending = [t for t in tasks if t["unit_id"] not in done_ids]
-    print(f"\n=== [Proposta 1: Crítico LLM 120 convs] total_turnos={len(tasks)}, feitos={len(done_ids)}, pendentes={len(pending)} ===", flush=True)
+    print(f"\n=== [Proposta 1 ({mode}, effort={effort}): Crítico LLM] total_turnos={len(tasks)}, feitos={len(done_ids)}, pendentes={len(pending)}, c={concurrency} ===", flush=True)
 
     lock = threading.Lock()
     stats: Counter[str] = Counter()
@@ -139,6 +204,7 @@ def run_critic_120(
             original=task["original"],
             effort=effort,
             temperature=temperature,
+            mode=mode,
         )
         return {
             "unit_id": task["unit_id"],
@@ -197,6 +263,7 @@ def run_second_pass_5a(
     effort: str,
     temperature: float,
     concurrency: int,
+    mode: str = "direct_rewrite",
 ) -> dict[str, Any]:
     convs = _load_jsonl(traces_path)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -218,7 +285,7 @@ def run_second_pass_5a(
                 }
             )
     pending = [t for t in tasks if t["unit_id"] not in done_ids]
-    print(f"\n=== [Proposta 3: 2.ª passagem 5A no P3B3] total_turnos={len(tasks)}, feitos={len(done_ids)}, pendentes={len(pending)} ===", flush=True)
+    print(f"\n=== [Proposta 3 ({mode}, effort={effort}): 2.ª passagem 5A no P3B3] total_turnos={len(tasks)}, feitos={len(done_ids)}, pendentes={len(pending)}, c={concurrency} ===", flush=True)
 
     lock = threading.Lock()
     stats: Counter[str] = Counter()
@@ -232,6 +299,7 @@ def run_second_pass_5a(
             original=task["original"],
             effort=effort,
             temperature=temperature,
+            mode=mode,
         )
         # Na segunda passagem de inferência, aplica-se a reescrita se validada (caso contrário mantém original)
         final_text = res["rewritten"] if (res["validated_accepted"] and res["rewritten"]) else task["original"]
@@ -318,11 +386,14 @@ def run_second_pass_5a(
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--task", choices=["critic_120", "second_pass_5a"], required=True)
+    ap.add_argument("--mode", choices=["direct_rewrite", "json_critic"], default="direct_rewrite")
     ap.add_argument("--base-url", default="http://127.0.0.1:8000/v1")
     ap.add_argument("--model", default=MUSE_MODEL_ID)
-    ap.add_argument("--effort", choices=["low", "medium", "high"], default="high")
-    ap.add_argument("--temperature", type=float, default=0.15)
-    ap.add_argument("--concurrency", type=int, default=16)
+    ap.add_argument("--effort", choices=["low", "medium", "high"], default="low")
+    ap.add_argument("--temperature", type=float, default=0.10)
+    ap.add_argument("--concurrency", type=int, default=96)
+    ap.add_argument("--limit", type=int, default=None)
+    ap.add_argument("--out-name", default="proposta1_critic_120_v2_direct.jsonl")
     ap.add_argument(
         "--blind-pairs",
         type=Path,
@@ -341,10 +412,12 @@ def main() -> int:
         run_critic_120(
             gen,
             blind_pairs_path=args.blind_pairs,
-            out_path=args.out_dir / "proposta1_critic_120.jsonl",
+            out_path=args.out_dir / args.out_name,
             effort=args.effort,
             temperature=args.temperature,
             concurrency=args.concurrency,
+            mode=args.mode,
+            limit=args.limit,
         )
     else:
         run_second_pass_5a(
@@ -354,6 +427,7 @@ def main() -> int:
             effort=args.effort,
             temperature=args.temperature,
             concurrency=args.concurrency,
+            mode=args.mode,
         )
     return 0
 

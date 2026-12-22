@@ -522,6 +522,40 @@ def build_llm_critic_messages(
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
+def build_direct_rewrite_critic_messages(
+    user_turns: list[str] | str,
+    original: str,
+) -> list[dict[str, str]]:
+    """Prompt direto de revisão mínima em pt-PT (v2): sem JSON, otimizado para `effort=low/medium` e zero cortes."""
+    if isinstance(user_turns, str):
+        context_block = user_turns.strip()
+    else:
+        context_block = "\n".join(f"Turno {i+1} (utilizador): {u}" for i, u in enumerate(user_turns))
+
+    system = (
+        "És um revisor nativo de Português Europeu (pt-PT, Acordo Ortográfico de 1990). "
+        "Reescreve a resposta do assistente em Português Europeu (AO90) mudando APENAS o que for preciso:\n"
+        "- Gramática e sintaxe pt-PT: colocação pronominal (próclise/ênclise), regência verbal "
+        "(«precisa de», «gostar de», «esquecer-se de», «ajudar alguém» com o/a em vez de lhe), "
+        "conjugação, concordância de género/número, tratamento coerente (nunca misturar «tu» e «você»).\n"
+        "- Vocabulário e construções pt-BR: substituir termos brasileiros (mesmo subtis, como "
+        "«gerenciar», «porcentagem», «estoque», «horário de pico», «parada», «cadastrar», «acostamento», "
+        "«isopor», «água sanitária», «porcelanato», «rejunte», «piso» por pavimento, «condicionador» de ar, "
+        "«acúmulo», «com você»/«para você», gerúndio progressivo «estar fazendo» -> «estar a fazer»).\n"
+        "- Ortografia e hifenização pré-AO90 («tecto/sector/óptimo/pára/pêra/vêem/fim-de-semana/anti-bolor»).\n"
+        "- Espanholismos, inglês desnecessário, calques e palavras estropiadas.\n"
+        "NÃO alteres português europeu já correto e natural (ex.: «consertar», «maçaneta», «guarda-roupa», "
+        "«valeu a pena»). Mantém exatamente o mesmo conteúdo, factos, estrutura Markdown, listas, ordem, tom e comprimento. "
+        "Se a resposta já estiver totalmente correta e natural em pt-PT (AO90), devolve-a exatamente igual.\n"
+        "Responde APENAS com o texto final, sem comentários, sem aspas nem cercas."
+    )
+    user = (
+        f"Pedido do utilizador:\n{context_block}\n\n"
+        f"Resposta do assistente a rever:\n<<<\n{original}\n>>>"
+    )
+    return [{"role": "system", "content": system}, {"role": "user", "content": user}]
+
+
 def parse_llm_critic_response(raw_text: str) -> dict[str, Any] | None:
     """Extrai o JSON estruturado devolvido pelo crítico LLM (tolera cercas ```json)."""
     txt = (raw_text or "").strip()

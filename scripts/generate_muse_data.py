@@ -42,6 +42,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 from camoes.clients.llm import split_thinking  # noqa: E402
 from camoes.data.minimal_edit_dpo import (  # noqa: E402
+    build_direct_rewrite_critic_messages,
     build_llm_critic_messages,
     build_rewrite_messages,
     changed_words,
@@ -238,7 +239,54 @@ def _try_edit_turn(
     rule_scope: str,
     include_extra_hints: bool,
 ) -> tuple[dict[str, Any] | None, str]:
-    """Tenta construir um par DPO de edição mínima a partir de `rej_text` (`llm_critic` ou `rules_core`)."""
+    """Tenta construir um par DPO de edição mínima (`llm_critic_rewrite`, `llm_critic` ou `rules_core`)."""
+    if dpo_mode == "llm_critic_rewrite":
+        last_reason = "critic_rw_unknown"
+        for temp in (0.10, 0.20):
+            critic_msgs = build_direct_rewrite_critic_messages(user_turns_so_far, rej_text)
+            rw = gen.complete(
+                critic_msgs,
+                reasoning_effort=critic_effort,
+                temperature=temp,
+                max_tokens=min(4096, max(2200, int(len(rej_text) * 0.85) + 1200)),
+            )
+            raw_out = (rw.get("content") or "").strip()
+            if not raw_out or rw["finish_reason"] == "length":
+                last_reason = "critic_rw_empty_or_length"
+                continue
+            if is_truncated_turn(raw_out) or is_degenerate_loop(raw_out):
+                last_reason = "critic_rw_trunc_or_loop"
+                continue
+            chosen, rep = validate_critic_minimal_edit(
+                rej_text,
+                raw_out,
+                prompt_text=full_prompt_txt,
+                min_similarity=0.84,
+                max_length_delta=0.10,
+                rule_scope=rule_scope,
+            )
+            if chosen == rej_text:
+                return None, "critic_rw_clean"
+            if rep.accepted:
+                c_words = changed_words(rej_text, chosen)
+                return {
+                    "task_id": item["task_id"],
+                    "domain": item.get("domain", ""),
+                    "source": item.get("source", ""),
+                    "license": item.get("license", ""),
+                    "dpo_mode": "llm_critic_rewrite",
+                    "turn_index": turn_index,
+                    "used_eval_system_prompt": used_eval_sys,
+                    "messages_prompt": target_prompt,
+                    "chosen": chosen,
+                    "rejected": rej_text,
+                    "reason": f"llm_critic_rewrite:edits_{len(c_words)}",
+                    "minimal_edit_report": rep.to_dict(),
+                    "changed_words": c_words,
+                }, "ok_llm_critic_rewrite"
+            last_reason = rep.reasons[0] if rep.reasons else "critic_rw_rejected"
+        return None, f"dpo_critic_rw_rejected_{last_reason}"
+
     if dpo_mode == "llm_critic":
         last_reason = "critic_unknown"
         for temp in (0.15, 0.25):
@@ -826,7 +874,7 @@ def main() -> int:
     ap.add_argument("--out-dir", type=Path, default=ROOT / "data/phase5/muse_v01")
     ap.add_argument("--concurrency", type=int, default=16)
     ap.add_argument("--best-of", type=int, default=3)
-    ap.add_argument("--dpo-mode", choices=["rules_core", "llm_critic"], default="rules_core")
+    ap.add_argument("--dpo-mode", choices=["rules_core", "llm_critic", "llm_critic_rewrite"], default="rules_core")
     ap.add_argument("--rewrite-effort", choices=["low", "medium", "high"], default="medium")
     ap.add_argument("--critic-effort", choices=["low", "medium", "high"], default="high")
     ap.add_argument("--rule-scope", choices=["core", "all"], default="core")

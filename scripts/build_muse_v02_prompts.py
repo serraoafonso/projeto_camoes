@@ -73,6 +73,19 @@ AUDITED_PHASE4_MINIMAL_AO90_IDS: frozenset[str] = frozenset(
 )
 
 
+# 6 prompts excluídos por proximidade temática ao `camoes_eval_60` (sinalizados antes do treino)
+EXCLUDED_CAMOES_EVAL_60_THEMATIC_IDS: frozenset[str] = frozenset(
+    {
+        "m5v02_sd_everyday_095",
+        "m5v02_sd_phase4_e_116",
+        "m5v02_sd_everyday_018",
+        "m5v02_sd_phase4_p_026",
+        "m5v02_sd_everyday_089",
+        "m5v02_sd_phase4_e_117",
+    }
+)
+
+
 def _norm_msgs(prompt_obj: Any) -> list[dict[str, str]]:
     if isinstance(prompt_obj, str):
         return [{"role": "user", "content": prompt_obj.strip()}]
@@ -126,6 +139,8 @@ def build_muse_v02_dpo_prompts(
         domain: str,
         grounding_context: str = "",
     ) -> bool:
+        if task_id in EXCLUDED_CAMOES_EVAL_60_THEMATIC_IDS:
+            return False
         clean_turns = [str(t).strip() for t in turns if str(t).strip()][:3]
         if len(clean_turns) < 2:
             return False
