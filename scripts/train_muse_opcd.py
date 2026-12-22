@@ -81,12 +81,16 @@ def render_opcd_example(
     teacher_system_prompt: str = MUSE_BRIEF_PTPT_SYSTEM_PROMPT,
     default_kl_mode: str = "reverse_kl",
     max_seq_len: int = 3072,
+    teacher_max_seq_len: int | None = None,
     fixed_date: str = MUSE_DEFAULT_TRAIN_DATE,
 ) -> dict[str, Any] | None:
     """Renderiza e alinha exatamente um exemplo OPCD `(student_ids, teacher_ids, s_pos, t_pos, targets)`.
 
     Falha explicitamente (`ValueError`) se `kind` estiver em falta ou for inválido, impedindo que
     exemplos de replay sejam silenciosamente tratados como chat.
+
+    Com `student_reasoning` e/ou `teacher_reasoning` (Ciclo 4), cada lado mantém o seu próprio raciocínio
+    no prefixo e a perda incide só no corpo da resposta, que é o único texto comum aos dois.
     """
     if "kind" not in row or str(row["kind"]).strip().lower() not in {"chat", "replay"}:
         raise ValueError(
@@ -107,11 +111,18 @@ def render_opcd_example(
     if not response_text and not tool_calls:
         return None
 
-    asst_msg: dict[str, Any] = {"role": "assistant", "content": response_text}
-    if reasoning_text:
-        asst_msg["reasoning_content"] = reasoning_text
-    if tool_calls:
-        asst_msg["tool_calls"] = tool_calls
+    separate_reasoning = "student_reasoning" in row or "teacher_reasoning" in row
+
+    def _assistant_message(reasoning: str | None) -> dict[str, Any]:
+        msg: dict[str, Any] = {"role": "assistant", "content": response_text}
+        if reasoning:
+            msg["reasoning_content"] = reasoning
+        if tool_calls:
+            msg["tool_calls"] = tool_calls
+        return msg
+
+    s_asst = _assistant_message(row.get("student_reasoning", reasoning_text))
+    t_asst = _assistant_message(row.get("teacher_reasoning", reasoning_text))
 
     if "student_messages" in row and "teacher_messages" in row:
         s_prompt = list(row["student_messages"])
@@ -131,24 +142,27 @@ def render_opcd_example(
 
     s_rec = {
         "task_id": row.get("task_id", ""),
-        "messages": s_prompt + [asst_msg],
+        "messages": s_prompt + [s_asst],
         "reasoning_effort": effort,
         "tools": tools,
     }
     t_rec = {
         "task_id": row.get("task_id", ""),
-        "messages": t_prompt + [asst_msg],
-        "reasoning_effort": effort,
+        "messages": t_prompt + [t_asst],
+        "reasoning_effort": row.get("teacher_reasoning_effort", effort),
         "tools": tools,
     }
     s_ex = render_muse_sft_example(tokenizer, s_rec, max_seq_len=max_seq_len, fixed_current_date=fixed_date)
-    t_ex = render_muse_sft_example(tokenizer, t_rec, max_seq_len=max_seq_len, fixed_current_date=fixed_date)
+    t_ex = render_muse_sft_example(
+        tokenizer, t_rec, max_seq_len=teacher_max_seq_len or max_seq_len, fixed_current_date=fixed_date
+    )
     if s_ex is None or t_ex is None:
         return None
 
+    # Com raciocínios separados só o corpo da resposta é comum aos dois lados.
     # Em `chat` sem reasoning_content, mascarar cabeçalho `to=user` para não ensinar a saltar raciocínio!
     # Em `replay` (ou se houver reasoning_content explícito), preservar o último turno completo!
-    if kind == "chat" and not reasoning_text:
+    if separate_reasoning or (kind == "chat" and not reasoning_text):
         s_labels = mask_muse_dpo_response_body_only(s_ex["input_ids"], s_ex["labels"], tokenizer=tokenizer)
         t_labels = mask_muse_dpo_response_body_only(t_ex["input_ids"], t_ex["labels"], tokenizer=tokenizer)
     else:
@@ -217,6 +231,9 @@ def main() -> int:
     ap.add_argument("--kl-temperature", type=float, default=1.0)
     ap.add_argument("--sft-alpha", type=float, default=0.05, help="Âncora NLL ligeira sobre os tokens do rollout (0=KL puro).")
     ap.add_argument("--max-seq-len", type=int, default=4096)
+    ap.add_argument(
+        "--teacher-max-seq-len", type=int, default=None, help="Limite do lado do professor (contexto com fontes)."
+    )
     ap.add_argument("--max-drop-pct", type=float, default=10.0, help="Aborta antes do 1.º passo se descartados > X%%.")
     ap.add_argument("--lora-r", type=int, default=32)
     ap.add_argument("--lora-alpha", type=int, default=64)
@@ -259,6 +276,7 @@ def main() -> int:
             teacher_system_prompt=args.teacher_system_prompt,
             default_kl_mode=args.kl_mode,
             max_seq_len=args.max_seq_len,
+            teacher_max_seq_len=args.teacher_max_seq_len,
             fixed_date=args.fixed_date,
         )
         if ex is None:
@@ -500,6 +518,7 @@ def main() -> int:
         "drop_pct": round(drop_pct, 2),
         "dropped_by_num_turns": dict(sorted(dropped_by_num_turns.items())),
         "max_seq_len": args.max_seq_len,
+        "teacher_max_seq_len": args.teacher_max_seq_len,
         "lr": args.lr,
         "epochs": args.epochs,
         "grad_accum": args.grad_accum,

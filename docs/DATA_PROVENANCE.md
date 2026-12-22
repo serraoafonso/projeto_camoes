@@ -149,6 +149,8 @@ Para eliminar qualquer ambiguidade de autoria e licenciamento a partir do **Cicl
 2. **Separação estrita de juízes:** **Gemini e Claude apenas avaliam/auditam — nunca escrevem nem corrigem texto de treino.**
 3. **Conjuntos exclusivamente de avaliação:** `data/benchmarks/ptpt_minimal_pairs_ruler/` (régua de pares mínimos) e `data/benchmarks/camoes_eval_100/` (`100` conversas seladas) são **estritamente para avaliação** e nunca entram em treino.
 4. **Rastreio de licenças por fonte na Fase 4:** sempre que se utilizarem prompts ou textos do corpus da Fase 4 (`data/phase4/`), o manifesto do dataset tem de registar a **contagem exata por fonte e por licença** (`apache-2.0`, `cc-by-4.0`, `odc-by`, `cc0-1.0`, `mit`), respeitando todas as obrigações de atribuição no `NOTICE`.
+5. **Legislação oficial portuguesa no Ciclo 4 (contexto do professor):** textos oficiais de legislação portuguesa em vigor recolhidos da **PGDL** (Procuradoria-Geral Distrital de Lisboa) e do **Portal das Finanças** não beneficiam de proteção de direito de autor nos termos do **CDADC, art. 8.º, n.º 1** (*leis, regulamentos e textos oficiais*). No Ciclo 4 entram **exclusivamente como contexto de leitura do professor** (para fundamentar factos) e **nunca como texto-alvo copiado** para o aluno.
+6. **Exclusão de *seeds* `camoes/*` sem autoria registada no Ciclo 4:** as *seeds* `camoes/*` cuja autoria não está documentada (secção 6.4) ficam **excluídas como perguntas de conversa no Ciclo 4**, mantendo-se apenas as tarefas de ferramentas (`tool-calling`) no replay técnico.
 
 ---
 
