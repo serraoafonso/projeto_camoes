@@ -48,6 +48,7 @@ from camoes.data.minimal_edit_dpo import (  # noqa: E402
     changed_words,
     check_integral_ptpt_variety,
     collect_flags,
+    is_mostly_english,
     parse_llm_critic_response,
     validate_critic_minimal_edit,
     validate_minimal_edit,
@@ -461,7 +462,8 @@ def _mine_minimal_edit_dpo_item(
     eval_sys_prefix = [{"role": "system", "content": DEFAULT_PT_PT_SYSTEM_PROMPT}] if used_eval_sys else []
 
     if len(eff_turns) > 1:
-        # Turno 0 (prefixo limpo em pt-PT para ancorar a conversa multi-turno)
+        # Turno 0 (prefixo limpo em pt-PT para ancorar a conversa multi-turno;
+        # usa max_tokens=1536 para incluir to=self e check_oov=False para não descartar siglas/nomes próprios)
         sys_prefix = [{"role": "system", "content": DEFAULT_PT_PT_SYSTEM_PROMPT if used_eval_sys else chosen_sys}]
         ok_p_text = None
         for temp in (0.30, 0.50):
@@ -469,13 +471,15 @@ def _mine_minimal_edit_dpo_item(
                 sys_prefix + [{"role": "user", "content": eff_turns[0]}],
                 reasoning_effort="low",
                 temperature=temp,
-                max_tokens=800,
+                max_tokens=1536,
             )
+            if is_mostly_english(res_p["content"]):
+                continue
             ok_p, _ = _is_muse_ptpt_pure(
                 res_p["content"],
                 res_p["finish_reason"],
                 prompt_text=full_prompt_txt,
-                check_oov=check_oov,
+                check_oov=False,
                 max_oov=max_oov,
                 rule_scope=rule_scope,
                 include_extra_hints=include_extra_hints,
@@ -495,10 +499,13 @@ def _mine_minimal_edit_dpo_item(
 
     for t_idx in candidate_indices:
         target_prompt = eval_sys_prefix + prefix_msgs + [{"role": "user", "content": eff_turns[t_idx]}]
-        rej = gen.complete(target_prompt, reasoning_effort="low", temperature=0.30, max_tokens=1450)
+        rej = gen.complete(target_prompt, reasoning_effort="low", temperature=0.35, max_tokens=1536)
         rej_text = rej["content"]
         if not rej_text or len(rej_text) < 30:
             last_status = "dpo_rej_empty"
+            return None, last_status
+        if is_mostly_english(rej_text):
+            last_status = "dpo_rej_english"
             return None, last_status
         if rej["finish_reason"] == "length" or is_truncated_turn(rej_text) or is_degenerate_loop(rej_text):
             last_status = "dpo_rej_trunc_or_loop"
@@ -529,7 +536,7 @@ def _mine_minimal_edit_dpo_item(
                 rej_text,
                 rej["finish_reason"],
                 prompt_text=full_prompt_txt,
-                check_oov=check_oov,
+                check_oov=False,
                 max_oov=max_oov,
                 rule_scope=rule_scope,
                 include_extra_hints=include_extra_hints,
@@ -816,43 +823,53 @@ def _run_pool(
     *,
     concurrency: int,
     label: str,
+    target_kept: int | None = None,
 ) -> dict[str, Any]:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     done_ids = {str(r["task_id"]) for r in _load_jsonl(out_path)} if out_path.exists() else set()
     pending = [it for it in items if str(it["task_id"]) not in done_ids]
-    print(f"\n=== [Muse {label}] total={len(items)}, já_feitos={len(done_ids)}, pendentes={len(pending)} ===", flush=True)
-    if not pending:
-        return {"total_prompts": len(items), "already_done": len(done_ids), "kept_new": 0}
+    print(
+        f"\n=== [Muse {label}] total={len(items)}, já_feitos={len(done_ids)}, "
+        f"pendentes={len(pending)}, target_kept={target_kept} ===",
+        flush=True,
+    )
+    if not pending or (target_kept is not None and len(done_ids) >= target_kept):
+        return {"total_prompts": len(items), "already_done": len(done_ids), "kept_new": 0, "total_kept": len(done_ids)}
 
     lock = threading.Lock()
     stats: Counter[str] = Counter()
     kept_new = 0
     processed = 0
     t0 = time.perf_counter()
+    batch_sz = max(concurrency * 2, 100)
 
     with out_path.open("a", encoding="utf-8") as fh:
         with ThreadPoolExecutor(max_workers=max(1, concurrency)) as ex:
-            futs = [ex.submit(worker_fn, it) for it in pending]
-            for fut in as_completed(futs):
-                try:
-                    rec, status = fut.result()
-                except Exception as exc:
-                    rec, status = None, f"err:{type(exc).__name__}"
-                with lock:
-                    processed += 1
-                    stats[status] += 1
-                    if rec is not None:
-                        fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
-                        fh.flush()
-                        kept_new += 1
-                    if processed % 50 == 0 or processed == len(pending):
-                        elapsed = max(0.01, time.perf_counter() - t0)
-                        print(
-                            f"  [Muse {label}] {processed}/{len(pending)} "
-                            f"({processed / elapsed:.2f} itens/s, kept={kept_new}, {elapsed:.1f}s) "
-                            f"top={stats.most_common(4)}",
-                            flush=True,
-                        )
+            for b_start in range(0, len(pending), batch_sz):
+                if target_kept is not None and (len(done_ids) + kept_new) >= target_kept:
+                    break
+                chunk = pending[b_start : b_start + batch_sz]
+                futs = [ex.submit(worker_fn, it) for it in chunk]
+                for fut in as_completed(futs):
+                    try:
+                        rec, status = fut.result()
+                    except Exception as exc:
+                        rec, status = None, f"err:{type(exc).__name__}"
+                    with lock:
+                        processed += 1
+                        stats[status] += 1
+                        if rec is not None and (target_kept is None or (len(done_ids) + kept_new) < target_kept):
+                            fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+                            fh.flush()
+                            kept_new += 1
+                        if processed % 50 == 0 or processed == len(pending):
+                            elapsed = max(0.01, time.perf_counter() - t0)
+                            print(
+                                f"  [Muse {label}] {processed}/{len(pending)} "
+                                f"({processed / elapsed:.2f} itens/s, kept={len(done_ids) + kept_new}, {elapsed:.1f}s) "
+                                f"top={stats.most_common(4)}",
+                                flush=True,
+                            )
     return {
         "total_prompts": len(items),
         "already_done": len(done_ids),
@@ -893,6 +910,7 @@ def main() -> int:
     ap.add_argument("--skip-dpo", action="store_true")
     ap.add_argument("--sft-limit", type=int, default=None)
     ap.add_argument("--dpo-limit", type=int, default=None)
+    ap.add_argument("--target-kept", type=int, default=None, help="Para a mineração assim que total_kept atingir este alvo.")
     args = ap.parse_args()
 
     check_oov = not args.disable_oov_check
@@ -939,6 +957,7 @@ def main() -> int:
             ),
             concurrency=args.concurrency,
             label=f"DPO-{args.dpo_mode}",
+            target_kept=args.target_kept,
         )
 
     if not args.skip_sft and args.sft_prompts.exists():

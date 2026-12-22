@@ -24,6 +24,7 @@ import argparse
 import hashlib
 import json
 import random
+import re
 import sys
 from collections import Counter
 from pathlib import Path
@@ -42,9 +43,17 @@ from build_phase4_qwen4_prompts import (  # noqa: E402
     looks_portuguese,
 )
 from camoes.data.decontamination import find_contaminated_examples  # noqa: E402
-from camoes.data.minimal_edit_dpo import check_integral_ptpt_variety  # noqa: E402
+from camoes.data.minimal_edit_dpo import check_integral_ptpt_variety, is_mostly_english  # noqa: E402
 from camoes.data.natural_pt_dpo_catalog import build_ao90_orthography_dpo_pairs  # noqa: E402
 from camoes.eval.prompts import DEFAULT_PT_PT_SYSTEM_PROMPT  # noqa: E402
+
+# Excluir prompts metalinguísticos sobre variedades do português (AGENTS.md §5: nunca entram em DPO automático)
+_METALINGUISTIC_RE = re.compile(
+    r"\b(?:variedades?\s+do\s+portugu[eê]s|portugu[eê]s\s+(?:europeu|brasileiro|do\s+brasil|de\s+portugal)|"
+    r"acordo\s+ortogr[aá]fico|ao90|pt-pt|pt-br|brasileirism|sotaque\s+brasileiro|"
+    r"diferen[cç]as?\s+entre\s+o\s+portugu[eê]s|consoantes?\s+mudas?|ortografia\s+(?:antiga|nova))\b",
+    re.IGNORECASE | re.UNICODE,
+)
 
 # 20 pares da Fase 4 auditados um a um como edição mínima AO90 pura (zero portunhol/CJK/rewrites).
 AUDITED_PHASE4_MINIMAL_AO90_IDS: frozenset[str] = frozenset(
@@ -125,6 +134,7 @@ def build_muse_v02_dpo_prompts(
     *,
     seed: int = 20261222,
     mine_quota: int = 1150,
+    single_turn_reserve_quota: int = 3500,
 ) -> dict[str, Any]:
     rng = random.Random(seed)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -132,6 +142,23 @@ def build_muse_v02_dpo_prompts(
 
     seen_fp: set[str] = set()
     mine_items: list[dict[str, Any]] = []
+    reserve_items: list[dict[str, Any]] = []
+
+    def _clean_prompt_ok(turns: list[str], g_ctx: str) -> tuple[bool, str]:
+        if not turns or len(turns[0]) < 20:
+            return False, ""
+        if not all(looks_portuguese(t) and not is_mostly_english(t) for t in turns):
+            return False, ""
+        joined = "\n".join(turns)
+        if _METALINGUISTIC_RE.search(joined):
+            return False, ""
+        ok_u, _ = check_integral_ptpt_variety(joined)
+        if not ok_u:
+            return False, ""
+        fp = _prompt_fingerprint(turns, g_ctx)
+        if fp in seen_fp or fp in EXCLUDED_CAMOES_EVAL_60_FINGERPRINTS:
+            return False, ""
+        return True, fp
 
     def _try_add_multiturn(
         task_id: str,
@@ -145,19 +172,11 @@ def build_muse_v02_dpo_prompts(
         clean_turns = [str(t).strip() for t in turns if str(t).strip()][:3]
         if len(clean_turns) < 2:
             return False
-        if len(clean_turns[0]) < 20:
-            return False
-        if not all(looks_portuguese(t) for t in clean_turns):
-            return False
-        # Rejeitar prompts de utilizador integralmente em pt-BR / instituições brasileiras
-        ok_u, _ = check_integral_ptpt_variety("\n".join(clean_turns))
-        if not ok_u:
-            return False
         g_ctx = grounding_context.strip()
         if len(g_ctx) > 1500:
             g_ctx = g_ctx[:1500].rsplit(" ", 1)[0] + "…"
-        fp = _prompt_fingerprint(clean_turns, g_ctx)
-        if fp in seen_fp or fp in EXCLUDED_CAMOES_EVAL_60_FINGERPRINTS:
+        ok, fp = _clean_prompt_ok(clean_turns, g_ctx)
+        if not ok:
             return False
         seen_fp.add(fp)
         mine_items.append(
@@ -166,6 +185,41 @@ def build_muse_v02_dpo_prompts(
                 "kind": "mine_minimal_edit",
                 "block": "MT",
                 "generation_mode": "on_policy_multiturn",
+                "user_turns": clean_turns,
+                "grounding_context": g_ctx,
+                "chosen_system_prompt": DEFAULT_PT_PT_SYSTEM_PROMPT,
+                "source": source,
+                "license": license_str,
+                "domain": domain,
+            }
+        )
+        return True
+
+    def _try_add_reserve(
+        task_id: str,
+        turns: list[str],
+        *,
+        source: str,
+        license_str: str,
+        domain: str,
+        grounding_context: str = "",
+    ) -> bool:
+        clean_turns = [str(t).strip() for t in turns if str(t).strip()][:1]
+        if not clean_turns or len(clean_turns[0]) < 30:
+            return False
+        g_ctx = grounding_context.strip()
+        if len(g_ctx) > 1500:
+            g_ctx = g_ctx[:1500].rsplit(" ", 1)[0] + "…"
+        ok, fp = _clean_prompt_ok(clean_turns, g_ctx)
+        if not ok:
+            return False
+        seen_fp.add(fp)
+        reserve_items.append(
+            {
+                "task_id": task_id,
+                "kind": "mine_minimal_edit",
+                "block": "ST_RES",
+                "generation_mode": "on_policy_everyday",
                 "user_turns": clean_turns,
                 "grounding_context": g_ctx,
                 "chosen_system_prompt": DEFAULT_PT_PT_SYSTEM_PROMPT,
@@ -213,17 +267,22 @@ def build_muse_v02_dpo_prompts(
             pool_rows.extend(_load_jsonl(ppath))
     rng.shuffle(pool_rows)
 
+    excluded_sources = {"nvidia/Nemotron-RL-Agentic-Function-Calling-Pivot-v1", "nvidia/Nemotron-RL-Instruction-Following-MultiTurnChat-v1"}
+    excluded_modes = {
+        "human_sft_target",
+        "on_policy_ao90_linguistics",
+        "on_policy_if_adapt_ptpt",
+        "on_policy_tool_calling_native",
+        "on_policy_math_replay",
+        "on_policy_swe_replay",
+    }
+
     for row in pool_rows:
         if len(mine_items) >= mine_quota:
             break
         if str(row.get("license", "")).lower() == "other":
             continue
-        if row.get("generation_mode") in {
-            "human_sft_target",
-            "on_policy_ao90_linguistics",
-            "on_policy_if_adapt_ptpt",
-            "on_policy_tool_calling_native",
-        }:
+        if row.get("source") in excluded_sources or row.get("generation_mode") in excluded_modes:
             continue
         turns = row.get("user_turns") or []
         if len(turns) < 2:
@@ -237,10 +296,34 @@ def build_muse_v02_dpo_prompts(
             grounding_context=str(row.get("grounding_context") or ""),
         )
 
+    # 2b. Reserva diversa de prompts limpos em português (single-turn, usados só se MT não atingir meta de 600-800 pares)
+    for row in pool_rows:
+        if len(reserve_items) >= single_turn_reserve_quota:
+            break
+        if str(row.get("license", "")).lower() == "other":
+            continue
+        if row.get("source") in excluded_sources or row.get("generation_mode") in excluded_modes:
+            continue
+        turns = row.get("user_turns") or []
+        if len(turns) != 1:
+            continue
+        _try_add_reserve(
+            f"{tag}_rs_{row['task_id']}",
+            list(turns),
+            source=str(row.get("source") or ""),
+            license_str=str(row.get("license") or ""),
+            domain=str(row.get("domain") or ""),
+            grounding_context=str(row.get("grounding_context") or ""),
+        )
+
     rng.shuffle(mine_items)
     mine_items = mine_items[:mine_quota]
-    # Atribuição exata 50% / 50% de `use_eval_system_prompt`
     for i, item in enumerate(mine_items):
+        item["use_eval_system_prompt"] = (i % 2 == 0)
+
+    rng.shuffle(reserve_items)
+    reserve_items = reserve_items[:single_turn_reserve_quota]
+    for i, item in enumerate(reserve_items):
         item["use_eval_system_prompt"] = (i % 2 == 0)
 
     # 3. Apenas os 50 pares curados auditados de edição mínima AO90 (30 curated_ao90 + 20 Fase 4 AO90)
@@ -292,12 +375,16 @@ def build_muse_v02_dpo_prompts(
     mine_clean, mine_rem = _decontam(
         mine_items, lambda r: "\n".join(r["user_turns"]) + "\n" + r.get("grounding_context", "")
     )
+    res_clean, res_rem = _decontam(
+        reserve_items, lambda r: "\n".join(r["user_turns"]) + "\n" + r.get("grounding_context", "")
+    )
     cur_clean, cur_rem = _decontam(
         curated_pairs,
         lambda r: "\n".join(m["content"] for m in r["messages_prompt"]) + "\n" + r["chosen"] + "\n" + r["rejected"],
     )
 
-    all_dpo = cur_clean + mine_clean
+    # Ordem: 50 curados -> todos os multi-turno (2-3 turnos) -> reserva single-turn limpa até --target-kept
+    all_dpo = cur_clean + mine_clean + res_clean
     dpo_path = out_dir / "dpo_prompts.jsonl"
     with dpo_path.open("w", encoding="utf-8") as fh:
         for r in all_dpo:
@@ -310,10 +397,12 @@ def build_muse_v02_dpo_prompts(
         "total_prompts": len(all_dpo),
         "curated_ao90_audited": len(cur_clean),
         "multiturn_mine_prompts": len(mine_clean),
-        "contaminated_removed": {"mine": mine_rem, "curated": cur_rem},
+        "single_turn_reserve_prompts": len(res_clean),
+        "contaminated_removed": {"mine": mine_rem, "reserve": res_rem, "curated": cur_rem},
         "eval_system_prompt_counts": Counter(bool(r.get("use_eval_system_prompt")) for r in all_dpo),
         "turn_counts_mine": Counter(len(r["user_turns"]) for r in mine_clean),
         "sources_mine": Counter(r["source"] for r in mine_clean),
+        "sources_reserve": Counter(r["source"] for r in res_clean),
         "dpo_prompts_sha256": sha,
     }
     (out_dir / "manifest.json").write_text(

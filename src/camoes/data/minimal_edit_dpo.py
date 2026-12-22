@@ -233,9 +233,15 @@ def collect_flags(
         _add("pre_ao90", m.matched_text, m.suggestion_ao90)
 
     rep = check_ptpt_purity(text, prompt_text=prompt_text, rule_scope=rule_scope, check_oov=False)
+    prose_raw_for_en = strip_non_prose(text)
     for w in rep.spanish_hits:
         _add("spanish", w, "substituir pelo termo corrente em Portugal")
     for w in rep.english_hits:
+        # Evitar traduzir títulos próprios capitalizados (ex.: "The Protectors", "New York Times")
+        if re.search(rf"(?<![.!?]\s)\b{re.escape(w)}\b", prose_raw_for_en) and any(
+            tok[0].isupper() for tok in w.split() if tok
+        ):
+            continue
         _add("english", w, "traduzir para português europeu (exceto termos técnicos consagrados)")
     for w in rep.gender_hits:
         _add("gender", w, "corrigir o género/concordância")
@@ -369,11 +375,27 @@ def validate_minimal_edit(
 # ---------------------------------------------------------------------------
 # Filtro de variedade integral pt-PT vs pt-BR (Ciclo 2 — docs/PHASE5_V01_BLIND_AUDIT.md §5, §10)
 # ---------------------------------------------------------------------------
-# Instituições/termos exclusivamente brasileiros: bastam 1 ocorrência (fora do prompt) para rejeitar.
+# Instituições/expressões exclusivamente brasileiras: bastam 1 ocorrência (fora do prompt) para rejeitar.
 _HARD_BR_INSTITUTIONS_RE = re.compile(
-    r"\b(?:CPF|CNPJ|DETRAN|PROCON|FGTS|IRPF|IBGE|CNH|boleto\s+banc[aá]rio|Pix|SUS|INSS|IPTU|holerite)\b",
-    re.UNICODE,
+    r"\b(?:CPF|CNPJ|DETRAN|PROCON|FGTS|IRPF|IBGE|CNH|boleto\s+banc[aá]rio|Pix|SUS|INSS|IPTU|holerite|"
+    r"todo\s+mundo|galera|irado)\b",
+    re.IGNORECASE | re.UNICODE,
 )
+
+_EN_STOPWORDS_RE = re.compile(
+    r"\b(?:the|and|that|this|with|from|your|have|will|would|could|should|about|which|there|their|they|these|those|can't|don't|won't)\b",
+    re.IGNORECASE,
+)
+
+
+def is_mostly_english(text: str) -> bool:
+    """Deteta respostas em inglês para impedir corrupção para «portinglês» na edição mínima."""
+    prose = strip_non_prose(text, strip_thinking=True)
+    words = _WORD_RE.findall(prose)
+    if len(words) < 12:
+        return False
+    en_hits = len(_EN_STOPWORDS_RE.findall(prose))
+    return (en_hits / len(words)) >= 0.06 or en_hits >= 6
 
 # Marcas lexicais/morfossintáticas de pt-BR (incluindo as que o detetor `core` não cobre):
 # rejeita-se o `chosen` se acumular >= 2 marcas distintas fora do prompt.
@@ -437,6 +459,9 @@ _INTEGRAL_PTBR_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("bueiro", re.compile(r"\bbueiros?\b", re.IGNORECASE | re.UNICODE)),
     ("brecho", re.compile(r"\bbrech[oó]s?\b", re.IGNORECASE | re.UNICODE)),
     ("vitrine", re.compile(r"\bvitrines?\b", re.IGNORECASE | re.UNICODE)),
+    ("pra_br", re.compile(r"\bpra\s+(?:o|a|os|as|voc[eê]|mim|ele|ela|isso|fazer|ir|ter|ver|ser)\b", re.IGNORECASE | re.UNICODE)),
+    ("bacana", re.compile(r"\bbacana\b", re.IGNORECASE | re.UNICODE)),
+    ("a_gente_br", re.compile(r"\ba\s+gente\s+(?:vai|pode|tem|faz|precisa|usa|fica|consegue)\b", re.IGNORECASE | re.UNICODE)),
 )
 
 
