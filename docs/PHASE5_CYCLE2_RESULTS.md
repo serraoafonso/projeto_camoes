@@ -3,7 +3,7 @@
 > **Data:** 2026-12-22
 > **Modelo base:** `meta-models/Muse-Glimmer-1.5-30B` (denso `30B`, BF16, `Apache-2.0`)
 > **Hardware / Custo:** 1× Google Colab `A100-SXM4-80GB` (`SHAPE_HIGHMEM`, 167 GiB RAM) — ~`75,8 CU` no Ciclo 2 (`0` GPUs ativas no fim; ~`44 CU` de reserva). Inclui `2,3 CU` de um arranque abortado numa `A100-40GB` (`SHAPE_STANDARD`, OOM imediato; proteção `>=75 GB VRAM` adicionada de seguida).
-> **Estado de Candidato (provisório, a aguardar Juiz 2 Claude Opus 5.6 xhigh):** **`Exp 6A` PASSA a Regra 2 de forma mais limpa do que a `Exp 5A` (`p = 0,345` vs `p = 0,024` nos `839` MCQ), vence claramente o `Muse Base` em pt-PT (`16–5–9`, `76,2%` ex-emp., `p = 0,027`) e vence o `AMALIA-9B-0626-DPO` em Qualidade Global (`22–5–3`, `81,5%`, `p = 0,0015`) e ligeiramente em pt-PT (`14–11–5`, `56,0%`), mas NÃO bate a `Exp 5A` no confronto direto do Juiz 1 Neon High (`23–26–11` pt-PT, `p = 0,775`; `27–32–1` Global, `p = 0,603`), devido sobretudo ao enviesamento de truncagem a `1024` tokens (`45/160` cortes na `6A` vs `30/160` na `5A`) e à paragem antecipada no passo `20/44`. Pela regra pré-registada, a `Exp 5A` mantém-se como incumbente até decisão do Juiz 2 (`Claude Opus 5.6 xhigh`). Sem release no Hugging Face (Regra 3).**
+> **Estado de Candidato (provisório, a aguardar Juiz 2 Claude Opus 5.6 xhigh):** **`Exp 6A` PASSA a Regra 2 sem regressão estatística face ao Base (`839` MCQ: `728/839 = 86,77%`, `p = 0,345` vs `p = 0,024` em `Base → 5A`, embora a diferença direta `5A → 6A` de `+7` itens não seja estatisticamente significativa, `p = 0,265`), vence claramente o `Muse Base` em pt-PT (`16–5–9`, `76,2%` ex-emp., `p = 0,027`) e vence o `AMALIA-9B-0626-DPO` em Qualidade Global (`22–5–3`, `81,5%`, `p = 0,0015`) e ligeiramente em pt-PT (`14–11–5`, `56,0%`), mas NÃO bate a `Exp 5A` no confronto direto do Juiz 1 Neon High (`23–26–11` pt-PT, `p = 0,775`; `27–32–1` Global, `p = 0,603`), devido sobretudo ao enviesamento de truncagem a `1024` tokens (`45/160` cortes na `6A` vs `30/160` na `5A`) e à paragem antecipada no passo `20/44`. Pela regra pré-registada, a `Exp 5A` mantém-se como incumbente até decisão do Juiz 2 (`Claude Opus 5.6 xhigh`). Sem release no Hugging Face (Regra 3).**
 
 ---
 
@@ -95,7 +95,7 @@ Todos os modelos foram avaliados em **`vLLM BF16` (`temp=0,0` em tarefas determi
 - **Agregado `839` MCQ (`pt_c + alba_mcq + cultura_viva + pt_exams + iave_clean`):**
   - `Base → Exp 5A`: perdeu `21`, ganhou `8` (`Δ = -13`, **`p = 0,024`** — regressão ligeira estatisticamente detetável).
   - **`Base → Exp 6A`:** perdeu `17`, ganhou `11` (`Δ = -6`, **`p = 0,345`** — **nenhum benchmark individual com `p < 0,25`**, `alba_mcq` até sobe `+2`).
-  - `Exp 5A → Exp 6A`: ganhou `18`, perdeu `11` (`Δ = +7`, `p = 0,265`).
+  - `Exp 5A → Exp 6A`: ganhou `18`, perdeu `11` (`Δ = +7`, **`p = 0,265` — diferença direta `5A → 6A` não estatisticamente significativa**).
 - **`math_500_pt` (`n=150`):** `Base → 6A` (`-5 / +2`, `p = 0,453`), `5A → 6A` (`-6 / +3`, `p = 0,508`), **`150/150` raciocínio preservado** (confirmando o sucesso da correção da máscara do cabeçalho DPO!).
 - **Verificação dos alertas de loop em `camoes_eval_60`:** as conversas sinalizadas pelo detetor automático em `Exp 6A` (`c60_08` — também sinalizada no Base e na 5A — e `c60_54`) foram inspecionadas diretamente nos traces e confirmou-se serem **falsos positivos de estruturação repetitiva** (guias SNS24/planos de treino semanais), com `0` loops degenerativos reais (vs. loop real `A1..A207` observado no AMALIA em `p2_023`).
 
@@ -117,7 +117,9 @@ Para eliminar o risco de fuga de cegueira por respostas repetidas na mesma avali
 
 ### Diagnóstico Causal: O Enviesamento de Truncagem a `1024` Tokens em `camoes_eval_60`
 
-Ao cruzar os veredictos cegos com `finish_reason == "length"` nos traces de `camoes_eval_60` (`--p3b3-max-tokens 1024`, que no Muse **inclui o raciocínio interno `to=self`**, exatamente como `--mcq-max-tokens 256` fazia nos MCQs do Ciclo 1!), emerge uma descoberta diagnóstica decisiva:
+Ao cruzar os veredictos cegos com `finish_reason == "length"` nos traces de `camoes_eval_60` (`--p3b3-max-tokens 1024`), emerge um enviesamento de medição relevante. **Causa medida diretamente nos traces (`160` turnos por modelo):** o raciocínio interno `to=self` (`reasoning_effort=low`) é curto — mediana de apenas **`306` caracteres (`44` pal.) na `6A`**, **`310` chars (`42` pal.) na `5A`** e **`338` chars (`49` pal.) no `Base`** (~`10%` do limite). O que esgota efetivamente o teto de `1024` tokens são as **respostas muito longas e detalhadas do Muse** (mediana de **`502` palavras / `2 892` chars** e média de `476` pal. por turno na `6A`; `518` med. / `490` méd. no `Base`; `486` med. / `461` méd. na `5A`), quase o dobro do **`AMALIA-9B-0626-DPO`** (mediana **`263` palavras / `1 626` chars**, média `258` pal., `0` raciocínio interno).
+
+> **Nota metodológica de comparabilidade entre juízes:** o Juiz 1 (`Gemini 4 Neon High`) seguiu estritamente a `RUBRICA_CEGA.md`, que penaliza respostas cortadas em `overall_winner`. Como o corte a `1024` tokens é um erro de configuração do teste, os dois agentes do Juiz 2 (`Claude Opus 5.6 xhigh`) foram instruídos a **não penalizar truncagens por limite de tokens** — pelo que as taxas de `overall_winner` entre o Juiz 1 e o Juiz 2 não serão diretamente comparáveis um-para-um.
 
 | Subconjunto por Truncagem (`finish_reason == "length"`) | `n` | Pureza pt-PT (`6A - Adv`) | Qualidade Global (`6A - Adv`) |
 | :--- | :---: | :---: | :---: |
@@ -127,8 +129,8 @@ Ao cruzar os veredictos cegos com `finish_reason == "length"` nos traces de `cam
 | **`6A vs AMALIA`:** `6A` com `>=1` turno cortado (`AMALIA` tem `0`) | **14** | `4 - 7` (`36,4%`) | `8 - 4` (`66,7%`) |
 | **`6A vs AMALIA`:** **`6A` sem cortes (`0` truncagens)** | **16** | **`10 - 4`** (`71,4%`) | **`14 - 1`** (`93,3%`) |
 
-**Leitura honesta dos dois fatores que impediram a `Exp 6A` de bater claramente a `Exp 5A`:**
-1. **Erro de medição (`--p3b3-max-tokens 1024` curto demais para o Muse em `camoes_eval_60`):** `camoes_eval_60` pede respostas práticas detalhadas (`~2 900` chars de mediana). Com `1024` tokens partilhados com `reasoning_effort=low`, o `Base` sofreu `56/160` cortes (`35,0%`), a `6A` `45/160` (`28,1%`) e a `5A` `30/160` (`18,8%`, mais concisa por ter visto mais passos e alvos curtos), contra `0/160` do `AMALIA`. Em **`16/16`** pares onde a `6A` cortou mais do que a `5A`, perdeu mecanicamente em Qualidade Global (`0–16`); nos `39` pares em igualdade de truncagem, a `6A` venceu em ambas as dimensões (`18–14` pt-PT, `22–16` Global).
+**Leitura honesta dos dois fatores que impediram a `Exp 6A` de bater claramente a `Exp 5A` no Juiz 1:**
+1. **Erro de medição (`--p3b3-max-tokens 1024` curto demais para respostas longas do Muse em `camoes_eval_60`):** `camoes_eval_60` pede guias práticos detalhados onde o Muse escreve ~`461–490` palavras médias por turno (vs `~258` do `AMALIA`), mais ~`306–338` caracteres medianos de `reasoning_effort=low`. Com o teto de `1024` tokens, o `Base` sofreu `56/160` cortes (`35,0%`), a `6A` `45/160` (`28,1%`) e a `5A` `30/160` (`18,8%`, ligeiramente mais curta: `461` vs `476` pal. médias), contra `0/160` do `AMALIA`. Em **`16/16`** pares onde a `6A` cortou mais do que a `5A`, perdeu mecanicamente em Qualidade Global (`0–16`); nos `39` pares em igualdade de truncagem, a `6A` venceu em ambas as dimensões (`18–14` pt-PT, `22–16` Global). Subir o limite para `--p3b3-max-tokens 2048` elimina este erro.
 2. **Sub-treino relativo (`20` passos vs `33` passos) e fugas residuais:** o travão `val_rewards/chosen < -0,50` parou a `6A` aos `20` passos (`160` pares vistos, `46%` sem *system prompt*), deixando fugas residuais de pt-BR (`bandagem elástica`, `canudo`, `Mingau de aveia`, `abobrinha`), pré-AO90 pontual (`Febre tifóide`, `Pára`) e misturas `tu`/`você` em alguns turnos.
 
 ---
@@ -137,7 +139,7 @@ Ao cruzar os veredictos cegos com `finish_reason == "length"` nos traces de `cam
 
 1. **Candidato atual (sem disfarçar resultados):** no placar oficial deste Ciclo 2 + Juiz 1 Neon High, **`Exp 6A` NÃO bateu a `Exp 5A` no confronto direto (`23–26–11` pt-PT, `27–32–1` Global)**, pelo que **a `Exp 5A` mantém-se formalmente como candidata incumbente** até à conclusão e reconciliação da auditoria cega do **Juiz 2 (`Claude Opus 5.6 xhigh`)**.
 2. **O que o Ciclo 2 provou de forma sólida e sem fugas:**
-   - A receita de **DPO de edição mínima sobre dados 100% verificados + máscara do cabeçalho `to=user` + `max_seq_len=3072`** melhora significativamente o pt-PT sobre o `Muse Base` em conversas totalmente nunca vistas (`16–5–9`, `76,2%` ex-emp., `p = 0,027`), preserva **`100%` do raciocínio (`150/150`)** e elimina a regressão estatística nos `839` MCQ (`p = 0,345` vs `p = 0,024` da `5A`).
+   - A receita de **DPO de edição mínima sobre dados 100% verificados + máscara do cabeçalho `to=user` + `max_seq_len=3072`** melhora significativamente o pt-PT sobre o `Muse Base` em conversas totalmente nunca vistas (`16–5–9`, `76,2%` ex-emp., `p = 0,027`), preserva **`100%` do raciocínio (`150/150`)** e mantém o agregado de `839` MCQ sem queda estatisticamente significativa face ao Base (`p = 0,345`, vs `p = 0,024` em `Base → 5A`; diferença direta `5A → 6A` `+7` itens não significativa, `p = 0,265`).
    - Sem *system prompt* (`camoes_eval_60_nosys`), reduz os hits `core` pt-BR em **`-66%`** (`65 → 22`) e pré-AO90 em **`-85%`** (`26 → 4`).
 3. **Ação imediata para qualquer avaliação/ciclo futuro (após leitura do Opus 5.6 xhigh):**
    - Subir o limite multi-turno do Muse em `eval_qwen4_vllm.py` para **`--p3b3-max-tokens 2048`** (eliminando o enviesamento de truncagem de `18–35%` face ao AMALIA).
