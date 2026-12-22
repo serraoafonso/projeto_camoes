@@ -131,6 +131,9 @@ def _render_muse_dpo_pair(
         bg_weight=diff_bg_weight,
         context_window=diff_context_window,
     )
+    # Descartar pares onde a edição caiu fora da janela `max_seq_len` (0 tokens editados visíveis!)
+    if diff_stats["chosen_diff_tokens"] == 0 and diff_stats["rejected_diff_tokens"] == 0:
+        return None
     edited_tokens = max(
         1.0,
         0.5 * (float(diff_stats["chosen_diff_tokens"]) + float(diff_stats["rejected_diff_tokens"])),
@@ -286,9 +289,10 @@ def main() -> int:
             torch.cuda.empty_cache()
         print(f"[OK] {n_merged} tensores SFT fundidos in-place.", flush=True)
 
-    # 3. Renderizar pares + pesos diff
+    # 3. Renderizar pares + pesos diff (descartando pares cuja edição caiu fora da janela max_seq_len)
     pairs: list[dict[str, Any]] = []
     dropped = 0
+    dropped_zero_diff = 0
     for row in raw_rows:
         p = _render_muse_dpo_pair(
             tokenizer,
@@ -300,6 +304,9 @@ def main() -> int:
         )
         if p is None:
             dropped += 1
+            # Distinguir se caiu por 0 tokens editados dentro da janela max_seq_len
+            if str(row.get("chosen", "")).strip() != str(row.get("rejected", "")).strip():
+                dropped_zero_diff += 1
         else:
             pairs.append(p)
     if not pairs:
@@ -308,8 +315,10 @@ def main() -> int:
     avg_diff_ratio = sum(
         p["diff_stats"]["chosen_diff_tokens"] / max(1, p["diff_stats"]["chosen_resp_tokens"]) for p in pairs
     ) / len(pairs)
+    max_rendered_len = max(max(len(p["chosen_ids"]), len(p["rejected_ids"])) for p in pairs)
     print(
-        f"[INFO] Pares DPO válidos: {len(pairs)} (descartados={dropped}) | "
+        f"[INFO] Pares DPO válidos: {len(pairs)} (descartados={dropped}, zero_diff_ou_trunc={dropped_zero_diff}) | "
+        f"max_seq_len={args.max_seq_len} (max_real={max_rendered_len}) | "
         f"diff_bg_weight={args.diff_bg_weight} | fração média de tokens em diff={100*avg_diff_ratio:.1f}%",
         flush=True,
     )
@@ -562,12 +571,14 @@ def main() -> int:
                 acc[k] = 0 if k == "n" else 0.0
 
             if opt_step == 1 or opt_step % args.log_every == 0 or opt_step == total_opt_steps:
+                vram_now = torch.cuda.max_memory_allocated(0) / (1024**3) if torch.cuda.is_available() else 0.0
+                entry["peak_vram_gib"] = round(vram_now, 2)
                 history.append(entry)
                 print(
                     f"  [Muse-DPO {opt_step:03d}/{total_opt_steps}] "
                     f"loss={entry['loss']:.4f} margin={entry['rewards/margins']:+.3f} "
                     f"(per_tok={entry['rewards/margin_per_token']:+.3f}) rw_c={entry['rewards/chosen']:+.3f} "
-                    f"acc={entry['rewards/accuracies']:.2f} lr={lr_now:.2e} ({entry['elapsed_s']:.0f}s)",
+                    f"acc={entry['rewards/accuracies']:.2f} lr={lr_now:.2e} vram={vram_now:.2f}GiB ({entry['elapsed_s']:.0f}s)",
                     flush=True,
                 )
 
@@ -634,14 +645,19 @@ def main() -> int:
 
     peft_model.save_pretrained(str(args.output_dir))
     peak_gb = torch.cuda.max_memory_allocated(0) / (1024**3) if torch.cuda.is_available() else 0.0
+    steps_per_epoch = max(1, math.ceil(len(pairs) / args.grad_accum))
     summary = {
         "model_id": args.model_id,
         "sft_adapter": str(args.sft_adapter) if args.sft_adapter else None,
         "dataset": str(args.dataset),
         "val_dataset": str(args.val_dataset) if args.val_dataset else None,
+        "max_seq_len": args.max_seq_len,
+        "max_rendered_seq_len": max_rendered_len,
         "num_pairs": len(pairs),
         "num_val_pairs": len(val_pairs),
         "dropped_pairs": dropped,
+        "dropped_zero_diff_or_trunc": dropped_zero_diff,
+        "steps_per_epoch": steps_per_epoch,
         "max_margin_per_token": args.max_margin_per_token,
         "min_chosen_reward": args.min_chosen_reward,
         "beta": args.beta,

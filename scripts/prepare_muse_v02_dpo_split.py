@@ -33,6 +33,33 @@ from camoes.data.minimal_edit_dpo import changed_words, check_integral_ptpt_vari
 from camoes.eval.prompts import DEFAULT_PT_PT_SYSTEM_PROMPT  # noqa: E402
 
 
+# Trocas erradas identificadas na leitura dos 171 pares da Proposta 1b (excluir do treino/validação)
+EXCLUDED_BAD_SWAPS: tuple[tuple[str, str], ...] = (
+    ("portuguesa", "adaptada"),
+    ("costelinha", "costeletas"),
+    ("tenha sempre", "tens sempre"),
+    ("porquê que", "por que"),
+    ("dreno", "escoadouro"),
+    ("não me interpretem mal", "sem ofender"),
+)
+
+
+def _has_excluded_bad_swap(row: dict[str, Any]) -> str | None:
+    """Devolve a razão se o par contiver alguma das trocas erradas auditadas manualmente."""
+    cw = row.get("changed_words") or []
+    rej_l = str(row.get("rejected") or "").lower()
+    cho_l = str(row.get("chosen") or "").lower()
+    for bad_a, bad_b in EXCLUDED_BAD_SWAPS:
+        # 1. Correspondência direta em changed_words
+        for a, b in cw:
+            if bad_a in str(a).lower() and bad_b in str(b).lower():
+                return f"{bad_a}->{bad_b}"
+        # 2. Correspondência no par completo (termo presente em rejected e substituído em chosen)
+        if bad_a in rej_l and bad_a not in cho_l and bad_b in cho_l and bad_b not in rej_l:
+            return f"{bad_a}->{bad_b}"
+    return None
+
+
 def _load_jsonl(path: Path) -> list[dict[str, Any]]:
     if not path.exists():
         return []
@@ -57,15 +84,20 @@ def build_v02_split(
     rng = random.Random(seed)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    # 1. Carregar pares minerados Proposta 1b (deduplicar por task_id)
+    # 1. Carregar pares minerados Proposta 1b (deduplicar por task_id e filtrar trocas erradas auditadas)
     mined_raw = _load_jsonl(mined_path)
     seen_ids: set[str] = set()
     mined_pairs: list[dict[str, Any]] = []
+    excluded_bad_swaps: list[dict[str, str]] = []
     for r in mined_raw:
         tid = str(r["task_id"])
         if tid in seen_ids:
             continue
         seen_ids.add(tid)
+        bad_hit = _has_excluded_bad_swap(r)
+        if bad_hit:
+            excluded_bad_swaps.append({"task_id": tid, "matched": bad_hit})
+            continue
         if not r.get("conv_id"):
             r["conv_id"] = tid.rsplit("_t", 1)[0]
         mined_pairs.append(r)
@@ -188,7 +220,10 @@ def build_v02_split(
 
     manifest = {
         "seed": seed,
-        "mined_input_count": len(mined_pairs),
+        "mined_input_count": len(mined_raw),
+        "excluded_bad_swaps_count": len(excluded_bad_swaps),
+        "excluded_bad_swaps": excluded_bad_swaps,
+        "mined_after_audit_filter_count": len(mined_pairs),
         "curated_ao90_count": len(curated_pairs),
         "contaminated_13gram_removed": rep13.contaminated_count,
         "c60_8gram_overlap_diagnostic": rep8_c60.contaminated_count if rep8_c60 else 0,

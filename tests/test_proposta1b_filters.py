@@ -108,3 +108,13 @@ def test_prepare_v02_split_has_zero_conv_id_overlap(tmp_path):
     train_cids = {json.loads(l)["conv_id"] for l in (out_dir / "dpo_train.jsonl").read_text().splitlines() if l.strip()}
     val_cids = {json.loads(l)["conv_id"] for l in (out_dir / "dpo_val.jsonl").read_text().splitlines() if l.strip()}
     assert len(train_cids & val_cids) == 0
+
+
+def test_prepare_v02_split_filters_excluded_bad_swaps():
+    from prepare_muse_v02_dpo_split import _has_excluded_bad_swap
+
+    assert _has_excluded_bad_swap({"changed_words": [["portuguesa", "adaptada"]]}) is not None
+    assert _has_excluded_bad_swap({"changed_words": [["costelinha", "costeletas"]]}) is not None
+    assert _has_excluded_bad_swap({"changed_words": [["Dreno", "Escoadouro"]]}) is not None
+    assert _has_excluded_bad_swap({"rejected": "Tenha sempre cuidado.", "chosen": "Tens sempre cuidado.", "changed_words": []}) is not None
+    assert _has_excluded_bad_swap({"changed_words": [["geladeira", "frigorífico"]]}) is None
