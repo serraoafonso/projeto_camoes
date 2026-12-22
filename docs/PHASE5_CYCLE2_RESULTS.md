@@ -76,11 +76,11 @@ Todos os modelos foram avaliados em **`vLLM BF16` (`temp=0,0` em tarefas determi
 
 | Benchmark (`BF16`, `temp=0,0`) | Escala | `Muse Base Greedy` | `Exp 5A` (Ciclo 1) | **`Exp 6A` (Ciclo 2)** | `AMALIA-9B-0626-DPO` | Δ 6A vs Base | Δ 6A vs 5A |
 | :--- | :---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `tool_calling_pt` (Regra 2) | **20/20** | **100,00%** | **100,00%** | **100,00% ★** | 20,00% | `0,00 pp` | `0,00 pp` |
+| `tool_calling_pt` (Regra 2) | **20/20** | **100,00%** | **100,00%** | **100,00% ★** | 20,00%\* | `0,00 pp` | `0,00 pp` |
 | `pt_c` (`@1536`, corrida unificada) | **70** | 91,43% (`64/70`, `0` inv.) | 92,86% (`65/70`, `0` inv.) | **92,86%** (`65/70`, `0` inv.) | 80,00% | **`+1,43 pp`** | `0,00 pp` |
 | `alba_mcq` (`@1536`, Regra 2) | **240** | 92,50% (`0` inv.) | 92,92% (`2` inv.) | **93,33% ★** (`1` inv.) | 62,92% | **`+0,83 pp`** | **`+0,41 pp`** |
-| `cultura_viva` (`@1536`) | **240** | **72,50%** (`0` inv.) | 69,17% (`0` inv.) | **71,25%** (`0` inv.) | 60,00% | `-1,25 pp` | **`+2,08 pp`** |
-| `pt_exams` (`@1536`, Regra 2) | **240** | **95,00%** (`0` inv.) | 92,92% (`0` inv.) | **93,33%** (`0` inv.) | 64,58% | `-1,67 pp` | **`+0,41 pp`** |
+| `cultura_viva` (`@1536`, só audiovisual) | **240** | **72,50%** (`0` inv.) | 69,17% (`0` inv.) | **71,25%** (`0` inv.) | 60,00% | `-1,25 pp` | **`+2,08 pp`** |
+| `pt_exams` (`@1536`, só Português, Regra 2) | **240** | **95,00%** (`0` inv.) | 92,92% (`0` inv.) | **93,33%** (`0` inv.) | 64,58% | `-1,67 pp` | **`+0,41 pp`** |
 | `iave_clean` (`@1536`, Regra 2) | **49** | **91,84%** (`0` inv.) | 89,80% (`0` inv.) | **89,80%** (`0` inv.) | — | `-2,04 pp` | `0,00 pp` |
 | **Agregado MCQ (`839` itens)** | **839** | **87,37%** (`733`) | 85,94% (`721`, `p=0,043`) | **86,77%** (`728`, `p=0,458`) | *(506/790 sem IAVE)* | **`-0,60 pp` (NS)** | `+0,83 pp` (`p=0,265` NS) |
 | `math_500_pt` (`high`, `@2560`, Regra 2) | **150** | **74,00%** (`111/150`) | **74,00%** (`111/150`) | **72,00%** (`108/150`, `100%` pt) | *(18/30 = 60%)* | `-2,00 pp` (`p=0,453`) | `-2,00 pp` (`p=0,508`) |
@@ -98,6 +98,8 @@ Todos os modelos foram avaliados em **`vLLM BF16` (`temp=0,0` em tarefas determi
   - `Exp 5A → Exp 6A`: ganhou `18`, perdeu `11` (`Δ = +7`, `+0,83 pp`, **`p = 0,265`** — diferença direta não estatisticamente significativa).
 - **`math_500_pt` (`n=150`, `temp=1,0` sem semente):** `Base → 6A` (`+2 / -5`, `p = 0,453`), `5A → 6A` (`+3 / -6`, `p = 0,508`), **`150/150` raciocínio preservado** (confirmando a correção da máscara do cabeçalho DPO!). Nota da auditoria: `24–25` de `150` itens cortam por limite em `2560` tokens, razão pela qual o Ciclo 3 passa para `--math-max-tokens 4096` com semente fixa.
 - **Verificação dos alertas de loop em `camoes_eval_60`:** as conversas sinalizadas pelo detetor automático em `Exp 6A` (`c60_08` — também sinalizada no Base e na 5A — e `c60_54`) foram inspecionadas diretamente nos traces e confirmou-se serem **falsos positivos de estruturação repetitiva** (guias SNS24/planos de treino semanais), com `0` loops degenerativos reais (vs. loop real `A1..A207` observado no AMALIA em `p2_023`).
+- **Nota de cobertura de `cultura_viva` (240) e `pt_exams` (240):** como os ficheiros originais no Hub estão ordenados por tema/disciplina, as primeiras `240` perguntas de `cultura_viva` são **apenas `audiovisual`** (em `2 463` itens / `10` temas) e as primeiras `240` de `pt_exams` são **apenas `Portuguese`** (em `1 819` itens / `6` disciplinas). Para manter comparabilidade da Regra 2 mantêm-se estes dois conjuntos e acrescentaram-se os novos estratificados **`cultura_viva_10d`** (`50 × 10 = 500`) e **`pt_exams_6s`** (`50 × 6 = 300`) no Ciclo 3.
+- **\* Ressalva sobre `tool_calling_pt` do `AMALIA-9B-0626-DPO` (`20,00%`):** nos traces BF16 e Ollama, o AMALIA **nunca emitiu uma chamada de ferramenta** (`tool_selection_pct = 0,0%`, `0/16`) e respondeu sempre em texto livre (`4/20` vem exclusivamente dos `4/4` itens `no_tool_needed`). O seu `chat_template.jinja` é ChatML mínimo sem sintaxe de `tools`/`tool_calls`, pelo que o resultado pode refletir falta de suporte ao formato usado e não falta de capacidade.
 
 ---
 

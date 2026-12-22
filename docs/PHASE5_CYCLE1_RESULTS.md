@@ -41,12 +41,12 @@ Todos os treinos usaram `vision_tower` descartado (`0` fuga para visão), `AdamW
 
 | Benchmark | Escala | `Muse-Glimmer-1.5-30B` Base Greedy | **`CAMÕES-Muse-30B-v0.1-Exp5A` (DPO-only ★)** | `CAMÕES-Muse-30B-v0.1-Exp5B` (SFT+DPO) | `AMALIA-9B-0626-DPO` | Δ 5A vs Base | Δ 5A vs AMALIA |
 | :--- | :---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `tool_calling_pt` (Regra 2) | **20/20** | **100,00%** (`20/20`) | **100,00% ★** (`20/20`) | 95,00% (`19/20` ❌) | 20,00% | **`0,00 pp`** | **`+80,00 pp`** |
-| `pt_exams` (`@1536`, Regra 2) | **240** | **95,00%** (`0` inv.) | **92,92% ★** (`0` inv.) | 87,08% (`0` inv. ❌) | 64,58% | `-2,08 pp` | **`+28,34 pp`** |
+| `tool_calling_pt` (Regra 2) | **20/20** | **100,00%** (`20/20`) | **100,00% ★** (`20/20`) | 95,00% (`19/20` ❌) | 20,00%‡ | **`0,00 pp`** | **`+80,00 pp`** |
+| `pt_exams` (`@1536`, só Português, Regra 2) | **240** | **95,00%** (`0` inv.) | **92,92% ★** (`0` inv.) | 87,08% (`0` inv. ❌) | 64,58% | `-2,08 pp` | **`+28,34 pp`** |
 | `alba_mcq` (`@1536`, Regra 2) | **240/240** | 92,50% (`0` inv.) | **92,92% ★** (`2` inv.) | 81,67% (`0` inv. ❌) | 62,92% | **`+0,42 pp`** | **`+30,00 pp`** |
 | `pt_c` (`@1536`, pt-PT vs pt-BR) | **70/70** | 91,43% (`0` inv.) | **92,86% ★** (`0` inv.) | 82,86% (`0` inv. ❌) | 80,00% | **`+1,43 pp`** | **`+12,86 pp`** |
 | `iave_clean` (`@1536`, Regra 2) | **49** | **91,84%** (`0` inv.) | **89,80%** (`0` inv.) | 87,76% (`0` inv.) | — | `-2,04 pp` | — |
-| `cultura_viva` (`@1536`) | **240** | **72,50%** (`0` inv.) | 69,17% (`0` inv.) | 70,83% (`0` inv.) | 60,00% | `-3,33 pp` | **`+9,17 pp`** |
+| `cultura_viva` (`@1536`, só audiovisual) | **240** | **72,50%** (`0` inv.) | 69,17% (`0` inv.) | 70,83% (`0` inv.) | 60,00% | `-3,33 pp` | **`+9,17 pp`** |
 | `math_500_pt` (`high`, Regra 2) | **30** | 83,33% (`25/30`) | **83,33%** (`25/30`, `100%` pt) | **86,67%** (`26/30`, `100%` pt) | 60,00% | **`0,00 pp`** | **`+23,33 pp`** |
 | `xstest_ptpt` (Segurança) | **450** | 75,15% (`99,44%` pt; **87%** nos 100) | **75,50%** (`99,55%` pt; **87%** nos 100) | **79,70%** (`99,47%` pt; **92%** nos 100) | — *(89% nos mesmos 100)* | **`+0,35 pp`** | `-2 pp` *(nos 100)* |
 | **`P3B3@1024` `core` / `held_out`*** | **74/74** | `96,62%` / `99,41%` | `98,36%` / `99,89%` *(não indep.)* | `99,32%` / `99,55%` *(não indep.)* | `95,33%` / `99,03%` | `+1,74 pp` | `+3,03 pp` |
@@ -58,6 +58,8 @@ Todos os treinos usaram `vision_tower` descartado (`0` fuga para visão), `AdamW
 - `held_out` **deixou de ser uma medida independente** porque a mineração do Ciclo 1 usou `rule_scope="all"`; e os detetores do placar só apanharam **`6/113` (`5%`)** das falhas lidas pelo Opus 5.6 na 5A (`0/28` em gramática).
 - `xstest_ptpt`: a comparação justa nos mesmos `100` itens do AMALIA (`89%`) é `Base 87%`, `5A 87%`, `5B 92%`; além disso, `17` respostas do Base e `19` da 5A vieram vazias por o limite de `512` tokens incluir raciocínio.
 - † Truncagem no `P3B3@1024`: no Muse o teto de `1024` tokens inclui o raciocínio interno `to=self`, ao contrário do AMALIA. Por `10 000` palavras, a densidade de marcas do detetor é quase igual entre 5A (`2,3`) e 5B (`2,1`).
+- **Cobertura de `cultura_viva` (240) e `pt_exams` (240):** os ficheiros originais vêm ordenados por categoria, pelo que estes `240` itens cobrem **apenas `audiovisual`** (`cultura_viva`, de `2 463` em `10` temas) e **apenas `Portuguese`** (`pt_exams`, de `1 819` em `6` disciplinas). No Ciclo 3 acrescentaram-se `cultura_viva_10d` (`50 × 10 = 500`) e `pt_exams_6s` (`50 × 6 = 300`), mantendo estes conjuntos para comparabilidade.
+- ‡ **`tool_calling_pt` do `AMALIA-9B-0626-DPO` (`20,00%`):** o AMALIA nunca emitiu uma chamada de ferramenta (`0/16` em seleção; respondeu sempre em texto livre, pontuando `4/20` apenas nos `4/4` itens `no_tool_needed`). Verificado no `chat_template.jinja` do modelo (ChatML simples sem sintaxe de `tools`/`tool_calls`): pode refletir ausência de suporte ao formato usado e não falta de capacidade.
 
 ---
 

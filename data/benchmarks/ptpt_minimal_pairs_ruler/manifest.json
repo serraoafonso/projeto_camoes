@@ -1,0 +1,31 @@
+{
+  "total_items": 746,
+  "invalid_dropped": 0,
+  "duplicates_dropped": 41,
+  "by_category": {
+    "grammar": 297,
+    "pt_br": 223,
+    "calque_foreign": 96,
+    "corrupted_word": 44,
+    "pre_ao90": 50,
+    "tu_voce": 36
+  },
+  "by_origin_audit": {
+    "v01_p3b3": 267,
+    "v02_c60_p1": 261,
+    "v02_c60_p2": 218
+  },
+  "by_origin_model": {
+    "CAMÕES-Muse-30B-v01-Exp5A": 255,
+    "AMALIA-9B-0626-DPO": 138,
+    "Muse-Glimmer-1.5-30B-Base-Greedy": 54,
+    "CAMÕES-Muse-30B-v02-Exp6A": 215,
+    "Muse-Glimmer-1.5-30B-Base": 84
+  },
+  "by_annotator_source": {
+    "both": 465,
+    "neon_high": 121,
+    "opus56": 160
+  },
+  "ruler_sha256": "ca7f1d4365172000de37c283973efedd164c0cdae6fb6ad8fb06c7218d092bf7"
+}

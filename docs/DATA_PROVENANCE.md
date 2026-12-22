@@ -66,3 +66,94 @@ O plano completo e os números da auditoria estão em [PHASE4_35B_DATA_SOURCING.
 | Consequências | Registo da Fase 4: tier `P → A`, papel só `sft_target`. Linha 9B: o opt-in `--include-linguistics-if` passa a ser legalmente limpo, mas continua desligado por omissão para reproduzir exatamente a `v1.0`–`v1.4`. |
 
 O email original fica guardado fora do repositório (contém endereços pessoais); este quadro é a transcrição canónica para efeitos de proveniência.
+
+---
+
+## 6. Fase 5 (`CAMÕES-Muse-30B`, `meta-models/Muse-Glimmer-1.5-30B`) — Proveniência, Licenças e `NOTICE`
+
+### 6.1 Modelo Base (`Apache-2.0` + `USAGE_POLICY.md`)
+- **Repositório:** [`meta-models/Muse-Glimmer-1.5-30B`](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B) (Meta)
+- **Licença dos pesos:** **`Apache-2.0`** (`LICENSE`, 11 358 bytes, texto oficial ASF) **acompanhada da [`USAGE_POLICY.md`](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B/blob/main/USAGE_POLICY.md)** da Meta (*Muse Glimmer Usage Policy*).
+- **Implicação prática:** os pesos são distribuídos sob `Apache-2.0`, mas o acesso e utilização do modelo base estão sujeitos à política de utilização aceitável da Meta (não destinado a menores de 18 anos; usos proibidos de atividades ilegais, CSAM, assédio, discriminação ilícita, prática não licenciada, etc.). Qualquer futura publicação de derivados `CAMÕES-Muse-30B` tem de incluir tanto a `LICENSE` (`Apache-2.0`) como referência explícita à `USAGE_POLICY.md` da Meta no `NOTICE` e Model Card.
+
+### 6.2 Inventário Exato de Fontes e Licenças (Ciclo 1 `Exp 5A` / `5B` e Ciclo 2 `Exp 6A`)
+
+Contagens extraídas diretamente dos campos `source` e `license` dos ficheiros JSONL efetivamente usados em treino:
+
+#### Ciclo 1 — `Exp 5A` (`data/phase5/muse_v01/dpo_minimal_edit_train.jsonl`, `n = 442` pares)
+| Licença | Registos | Fontes (contagem) |
+|---|---:|---|
+| `apache-2.0` | **192** | `camoes/natural_pt_dpo_catalog` (78), `camoes/phase4_targeted_purity_dpo` (50), `camoes/phase5_muse_minimal_edit_dpo` (30), `amalia-llm/SAUDADE-SFT` (18), `amalia-llm/PT-Culture_Data` (10), `rufimelo/PortugueseLegalSentences-v3` (2), `camoes/everyday_pt_v12_seeds` (2), `camoes/everyday_pt_v10_seeds` (2) |
+| `odc-by` | **118** | `duarteocarmo/bagaco3-shuffle` (104), `allenai/WildChat-1M` (14) |
+| `cc0-1.0` | **104** | `marquesafonso/qa-ptpt` (99), `external/dados-gov-pt-cultura-patrimonio` (4), `external/wikidata-portugal-cc0` (1) |
+| `cc-by-4.0` | **24** | `external/eu-your-europe-pt` (23), `clarin.si/ParlaMint-PT` (1) |
+| `mit` | **4** | `PORTULAN/extraglue` (3), `stjiris/IRIS_sts` (1) |
+
+*(A `Exp 5B`, retida por falha na Regra 2, usou ainda `data/phase5/muse_v01/sft_train_clean.jsonl` com `1 607` exemplos: `629` `apache-2.0`, `455` `odc-by` [`bagaco3` 389, `WildChat-1M` 66], `348` `cc0-1.0` [`qa-ptpt` 202, `wikidata` 140, `dados.gov.pt` 6], `144` `cc-by-4.0` [`Your Europe` 85, `dados.gov.pt` 25, `21-EuroParl` 18, `ParlaMint-PT` 12, `barranquenho-ipa` 3, `Nemotron-SFT-SWE-v3` 1] e `31` `mit` [`extraglue` 30, `IRIS_sts` 1].)*
+
+#### Ciclo 2 — `Exp 6A` (`data/phase5/muse_v02_verified/dpo_train.jsonl` + `dpo_val.jsonl`, `n = 206` pares: `176` treino + `30` val.)
+| Licença | Treino | Val. | Total | Fontes (treino + val.) |
+|---|---:|---:|---:|---|
+| `apache-2.0` | **155** | **27** | **182** | `amalia-llm/PT-Culture_Data` (47+10=57), `camoes/natural_pt_dpo_catalog` (27+3=30), `camoes/phase4_everyday_conversational_seeds` (21+1=22), `camoes/phase4_audited_minimal_ao90` (19+1=20), `camoes/phase4_portugal_culture_seeds` (15+4=19), `camoes/everyday_pt_v14_seeds` (11+4=15), `camoes/everyday_pt_v10_seeds` (5+0=5), `camoes/everyday_pt_v12_seeds` (4+0=4), `camoes/phase4_safety_ptpt_seeds` (3+1=4), `camoes/multiturn_dpo_seeds` (2+2=4), `camoes/everyday_pt_v11_seeds` (1+1=2) |
+| `odc-by` | **21** | **3** | **24** | `allenai/WildChat-1M` (21+3=24) |
+| **Total** | **176** | **30** | **206** | `0` fontes copyleft/proprietárias; `100%` respostas geradas *on-policy* pelo `Muse-Glimmer-1.5-30B` (ou pares curados AO90 abaixo) |
+
+### 6.3 Verificação `allenai/WildChat-1M` (`ODC-BY`): Zero Respostas do GPT em `messages_prompt`
+- Em [collect_phase4_language_culture_hf.py](file:///Users/afonso/prog/projetos/projeto_camoes_prototipo_beta/scripts/collect_phase4_language_culture_hf.py) (linhas 823–848), o coletor extrai **exclusivamente os turnos de `role == "user"`** (`"note": "Apenas pedidos do utilizador; respostas GPT descartadas"`), com mascaramento prévio de PII.
+- Verificação direta em `data/phase5/muse_v02/dpo_prompts.jsonl` (`319` entradas WildChat): **apenas `user_turns`** presentes, **`0` campos `grounding_context`** preenchidos e **`0` turnos `assistant` importados do WildChat**.
+- Verificação direta nos `24` pares WildChat de `data/phase5/muse_v02_verified/` (`21` treino + `3` val.): as `3` entradas de validação e `14` de treino têm `0` turnos `assistant` em `messages_prompt`; nas restantes `7` entradas multi-turno (`T2`/`T3`, `9` turnos `assistant` no prefixo), cada turno `assistant` em `messages_prompt` foi **gerado e corrigido *on-policy* pelo próprio `Muse-Glimmer-1.5-30B`** durante `scripts/mine_muse_proposta1b.py` (nenhuma resposta do GPT entrou em disco nem em `messages_prompt`).
+
+### 6.4 Auditoria Honesta de Autoria dos `50` Pares Curados e Seeds `camoes/*`
+Os `50` pares curados AO90 usados na `6A` (`30` em `camoes/natural_pt_dpo_catalog` + `20` em `camoes/phase4_audited_minimal_ao90`) e as *seeds* `camoes/*` estão marcados com `license: "apache-2.0"` no repositório. Uma auditoria rigorosa ao histórico Git comprova exatamente o seguinte (sem suposições):
+- **O que está provado pelo histórico Git:** todos os ficheiros ([multiturn_dpo_seeds.jsonl](file:///Users/afonso/prog/projetos/projeto_camoes_prototipo_beta/data/seeds/multiturn_dpo_seeds.jsonl) `5cb4628`, `everyday_pt_v10..v14_seeds.jsonl` `d43e70d`/`b3ef856`/`a7091ac`/`32449b4`, `phase4_*_seeds.jsonl` `87ce6ef`, [natural_pt_dpo_catalog.py](file:///Users/afonso/prog/projetos/projeto_camoes_prototipo_beta/src/camoes/data/natural_pt_dpo_catalog.py) `2103743`/`32449b4`, `TARGETED_QWEN4_*` em [build_phase4_qwen4_prompts.py](file:///Users/afonso/prog/projetos/projeto_camoes_prototipo_beta/scripts/build_phase4_qwen4_prompts.py) `c37b28f`/`38b0ffd` e `TARGETED_MUSE_*` em [build_muse_prompts.py](file:///Users/afonso/prog/projetos/projeto_camoes_prototipo_beta/scripts/build_muse_prompts.py) `4711b73`) foram commitados pelo mantenedor do repositório (`Afonso Serrão`) sob a licença `Apache-2.0` do projeto.
+- **O que NÃO está registado (marcado explicitamente como «autoria não registada»):** nenhum destes ficheiros regista no histórico Git nem nos metadados quem redigiu individualmente cada frase ou par (se foi escrita manualmente por um humano ou redigida com assistência de um modelo de linguagem — Muse, Qwen, Gemini ou Claude — durante o desenvolvimento). Por rigor, **todos os `50` pares curados e as *seeds* `camoes/*` anteriores ao Ciclo 3 ficam classificados como «autoria não registada»**.
+
+### 6.5 Rascunho de `NOTICE` para Futura Release `CAMÕES-Muse-30B`
+```text
+Projeto CAMÕES — CAMÕES-Muse-30B (Aviso de Atribuição / NOTICE)
+
+Este modelo e respetiva receita aberta são disponibilizados sob a Licença Apache 2.0
+(ver ficheiro LICENSE), com as seguintes atribuições e condições aplicáveis:
+
+1. Modelo Base — Meta (`meta-models/Muse-Glimmer-1.5-30B`)
+   Licença: Apache-2.0 + Meta Muse Glimmer Usage Policy
+   URL: https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B
+   Política de Utilização: https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B/blob/main/USAGE_POLICY.md
+
+2. Projeto AMALIA — `amalia-llm/PT-Culture_Data` e benchmarks públicos pt-PT
+   Licença: Apache-2.0
+   URL: https://huggingface.co/datasets/amalia-llm/PT-Culture_Data
+
+3. Allen Institute for AI (AllenAI) — `allenai/WildChat-1M` (exclusivamente pedidos
+   de utilizadores em Portugal; zero respostas GPT incluídas)
+   Licença: ODC-BY (Open Data Commons Attribution License)
+   URL: https://huggingface.co/datasets/allenai/WildChat-1M
+
+[Incluir adicionalmente APENAS se o modelo final incorporar dados da 5A ou da Fase 4:]
+4. `duarteocarmo/bagaco3-shuffle` — Licença: ODC-BY
+5. Comissão Europeia — Your Europe (pt-PT) — Licença: CC-BY-4.0
+6. CLARIN.SI — ParlaMint-PT — Licença: CC-BY-4.0
+7. `marquesafonso/qa-ptpt` / Wikidata / dados.gov.pt — Licença: CC0-1.0
+8. PORTULAN/extraglue — Licença: MIT
+```
+
+---
+
+## 7. Regra Obrigatória de Proveniência para o Ciclo 3 (e Ciclos Futuros)
+
+Para eliminar qualquer ambiguidade de autoria e licenciamento a partir do **Ciclo 3**:
+1. **Origem estrita do texto de treino:** todo o texto que entra em treino (SFT, DPO ou OPCD) só pode provir de:
+   - o **próprio modelo base (`meta-models/Muse-Glimmer-1.5-30B`)**,
+   - **regras programáticas determinísticas** no código do repositório, ou
+   - **fontes humanas com licença permissiva verificada**.
+2. **Separação estrita de juízes:** **Gemini e Claude apenas avaliam/auditam — nunca escrevem nem corrigem texto de treino.**
+3. **Conjuntos exclusivamente de avaliação:** `data/benchmarks/ptpt_minimal_pairs_ruler/` (régua de pares mínimos) e `data/benchmarks/camoes_eval_100/` (`100` conversas seladas) são **estritamente para avaliação** e nunca entram em treino.
+4. **Rastreio de licenças por fonte na Fase 4:** sempre que se utilizarem prompts ou textos do corpus da Fase 4 (`data/phase4/`), o manifesto do dataset tem de registar a **contagem exata por fonte e por licença** (`apache-2.0`, `cc-by-4.0`, `odc-by`, `cc0-1.0`, `mit`), respeitando todas as obrigações de atribuição no `NOTICE`.
+
+---
+
+## 8. Benchmark Local IAVE 2024–2026 (`data/benchmarks/iave_2024_2026/`) — Origem e Nota de Direitos
+
+- **Conteúdo presente no repositório (`49` itens em 13 ficheiros `.jsonl`, commit `a7091ac`):** perguntas de escolha múltipla dos Exames Nacionais do Ensino Secundário de **2025 e 2026** (`Economia A`: 10 itens; `Física e Química A`: 3 itens; `Filosofia`: 32 itens; `Português`: 4 itens), extraídas via [ingest_iave_pdf.py](file:///Users/afonso/prog/projetos/projeto_camoes_prototipo_beta/scripts/ingest_iave_pdf.py) a partir dos PDFs oficiais publicados pelo **IAVE, I.P.** (`https://provas.iave.pt/` / `https://arquivo-provas.s3.eu-west-1.amazonaws.com/Secund%C3%A1rio/...`, com `source_url` registado em cada linha).
+- **Situação conhecida de direitos de autor:** os enunciados são documentos públicos oficiais disponibilizados gratuitamente pelo IAVE, I.P. (instituto público do Ministério da Educação), mas **não têm declaração explícita de licença `Apache-2.0`** nem `CC0`. Além disso, exames de disciplinas como *Português* ou *Filosofia* podem conter excertos de textos de autores terceiros usados pelo IAVE ao abrigo de exceções legais para fins de ensino/avaliação (Código do Direito de Autor e dos Direitos Conexos — CDADC).
+- **Estado atual:** **nenhum ficheiro foi apagado.** Fica registada esta nota transparente para **decisão do dono do repositório** sobre manter os ficheiros `.jsonl` no repositório público (sob exceção de investigação/avaliação) ou substituí-los no Git por uma lista de URLs oficiais + comando de ingestão local (`scripts/ingest_iave_pdf.py`).

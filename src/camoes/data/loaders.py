@@ -146,6 +146,73 @@ def load_cultura_viva(
     return items
 
 
+def pt_exam_canonical_id(item: dict[str, Any]) -> str:
+    """Identificador canónico determinístico para um item de `amalia-llm/pt_exams` (`all.json`)."""
+    existing = item.get("id")
+    if existing:
+        return str(existing)
+    return "|".join(
+        [
+            str(item.get("year", "")).strip(),
+            str(item.get("phase", "")).strip(),
+            str(item.get("subject", "")).strip(),
+            str(item.get("question_group", "")).strip(),
+            str(item.get("question_number", "")).strip(),
+        ]
+    )
+
+
+def load_cultura_viva_10d(
+    limit: int | None = None,
+    cache_dir: Path = DEFAULT_CACHE_DIR,
+    benchmark_dir: Path = DEFAULT_BENCHMARK_DIR,
+) -> list[dict[str, Any]]:
+    """Carrega a amostra estratificada fixa `cultura_viva_10d` (50 × 10 domínios = 500 itens)."""
+    ids_path = benchmark_dir / "stratified_mcq" / "cultura_viva_10d_ids.json"
+    if not ids_path.exists():
+        raise FileNotFoundError(
+            f"Ficheiro de IDs estratificados em falta: {ids_path}. "
+            "Corre `python3 scripts/build_stratified_mcq_ids.py`."
+        )
+    spec = json.loads(ids_path.read_text(encoding="utf-8"))
+    target_ids: list[str] = list(spec["ids"])
+    all_items = load_cultura_viva(limit=None, cache_dir=cache_dir)
+    by_id = {str(item["id"]): item for item in all_items}
+    missing = [tid for tid in target_ids if tid not in by_id]
+    if missing:
+        raise ValueError(f"IDs em falta em `amalia-llm/cultura-viva-pt-mcq`: {missing[:5]}")
+    selected = [by_id[tid] for tid in target_ids]
+    return selected[:limit] if limit else selected
+
+
+def load_pt_exams_6s(
+    limit: int | None = None,
+    cache_dir: Path = DEFAULT_CACHE_DIR,
+    benchmark_dir: Path = DEFAULT_BENCHMARK_DIR,
+) -> list[dict[str, Any]]:
+    """Carrega a amostra estratificada fixa `pt_exams_6s` (50 × 6 disciplinas = 300 itens)."""
+    ids_path = benchmark_dir / "stratified_mcq" / "pt_exams_6s_ids.json"
+    if not ids_path.exists():
+        raise FileNotFoundError(
+            f"Ficheiro de IDs estratificados em falta: {ids_path}. "
+            "Corre `python3 scripts/build_stratified_mcq_ids.py`."
+        )
+    spec = json.loads(ids_path.read_text(encoding="utf-8"))
+    target_ids: list[str] = list(spec["ids"])
+    all_items = load_pt_exams(limit=None, cache_dir=cache_dir)
+    by_id: dict[str, dict[str, Any]] = {}
+    for item in all_items:
+        cid = pt_exam_canonical_id(item)
+        enriched = dict(item)
+        enriched["id"] = cid
+        by_id[cid] = enriched
+    missing = [tid for tid in target_ids if tid not in by_id]
+    if missing:
+        raise ValueError(f"IDs em falta em `amalia-llm/pt_exams`: {missing[:5]}")
+    selected = [by_id[tid] for tid in target_ids]
+    return selected[:limit] if limit else selected
+
+
 def load_pt_exams(
     limit: int | None = None,
     subject: str = "all",

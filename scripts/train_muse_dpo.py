@@ -43,7 +43,8 @@ from muse_utils import (  # noqa: E402
     MUSE_LORA_TARGET_MODULES_REGEX,
     MUSE_MODEL_ID,
     chunked_muse_lm_head_logp_and_nll,
-    load_muse_bf16_text_gpu,
+    get_text_backbone_meta,
+    load_text_model_bf16,
     mask_muse_dpo_response_body_only,
     render_muse_sft_example,
 )
@@ -118,8 +119,8 @@ def _render_muse_dpo_pair(
     if ch_ex is None or rej_ex is None:
         return None
 
-    ch_labels = mask_muse_dpo_response_body_only(ch_ex["input_ids"], ch_ex["labels"])
-    rej_labels = mask_muse_dpo_response_body_only(rej_ex["input_ids"], rej_ex["labels"])
+    ch_labels = mask_muse_dpo_response_body_only(ch_ex["input_ids"], ch_ex["labels"], tokenizer=tokenizer)
+    rej_labels = mask_muse_dpo_response_body_only(rej_ex["input_ids"], rej_ex["labels"], tokenizer=tokenizer)
     if sum(1 for x in ch_labels if x != -100) < 4 or sum(1 for x in rej_labels if x != -100) < 4:
         return None
 
@@ -255,6 +256,17 @@ def main() -> int:
     ap.add_argument("--max-margin-guard", type=float, default=2.6, help="Travão legado de margem somada (desativado se --max-margin-per-token for definido).")
     ap.add_argument("--max-margin-per-token", type=float, default=None, help="Travão por token editado (ex.: 0.30). Avaliado em --val-dataset (ou média móvel de treino se sem val).")
     ap.add_argument("--min-chosen-reward", type=float, default=-0.50, help="Travão de colapso de chosen na validação/treino (ex.: -0.50).")
+    ap.add_argument(
+        "--disable-chosen-reward-stop",
+        action="store_true",
+        help="Desativa a paragem antecipada por rewards/chosen (Ciclo 3: guardar checkpoints a cada N passos e escolher pela régua).",
+    )
+    ap.add_argument(
+        "--save-every",
+        type=int,
+        default=10,
+        help="Guardar checkpoint LoRA intermédio `checkpoint-step-NNN` a cada N passos (0=desativado).",
+    )
     ap.add_argument("--optimizer", choices=["adamw8bit", "adamw"], default="adamw8bit")
     ap.add_argument("--chunk-size", type=int, default=256)
     ap.add_argument("--fixed-date", default=MUSE_DEFAULT_TRAIN_DATE)
@@ -274,9 +286,10 @@ def main() -> int:
                 raw_rows.append(json.loads(line))
     print(f"[INFO] Dataset DPO Muse carregado: {len(raw_rows)} pares de {args.dataset}", flush=True)
 
-    # 1. Carregar Base BF16 texto-só
-    model, tokenizer = load_muse_bf16_text_gpu(args.model_id, drop_vision=True)
-    print("[INFO] Muse-Glimmer-1.5-30B carregado em BF16 texto-só.", flush=True)
+    # 1. Carregar Base BF16 texto-só (ou modelo causal genérico em testes CPU/MPS)
+    model, tokenizer = load_text_model_bf16(args.model_id, drop_vision=True)
+    meta = get_text_backbone_meta(model)
+    print(f"[INFO] Modelo {args.model_id} carregado em {meta['device']} (is_muse={meta['is_muse']}).", flush=True)
 
     # 2. Fundir SFT in-place se fornecido
     from peft import LoraConfig, get_peft_model
@@ -340,10 +353,9 @@ def main() -> int:
         print(f"[INFO] Pares de validação fixa DPO: {len(val_pairs)} (de {len(val_raw)} em {args.val_dataset})", flush=True)
 
     # 4. Pré-calcular reference log-probs UMA SÓ VEZ antes de anexar o LoRA DPO (treino + validação)
-    dev = model.model.language_model.embed_tokens.weight.device
-    text_cfg = model.config.text_config
-    out_mult = float(getattr(text_cfg, "output_multiplier", 1.0))
-    softcap = getattr(text_cfg, "final_logit_softcapping", None)
+    dev = meta["device"]
+    out_mult = meta["output_multiplier"]
+    softcap = meta["final_logit_softcapping"]
     model.eval()
     t_ref = time.perf_counter()
     all_ref_pairs = pairs + val_pairs
@@ -401,7 +413,7 @@ def main() -> int:
         lora_alpha=args.lora_alpha,
         lora_dropout=args.lora_dropout,
         bias="none",
-        target_modules=MUSE_LORA_TARGET_MODULES_REGEX,
+        target_modules=meta["lora_target_modules"],
         task_type="CAUSAL_LM",
     )
     peft_model = get_peft_model(model, lora_cfg)
@@ -465,6 +477,7 @@ def main() -> int:
     }
     opt_step = 0
 
+    saved_checkpoints: list[str] = []
     base_gen_model = peft_model.base_model.model
 
     for micro_idx, pair_idx in enumerate(order, start=1):
@@ -582,6 +595,12 @@ def main() -> int:
                     flush=True,
                 )
 
+            if args.save_every > 0 and opt_step % args.save_every == 0 and opt_step < total_opt_steps:
+                ckpt_dir = args.output_dir / f"checkpoint-step-{opt_step:03d}"
+                peft_model.save_pretrained(str(ckpt_dir))
+                saved_checkpoints.append(str(ckpt_dir))
+                print(f"  [CKPT] Checkpoint guardado em {ckpt_dir}", flush=True)
+
             # Avaliação fixa em --val-dataset a cada --val-every passos (e no fim)
             if val_pairs and (opt_step % args.val_every == 0 or opt_step == total_opt_steps):
                 vm = _evaluate_dpo_val_pairs(
@@ -608,7 +627,7 @@ def main() -> int:
                     if not history or history[-1]["step"] != opt_step:
                         history.append(entry)
                     break
-                if vm["val_rewards/chosen"] < args.min_chosen_reward:
+                if (not args.disable_chosen_reward_stop) and vm["val_rewards/chosen"] < args.min_chosen_reward:
                     early_stopped = True
                     early_stop_reason = f"val_rewards/chosen={vm['val_rewards/chosen']:.4f} < {args.min_chosen_reward}"
                     print(f"  [GUARD] Paragem antecipada (val): {early_stop_reason}", flush=True)
@@ -624,7 +643,7 @@ def main() -> int:
                     if avg_mpt > args.max_margin_per_token:
                         early_stopped = True
                         early_stop_reason = f"train_margin_per_token={avg_mpt:.4f} > {args.max_margin_per_token}"
-                    elif avg_rwc < args.min_chosen_reward:
+                    elif (not args.disable_chosen_reward_stop) and avg_rwc < args.min_chosen_reward:
                         early_stopped = True
                         early_stop_reason = f"train_rewards/chosen={avg_rwc:.4f} < {args.min_chosen_reward}"
                 elif args.max_margin_guard > 0:
@@ -674,6 +693,9 @@ def main() -> int:
         "total_steps_planned": total_opt_steps,
         "early_stopped_margin_guard": early_stopped,
         "early_stop_reason": early_stop_reason,
+        "disable_chosen_reward_stop": args.disable_chosen_reward_stop,
+        "save_every": args.save_every,
+        "saved_checkpoints": saved_checkpoints,
         "peak_vram_gib": round(peak_gb, 2),
         "elapsed_s": round(time.perf_counter() - t_start, 1),
         "final_metrics": history[-1] if history else None,

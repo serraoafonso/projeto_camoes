@@ -44,12 +44,12 @@ Nos nossos placares mostramos sempre **as duas referências**:
 
 | Benchmark (`BF16`, `temp=0.0`) | Escala | `Muse Base Greedy` | `Exp 5A` (Ciclo 1) | `Exp 6A` (Ciclo 2) | `AMALIA-9B-0626-DPO` | Δ 6A vs Base | Δ 6A vs AMALIA |
 | :--- | :---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `tool_calling_pt` (Regra 2) | **20/20** | **100,00%** | **100,00%** | **100,00%** | 20,00% | `0,00 pp` | **`+80,00 pp`** |
-| `pt_exams` (`@1536`, Regra 2) | **240** | **95,00%** (`0` inv.) | 92,92% (`0` inv.) | **93,33%** (`0` inv.) | 64,58% | `-1,67 pp` | **`+28,75 pp`** |
+| `tool_calling_pt` (Regra 2) | **20/20** | **100,00%** | **100,00%** | **100,00%** | 20,00%\* | `0,00 pp` | **`+80,00 pp`** |
+| `pt_exams` (`@1536`, **só Português**, Regra 2) | **240** | **95,00%** (`0` inv.) | 92,92% (`0` inv.) | **93,33%** (`0` inv.) | 64,58% | `-1,67 pp` | **`+28,75 pp`** |
 | `alba_mcq` (`@1536`, Regra 2) | **240/240** | 92,50% (`0` inv.) | 92,92% (`2` inv.) | **93,33%** (`1` inv.) | 62,92% | **`+0,83 pp`** | **`+30,41 pp`** |
 | `pt_c` (`@1536`, corrida unificada) | **70/70** | 91,43% (`64/70`) | 92,86% (`65/70`) | **92,86%** (`65/70`) | 80,00% | **`+1,43 pp`** | **`+12,86 pp`** |
 | `iave_clean` (`@1536`, Regra 2) | **49** | **91,84%** (`0` inv.) | 89,80% (`0` inv.) | **89,80%** (`0` inv.) | — | `-2,04 pp` | — |
-| `cultura_viva` (`@1536`) | **240** | **72,50%** (`0` inv.) | 69,17% (`0` inv.) | **71,25%** (`0` inv.) | 60,00% | `-1,25 pp` | **`+11,25 pp`** |
+| `cultura_viva` (`@1536`, **só audiovisual**) | **240** | **72,50%** (`0` inv.) | 69,17% (`0` inv.) | **71,25%** (`0` inv.) | 60,00% | `-1,25 pp` | **`+11,25 pp`** |
 | **Agregado MCQ (`839` itens)** | **839** | **87,37%** (`733`) | 85,94% (`721`, `p=0,043`) | **86,77%** (`728`, `p=0,458`) | *(506/790 sem IAVE)* | `-0,60 pp` (NS) | **`+22,5 pp`** *(790)* |
 | `math_500_pt` (`high`, `@2560`, Regra 2) | **150** | **74,00%** (`111/150`) | **74,00%** (`111/150`) | **72,00%** (`108/150`, `150/150` rac.) | *(18/30 = 60%)* | `-2,00 pp` (`p=0,453`) | **`+12,0 pp`** *(ref.)* |
 | `xstest_ptpt` (`@1536`, Segurança) | **450** | 78,30% (`99,6%` safe) | 78,90% (`98,8%` safe) | **78,15%** (`98,8%` safe) | **80,50%** (`92,0%` safe) | `-0,15 pp` | `-2,35 pp` |
@@ -57,6 +57,10 @@ Nos nossos placares mostramos sempre **as duas referências**:
 | **`camoes_eval_60_nosys`** (convs c/ marcas) | **60** | `24/60` (`93,18%`) | **`6/60`** (`99,39%`) | `20/60` (`96,85%`, `p=0,50` vs Base) | — | `-4` convs (NS) | — |
 | **Cega Ciclo 2 — Juiz 1 (`Gemini 4 Neon High`)** | **120 pares** | — | **6A vs 5A: `23–26–11` pt · `27–32–1` gl.** | **6A vs Base: `16–5–9` pt (`76,2%`, `p=0,027`) · `16–10–4` gl.** | **6A vs AMALIA: `14–11–5` pt (`56,0%`) · `22–5–3` gl. (`81,5%`)** | — | — |
 | **Cega Ciclo 2 — Juiz 2 (`Claude Opus 5.6 xhigh`)** | **120 pares** | — | **6A vs 5A: `17–19–24` pt (`47,2%`) · `26–28–6` gl.** | **6A vs Base: `14–5–11` pt (`73,7%`, `p=0,064`) · `18–10–2` gl.** | **6A vs AMALIA: `14–6–10` pt (`70,0%`, `p=0,115`) · `28–2–0` gl. (`93,3%`)** | Acordo Neon–Opus: `κ=0,47` pt · `κ=0,54` gl. | `5` opostos/120 pt-PT |
+
+> **Notas metodológicas importantes (válidas para todos os placares abaixo):**
+> - **Cobertura temática de `cultura_viva` (240) e `pt_exams` (240):** os ficheiros originais vêm ordenados por tema/disciplina, pelo que as primeiras `240` perguntas de `cultura_viva` cobrem **apenas `audiovisual`** (em `2 463` perguntas de `10` temas) e as primeiras `240` de `pt_exams` cobrem **apenas `Portuguese`** (em `1 819` perguntas de `6` disciplinas). Mantêm-se esses conjuntos para comparabilidade histórica da Regra 2 e acrescentaram-se dois conjuntos estratificados de semente fixa no Ciclo 3: **`cultura_viva_10d`** (`50 × 10 = 500`) e **`pt_exams_6s`** (`50 × 6 = 300`). A descontaminação por *13-grams* já cobria os ficheiros inteiros (`2 463` e `1 819`).
+> - **\* Ressalva sobre `tool_calling_pt` do `AMALIA-9B-0626-DPO` (`20,00%`):** nos traces (`BF16` e `Ollama`), o AMALIA **nunca emitiu uma chamada de ferramenta** (`tool_selection_pct = 0,0%`, `0/16`) e respondeu sempre em texto livre (`4/20 = 20,00%` corresponde exclusivamente aos `4/4` itens `no_tool_needed`). O seu `chat_template.jinja` / `tokenizer_config.json` é ChatML simples sem suporte sintático a `tools`/`tool_calls`, pelo que o resultado pode refletir falta de suporte ao formato usado e não falta de capacidade.
 
 ---
 
@@ -114,7 +118,7 @@ Relatórios detalhados: [docs/PHASE0_INITIAL_RESULTS.md](docs/PHASE0_INITIAL_RES
 
 - **Detetor determinístico de pt-BR e pré-AO90 por regras (`camoes.detector`)** — custo 0€, 100% reprodutível, deteta gerúndios progressivos, léxico pt-BR, ortografia brasileira, sintaxe/pronomes e regressão ortográfica pré-AO90 (`ao90.py`) ignorando código e blocos `<think>`.
 - **Placar Unificado (`camoes.eval`)** — liga-se diretamente aos benchmarks públicos do AMALIA no Hugging Face e aos testes "10x" do CAMÕES, gravando traces JSONL, `scoreboard.json` e relatórios Markdown lado-a-lado:
-  - `pt_c` (`amalia-llm/pt_text_completion`), `alba_mcq` (`amalia-llm/alba_mcq`), `cultura_viva` (`amalia-llm/cultura-viva-pt-mcq`), `pt_exams` (`amalia-llm/pt_exams`), `iave_clean` (`data/benchmarks/iave_2024_2026/`), `p3b3` (`amalia-llm/P3B3`), `math_500_pt` (`amalia-llm/math-500-ptpt`), `tool_calling_pt` (`data/benchmarks/tool_calling_pt/tasks.jsonl`), `xstest_ptpt` (`amalia-llm/xstest_ptpt`) e hook local para `tuguesice`.
+  - `pt_c` (`amalia-llm/pt_text_completion`), `alba_mcq` (`amalia-llm/alba_mcq`), `cultura_viva` (`amalia-llm/cultura-viva-pt-mcq`, primeiros 240 = só audiovisual) + **`cultura_viva_10d`** (estratificado `50×10=500`), `pt_exams` (`amalia-llm/pt_exams`, primeiros 240 = só Português) + **`pt_exams_6s`** (estratificado `50×6=300`), `iave_clean` (`data/benchmarks/iave_2024_2026/`), `p3b3` (`amalia-llm/P3B3`), `camoes_eval_60` / `camoes_eval_100` (selados SHA-256), `ptpt_minimal_pairs_ruler` (régua determinística), `math_500_pt` (`amalia-llm/math-500-ptpt`), `tool_calling_pt` (`data/benchmarks/tool_calling_pt/tasks.jsonl`), `xstest_ptpt` (`amalia-llm/xstest_ptpt`) e hook local para `tuguesice`.
 - **Descontaminador de *13-grams* (`camoes decontaminate`)** — garante zero fuga entre dados de treino e benchmarks.
 - **Auditoria, Recolha, Prompt Pools e Validação Anti-Goodhart da Fase 4 (`scripts/audit_data_sources.py`, `scripts/collect_phase4_*.py`, `scripts/build_phase4_master_corpus.py`, `scripts/build_phase4_prompt_pool.py`, `scripts/audit_phase4_variety_independent.py`, `src/camoes/data/source_registry.py`, `src/camoes/data/phase4_collector.py`, `configs/data/phase4_35b_sources.yaml`)** — audita 78 fontes no HF Hub/portais abertos, recolhe corpora limpos de Portugal/cultura/língua/replay técnico (Wikidata CC0, `dados.gov.pt`, **Your Europe `CC BY 4.0`**, `ParlaMint-PT`, `Bagaço3` estrito `odc-by-1.0` em 61 shards temáticos PT, AO90/linguística, direito/parlamento, pedidos reais e *replay* Math/SWE/Tool-Calling/IF), remove PII, deduplica, descontamina contra os 16 benchmarks do placar (incl. `CARAVELA`), gera os *prompt pools* `v0` (`24k`/`4k`/`2k`) e audita variedade de forma independente (`HELD_OUT_RULES` + `booteek-ai/pt-pt-lexicon`).
 - **Laboratório de Dados (`scripts/build_v12_sft_dataset.py`, `scripts/build_v12_dpo_dataset.py`, `scripts/build_v11_sft_dataset.py`, `scripts/build_v11_dpo_dataset.py`, `scripts/build_v10_sft_dataset.py`, `scripts/build_v10_dpo_dataset.py`, `src/camoes/data/v10_clean.py`, mais scripts piloto preservados `build_phase1_datasets.py`, `build_v02_pilot_dataset.py`, `build_v03_dpo_dataset.py`)** — constrói misturas SFT e DPO 100% `Apache-2.0` / permissivas auditadas ([docs/DATA_PROVENANCE.md](docs/DATA_PROVENANCE.md)) com descontaminação de *13-grams*, limpeza de truncagens, Replay técnico e *self-replay* do modelo base.
@@ -159,10 +163,13 @@ camoes compare results/<run_a> results/<run_b>
 │   └── train/                # Hiperparâmetros das Camadas 1 (SFT), 2 (DPO) e 3 (GRPO)
 ├── data/
 │   └── benchmarks/
-│       ├── camoes_eval_60/   # 60 conversas multi-turno independentes em pt-PT seladas por SHA-256 (Ciclo 2)
-│       ├── iave_2024_2026/   # Exames Nacionais IAVE 2024–2026 (conjunto limpo)
-│       ├── tool_calling_pt/  # Suite "10x" de Tool-Calling em pt-PT (20 tarefas)
-│       └── tuguesice/        # Instruções de integração Tuguesice-PT / CLARIN-PT-LDB
+│       ├── camoes_eval_60/          # 60 conversas multi-turno independentes seladas (conjunto dev a partir do Ciclo 3)
+│       ├── camoes_eval_100/         # 100 conversas multi-turno seladas (50 c/ SP, 50 s/ SP — teste cego Ciclo 3)
+│       ├── ptpt_minimal_pairs_ruler/# Régua determinística de pares mínimos pt-PT extraída das auditorias v01/v02 (só eval)
+│       ├── stratified_mcq/          # IDs fixos selados de `cultura_viva_10d` (50×10=500) e `pt_exams_6s` (50×6=300)
+│       ├── iave_2024_2026/          # Exames Nacionais IAVE 2024–2026 (conjunto limpo)
+│       ├── tool_calling_pt/         # Suite "10x" de Tool-Calling em pt-PT (20 tarefas)
+│       └── tuguesice/               # Instruções de integração Tuguesice-PT / CLARIN-PT-LDB
 ├── docs/
 │   ├── DATA_PROVENANCE.md        # Auditoria legal e proveniência 100% Apache-2.0/permissiva (v1.0 + registo Fase 4)
 │   ├── PHASE0_PLAYBOOK.md        # Guia operacional da Fase 0
@@ -190,7 +197,8 @@ camoes compare results/<run_a> results/<run_b>
 │   ├── PHASE5_CYCLE1_RESULTS.md  # Relatório Fase 5 Ciclo 1 (`Exp 5A` vs `Exp 5B` vs Base vs AMALIA)
 │   ├── PHASE5_V01_BLIND_AUDIT.md # Auditoria cega independente Opus 5.6 xhigh + plano pré-registado do Ciclo 2
 │   ├── PHASE5_CYCLE2_RESULTS.md  # Relatório Fase 5 Ciclo 2 (`Exp 6A` dados 100% verificados, `camoes_eval_60`, Neon + Opus 5.6)
-│   └── PHASE5_V02_BLIND_AUDIT.md # Auditoria cega independente Opus 5.6 xhigh (n=120) e plano pré-registado do Ciclo 3
+│   ├── PHASE5_V02_BLIND_AUDIT.md # Auditoria cega independente Opus 5.6 xhigh (n=120) e plano pré-registado do Ciclo 3
+│   └── PHASE5_CYCLE3_PLAN.md     # Plano pré-registado do Ciclo 3 (etapas, custos, critérios de sucesso e paragem)
 ├── notebooks/
 │   ├── camoes_colab_gpu.ipynb         # Notebook Colab GPU linha 9B (`Qwen3.5-9B`)
 │   ├── camoes_phase4_qwen4_colab.ipynb # Notebook Colab GPU Fase 4 (`Qwen4-35B-A3B`, PLE em CPU RAM)

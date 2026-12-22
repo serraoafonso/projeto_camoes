@@ -1,0 +1,2131 @@
+{
+  "benchmark": "pt_exams_6s",
+  "source_dataset": "amalia-llm/pt_exams",
+  "source_file": "all.json",
+  "source_total_items": 1819,
+  "seed": 20261222,
+  "per_stratum": 50,
+  "num_strata": 6,
+  "total_items": 300,
+  "ordering": "round_robin_by_sorted_subject",
+  "strata_counts": {
+    "Bio_Geo": 50,
+    "Geography": 50,
+    "History A": 50,
+    "Mathematics A": 50,
+    "Philosophy": 50,
+    "Portuguese": 50
+  },
+  "full_dataset_strata_counts": {
+    "Bio_Geo": 332,
+    "Geography": 424,
+    "History A": 120,
+    "Mathematics A": 264,
+    "Philosophy": 373,
+    "Portuguese": 306
+  },
+  "ids": [
+    "2015|1.ª Fase|Bio_Geo|GRUPO IV|3",
+    "2018|2.ª Fase|Geography|1|15",
+    "2015|1.ª Fase|History A|I|3",
+    "2011|Época Especial|Mathematics A|I|7",
+    "2020|2.ª|Philosophy|1|10",
+    "2013|Época Especial|Portuguese|II|1.1.",
+    "2022|2.ª Fase|Bio_Geo|I|14",
+    "2016|1ª Fase|Geography|I|4",
+    "2014|Época Especial|History A|II|3",
+    "2017|2.ª Fase|Mathematics A|I|1",
+    "2023|1ª|Philosophy|1|2",
+    "2017|2.ª Fase|Portuguese|II|6",
+    "2006|1.ª FASE|Bio_Geo|III|1",
+    "2018|2.ª Fase|Geography|1|10.3",
+    "2015|1.ª Fase|History A|II|1",
+    "2008|2.ª Fase|Mathematics A|I|7",
+    "2017|1.ª|Philosophy|I|8",
+    "2009|2.ª Fase|Portuguese|II|5",
+    "2013|2.ª|Bio_Geo|IV|4",
+    "2014|Época Especial|Geography|IV|6",
+    "2022|1ª Fase|History A|I|1",
+    "2016|Época Especial|Mathematics A|I|8",
+    "2022|1ª|Philosophy|1|5",
+    "2014|1.ª Fase|Portuguese|II|1.4.",
+    "2007|2.ª FASE|Bio_Geo|III|2",
+    "2009|2.ª Fase|Geography|I|4",
+    "2016|1.ª Fase|History A|I|3",
+    "2016|2.ª Fase|Mathematics A|I|7",
+    "2007|1.ª FASE|Philosophy|I|2",
+    "2014|2.ª Fase|Portuguese|II|1.5.",
+    "2015|Época Especial|Bio_Geo|III|7",
+    "2013|2.ª Fase|Geography|I|3",
+    "2015|Época Especial|History A|IV|2",
+    "2020|1ª Fase|Mathematics A|1|1.2",
+    "2015|2.ª Fase|Philosophy|I|7",
+    "2012|1.ª Fase|Portuguese|II|1.4",
+    "2015|Época Especial|Bio_Geo|III|4",
+    "2014|Época Especial|Geography|II|5",
+    "2015|2.ª Fase|History A|IV|1",
+    "2016|1.ª Fase|Mathematics A|I|1",
+    "2015|Época Especial|Philosophy|I|7",
+    "2010|2.ª Fase|Portuguese|II|1.1",
+    "2011|Época Especial|Bio_Geo|II|1",
+    "2019|2.ª Fase|Geography|1|6",
+    "2023|2.ª Fase|History A|I|1",
+    "2013|2.ª Fase|Mathematics A|I|5",
+    "2012|Época Especial|Philosophy|I|3.3",
+    "2015|2.ª Fase|Portuguese|II|2",
+    "2014|2.ª Fase|Bio_Geo|IV|1",
+    "2016|2.ª Fase|Geography|II|5",
+    "2015|Época Especial|History A|III|1",
+    "2006|1.ª FASE|Mathematics A|I|5",
+    "2019|2.ª Fase|Philosophy|I|1",
+    "2022|2.ª Fase|Portuguese|II|7",
+    "2015|2.ª Fase|Bio_Geo|IV|6",
+    "2016|1ª Fase|Geography|III|6",
+    "2014|2.ª Fase|History A|II|4",
+    "2014|2.ª Fase|Mathematics A|I|4",
+    "2018|2.ª Fase|Philosophy|Percurso B|9",
+    "2015|2.ª Fase|Portuguese|II|4",
+    "2008|1.ª Fase|Bio_Geo|IV|2",
+    "2015|1.ª Fase|Geography|I|4",
+    "2017|Época Especial|History A|I|2",
+    "2023|2.ª Fase|Mathematics A|1|1",
+    "2016|1.ª Fase|Philosophy|I|10",
+    "2011|2.ª Fase|Portuguese|II|1.1.",
+    "2015|1.ª Fase|Bio_Geo|GRUPO IV|5",
+    "2009|2.ª Fase|Geography|III|4",
+    "2020|2.ª Fase|History A|I|1",
+    "2012|2.ª Fase|Mathematics A|I|1",
+    "2007|2.ª|Philosophy|I|6",
+    "2016|Época Especial|Portuguese|II|7",
+    "2014|2.ª Fase|Bio_Geo|IV|2",
+    "2016|1ª Fase|Geography|IV|4",
+    "2017|Época Especial|History A|I|1",
+    "2017|Época Especial|Mathematics A|I|8",
+    "2015|1.ª Fase|Philosophy|I|6",
+    "2023|1.ª Fase|Portuguese|II|5",
+    "2015|2.ª Fase|Bio_Geo|IV|3",
+    "2020|2.ª Fase|Geography|1|11.2",
+    "2014|Época Especial|History A|II|4",
+    "2016|1.ª Fase|Mathematics A|I|6",
+    "2020|Época Especial|Philosophy|1|1",
+    "2013|Época Especial|Portuguese|II|1.3.",
+    "2013|2.ª|Bio_Geo|III|6",
+    "2014|2.ª Fase|Geography|I|6",
+    "2017|1ª Fase|History A|I|4",
+    "2018|Época Especial|Mathematics A|2|12.2",
+    "2014|2.ª Fase|Philosophy|I|9",
+    "2018|1.ª Fase|Portuguese|II|3",
+    "2013|2.ª|Bio_Geo|III|2",
+    "2010|1.ª|Geography|I|3",
+    "2016|Época Especial|History A|II|3",
+    "2017|Época Especial|Mathematics A|I|6",
+    "2017|1.ª|Philosophy|I|6",
+    "2017|Época Especial|Portuguese|II|3",
+    "2018|2.ª Fase|Bio_Geo|IV|6",
+    "2017|2.ª Fase|Geography|IV|3",
+    "2016|2.ª Fase|History A|III|1",
+    "2016|Época Especial|Mathematics A|I|4",
+    "2017|2.ª Fase|Philosophy|I|10",
+    "2022|1.ª Fase|Portuguese|I|6",
+    "2013|2.ª|Bio_Geo|III|5",
+    "2017|1ª Fase|Geography|I|6",
+    "2019|1.ª Fase|History A|I|1",
+    "2016|2.ª Fase|Mathematics A|I|3",
+    "2018|1ª Fase|Philosophy|I|2",
+    "2011|1.ª Fase|Portuguese|II|1.1.",
+    "2014|Época Especial|Bio_Geo|II|2",
+    "2011|1.ª|Geography|II|3",
+    "2016|Época Especial|History A|I|4",
+    "2012|Época Especial|Mathematics A|I|2",
+    "2018|Época Especial|Philosophy|I|8",
+    "2017|Época Especial|Portuguese|II|4",
+    "2023|Época Especial|Bio_Geo|I|12",
+    "2010|2.ª Fase|Geography|IV|4",
+    "2016|1.ª Fase|History A|II|1",
+    "2023|1ª Fase|Mathematics A|1|12.1",
+    "2007|1.ª FASE|Philosophy|I|3",
+    "2011|Época Especial|Portuguese|II|1.7",
+    "2019|1.ª Fase|Bio_Geo|IV|2",
+    "2017|2.ª Fase|Geography|III|3",
+    "2017|2.ª Fase|History A|I|4",
+    "2017|1.ª Fase|Mathematics A|I|8",
+    "2016|2.ª Fase|Philosophy|I|6",
+    "2010|1.ª Fase|Portuguese|II|6",
+    "2020|1.ª Fase|Bio_Geo|I|14.3",
+    "2013|2.ª Fase|Geography|III|2",
+    "2020|2.ª Fase|History A|I|2",
+    "2017|2.ª Fase|Mathematics A|I|3",
+    "2021|Época Especial|Philosophy|1|3",
+    "2015|1.ª Fase|Portuguese|II|5",
+    "2014|Época Especial|Bio_Geo|IV|4",
+    "2010|1.ª|Geography|IV|4",
+    "2019|2.ª Fase|History A|I|2",
+    "2019|1ª|Mathematics A|2|12.1",
+    "2022|2.ª Fase|Philosophy|1|10",
+    "2021|2.ª Fase|Portuguese|II|6",
+    "2012|Época Especial|Bio_Geo|GRUPO II|3",
+    "2014|Época Especial|Geography|II|3",
+    "2023|Época Especial|History A|II|1",
+    "2021|Época Especial|Mathematics A|1|8",
+    "2016|2.ª Fase|Philosophy|I|2",
+    "2015|2.ª Fase|Portuguese|II|1",
+    "2019|1.ª Fase|Bio_Geo|IV|3",
+    "2007|1.ª FASE|Geography|II|4",
+    "2017|1ª Fase|History A|IV|3",
+    "2015|Época Especial|Mathematics A|I|5",
+    "2023|2.ª Fase|Philosophy|1|10",
+    "2014|Época Especial|Portuguese|II|1.1.",
+    "2020|1.ª Fase|Bio_Geo|I|14.2",
+    "2020|1ª Fase|Geography|1|7.4",
+    "2022|2.ª Fase|History A|I|2",
+    "2011|Época Especial|Mathematics A|I|1",
+    "2022|1ª|Philosophy|1|8",
+    "2013|1.ª Fase|Portuguese|II|1.1",
+    "2017|Época Especial|Bio_Geo|IV|2",
+    "2011|1.ª|Geography|IV|4",
+    "2014|1.ª Fase|History A|I|3",
+    "2020|2.ª Fase|Mathematics A|1|5",
+    "2012|2.ª|Philosophy|I|3.1",
+    "2019|Época Especial|Portuguese|II|1",
+    "2016|1.ª Fase|Bio_Geo|IV|6",
+    "2017|2.ª Fase|Geography|III|6",
+    "2021|1.ª|History A|II|1",
+    "2006|1.ª FASE|Mathematics A|I|2",
+    "2020|Época Especial|Philosophy|1|9",
+    "2019|Época Especial|Portuguese|II|3",
+    "2017|2.ª Fase|Bio_Geo|IV|3",
+    "2016|Época Especial|Geography|III|5",
+    "2016|2.ª Fase|History A|I|2",
+    "2018|1ª|Mathematics A|2|12.1",
+    "2016|1.ª Fase|Philosophy|I|9",
+    "2022|Época Especial|Portuguese|I|6",
+    "2008|2.ª Fase|Bio_Geo|I|6",
+    "2015|Época Especial|Geography|GRUPO II|2",
+    "2016|1.ª Fase|History A|I|1",
+    "2018|1ª|Mathematics A|1|3.1",
+    "2017|2.ª Fase|Philosophy|I|5",
+    "2012|1.ª Fase|Portuguese|II|1.5",
+    "2008|1.ª Fase|Bio_Geo|I|5",
+    "2018|1.ª Fase|Geography|1|12.2",
+    "2015|1.ª Fase|History A|I|4",
+    "2009|2.ª Fase|Mathematics A|I|3",
+    "2020|1ª Fase|Philosophy|1|9",
+    "2020|2.ª Fase|Portuguese|II|5",
+    "2007|2.ª FASE|Bio_Geo|III|4",
+    "2013|Época Especial|Geography|I|4",
+    "2020|1.ª Fase|History A|I|1",
+    "2013|2.ª Fase|Mathematics A|I|4",
+    "2022|Época Especial|Philosophy|1|3",
+    "2016|Época Especial|Portuguese|II|2",
+    "2019|Época Especial | Ensino Secundário|Bio_Geo|IV|7",
+    "2009|2.ª Fase|Geography|II|3",
+    "2019|2.ª Fase|History A|I|3",
+    "2007|1.ª FASE|Mathematics A|I|6",
+    "2015|Época Especial|Philosophy|I|5",
+    "2015|Época Especial|Portuguese|II|6",
+    "2019|2.ª Fase|Bio_Geo|IV|6",
+    "2012|1ª Fase|Geography|I|3",
+    "2017|2.ª Fase|History A|I|1",
+    "2018|2.ª|Mathematics A|2|11",
+    "2013|1.ª Fase|Philosophy|I|5",
+    "2022|2.ª Fase|Portuguese|II|4",
+    "2011|1.ª Fase|Bio_Geo|GRUPO IV|4",
+    "2009|2.ª Fase|Geography|II|5",
+    "2017|1ª Fase|History A|III|1",
+    "2020|2.ª Fase|Mathematics A|1|10.1",
+    "2021|1.ª Fase|Philosophy|1|2",
+    "2012|2.ª Fase|Portuguese|II|1.4",
+    "2017|2.ª Fase|Bio_Geo|II|4",
+    "2019|1ª Fase|Geography|1|12",
+    "2016|Época Especial|History A|I|3",
+    "2006|2.ª FASE|Mathematics A|I|6",
+    "2019|Época Especial|Philosophy|I|8",
+    "2017|Época Especial|Portuguese|II|5",
+    "2016|1.ª Fase|Bio_Geo|IV|2",
+    "2017|1ª Fase|Geography|II|4",
+    "2015|1.ª Fase|History A|I|1",
+    "2015|2.ª Fase|Mathematics A|I|7",
+    "2020|2.ª|Philosophy|1|4",
+    "2012|Época Especial|Portuguese|II|1.7",
+    "2016|1.ª Fase|Bio_Geo|I|1",
+    "2021|1ª Fase|Geography|1|3.2",
+    "2020|1.ª Fase|History A|I|3",
+    "2008|2.ª Fase|Mathematics A|I|3",
+    "2018|2.ª Fase|Philosophy|Percurso B|10",
+    "2012|1.ª Fase|Portuguese|II|1.6",
+    "2020|Época Especial|Bio_Geo|I|6.1",
+    "2009|1.ª Fase|Geography|III|4",
+    "2020|2.ª Fase|History A|III|5",
+    "2007|1.ª FASE|Mathematics A|I|7",
+    "2013|2.ª Fase|Philosophy|I|2",
+    "2020|1.ª Fase|Portuguese|II|1",
+    "2008|1.ª Fase|Bio_Geo|I|4",
+    "2016|2.ª Fase|Geography|III|6",
+    "2018|1.ª Fase|History A|I|3",
+    "2018|2.ª|Mathematics A|2|9.1",
+    "2014|Época Especial|Philosophy|I|6",
+    "2017|Época Especial|Portuguese|II|2",
+    "2012|Época Especial|Bio_Geo|GRUPO II|5",
+    "2015|Época Especial|Geography|GRUPO IV|6",
+    "2015|Época Especial|History A|I|2",
+    "2016|2.ª Fase|Mathematics A|I|6",
+    "2022|2.ª Fase|Philosophy|1|2",
+    "2014|1.ª Fase|Portuguese|II|1.7.",
+    "2017|2.ª Fase|Bio_Geo|II|3",
+    "2019|2.ª Fase|Geography|1|10",
+    "2021|2.ª Fase|History A|I|1",
+    "2015|1.ª Fase|Mathematics A|I|6",
+    "2019|1.ª|Philosophy|I|9B",
+    "2018|1.ª Fase|Portuguese|II|5",
+    "2016|1.ª Fase|Bio_Geo|IV|1",
+    "2014|Época Especial|Geography|III|5",
+    "2019|1.ª Fase|History A|II|2",
+    "2016|1.ª Fase|Mathematics A|I|3",
+    "2017|2.ª Fase|Philosophy|I|9",
+    "2016|Época Especial|Portuguese|II|3",
+    "2011|2.ª Fase|Bio_Geo|GRUPO II|5",
+    "2007|2.ª|Geography|IV|4",
+    "2017|2.ª Fase|History A|I|3",
+    "2018|2.ª|Mathematics A|2|14.3",
+    "2019|1.ª|Philosophy|I|1",
+    "2011|Época Especial|Portuguese|II|1.1",
+    "2011|Época Especial|Bio_Geo|III|4",
+    "2013|1ª Fase|Geography|II|3",
+    "2019|2.ª Fase|History A|II|2",
+    "2007|2.ª FASE|Mathematics A|I|2",
+    "2012|1.ª Fase|Philosophy|I|2.1",
+    "2008|2.ª Fase|Portuguese|II|3",
+    "2018|1ª|Bio_Geo|IV|2",
+    "2023|2.ª Fase|Geography|1|8.3",
+    "2023|Época Especial|History A|I|3",
+    "2014|1.ª Fase|Mathematics A|I|2",
+    "2021|2ª|Philosophy|1|3",
+    "2012|2.ª Fase|Portuguese|II|1.3",
+    "2020|Época Especial|Bio_Geo|I|16",
+    "2007|1.ª FASE|Geography|IV|3",
+    "2017|Época Especial|History A|III|1",
+    "2014|1.ª Fase|Mathematics A|I|1",
+    "2016|Época Especial|Philosophy|I|3",
+    "2022|1.ª Fase|Portuguese|II|1",
+    "2013|2.ª|Bio_Geo|I|2",
+    "2017|1ª Fase|Geography|IV|4",
+    "2020|1.ª Fase|History A|III|3",
+    "2017|1.ª Fase|Mathematics A|I|7",
+    "2017|Época Especial|Philosophy|I|4",
+    "2011|Época Especial|Portuguese|II|1.5",
+    "2008|2.ª Fase|Bio_Geo|II|6.2",
+    "2007|2.ª|Geography|II|4",
+    "2019|Época Especial|History A|II|1",
+    "2019|2.ª Fase|Mathematics A|2|13.2",
+    "2017|Época Especial|Philosophy|I|2",
+    "2011|Época Especial|Portuguese|II|1.2",
+    "2007|1.ª FASE|Bio_Geo|II|5",
+    "2013|2.ª Fase|Geography|IV|3",
+    "2023|2.ª Fase|History A|I|2",
+    "2015|1.ª Fase|Mathematics A|I|3",
+    "2021|Época Especial|Philosophy|1|7",
+    "2014|Época Especial|Portuguese|II|1.6."
+  ],
+  "items_meta": [
+    {
+      "id": "2015|1.ª Fase|Bio_Geo|GRUPO IV|3",
+      "subject": "Bio_Geo",
+      "source_index": 1642,
+      "question_sha256_8": "c5c1cc7f"
+    },
+    {
+      "id": "2018|2.ª Fase|Geography|1|15",
+      "subject": "Geography",
+      "source_index": 1048,
+      "question_sha256_8": "085820b4"
+    },
+    {
+      "id": "2015|1.ª Fase|History A|I|3",
+      "subject": "History A",
+      "source_index": 584,
+      "question_sha256_8": "ba857510"
+    },
+    {
+      "id": "2011|Época Especial|Mathematics A|I|7",
+      "subject": "Mathematics A",
+      "source_index": 366,
+      "question_sha256_8": "c22ba104"
+    },
+    {
+      "id": "2020|2.ª|Philosophy|1|10",
+      "subject": "Philosophy",
+      "source_index": 1396,
+      "question_sha256_8": "d2fc8e26"
+    },
+    {
+      "id": "2013|Época Especial|Portuguese|II|1.1.",
+      "subject": "Portuguese",
+      "source_index": 92,
+      "question_sha256_8": "5baa9da2"
+    },
+    {
+      "id": "2022|2.ª Fase|Bio_Geo|I|14",
+      "subject": "Bio_Geo",
+      "source_index": 1792,
+      "question_sha256_8": "d4a13ddb"
+    },
+    {
+      "id": "2016|1ª Fase|Geography|I|4",
+      "subject": "Geography",
+      "source_index": 954,
+      "question_sha256_8": "dd394230"
+    },
+    {
+      "id": "2014|Época Especial|History A|II|3",
+      "subject": "History A",
+      "source_index": 580,
+      "question_sha256_8": "13efd9ca"
+    },
+    {
+      "id": "2017|2.ª Fase|Mathematics A|I|1",
+      "subject": "Mathematics A",
+      "source_index": 461,
+      "question_sha256_8": "c062137b"
+    },
+    {
+      "id": "2023|1ª|Philosophy|1|2",
+      "subject": "Philosophy",
+      "source_index": 1468,
+      "question_sha256_8": "17f12670"
+    },
+    {
+      "id": "2017|2.ª Fase|Portuguese|II|6",
+      "subject": "Portuguese",
+      "source_index": 174,
+      "question_sha256_8": "68968504"
+    },
+    {
+      "id": "2006|1.ª FASE|Bio_Geo|III|1",
+      "subject": "Bio_Geo",
+      "source_index": 1493,
+      "question_sha256_8": "8af7c12b"
+    },
+    {
+      "id": "2018|2.ª Fase|Geography|1|10.3",
+      "subject": "Geography",
+      "source_index": 1046,
+      "question_sha256_8": "0cc5aefc"
+    },
+    {
+      "id": "2015|1.ª Fase|History A|II|1",
+      "subject": "History A",
+      "source_index": 586,
+      "question_sha256_8": "52b13c91"
+    },
+    {
+      "id": "2008|2.ª Fase|Mathematics A|I|7",
+      "subject": "Mathematics A",
+      "source_index": 332,
+      "question_sha256_8": "e511d49b"
+    },
+    {
+      "id": "2017|1.ª|Philosophy|I|8",
+      "subject": "Philosophy",
+      "source_index": 1290,
+      "question_sha256_8": "f38ea158"
+    },
+    {
+      "id": "2009|2.ª Fase|Portuguese|II|5",
+      "subject": "Portuguese",
+      "source_index": 23,
+      "question_sha256_8": "0829cfa6"
+    },
+    {
+      "id": "2013|2.ª|Bio_Geo|IV|4",
+      "subject": "Bio_Geo",
+      "source_index": 1614,
+      "question_sha256_8": "11284816"
+    },
+    {
+      "id": "2014|Época Especial|Geography|IV|6",
+      "subject": "Geography",
+      "source_index": 915,
+      "question_sha256_8": "a481ec83"
+    },
+    {
+      "id": "2022|1ª Fase|History A|I|1",
+      "subject": "History A",
+      "source_index": 673,
+      "question_sha256_8": "76f2af72"
+    },
+    {
+      "id": "2016|Época Especial|Mathematics A|I|8",
+      "subject": "Mathematics A",
+      "source_index": 453,
+      "question_sha256_8": "af7b0db7"
+    },
+    {
+      "id": "2022|1ª|Philosophy|1|5",
+      "subject": "Philosophy",
+      "source_index": 1441,
+      "question_sha256_8": "d21799d4"
+    },
+    {
+      "id": "2014|1.ª Fase|Portuguese|II|1.4.",
+      "subject": "Portuguese",
+      "source_index": 102,
+      "question_sha256_8": "46560038"
+    },
+    {
+      "id": "2007|2.ª FASE|Bio_Geo|III|2",
+      "subject": "Bio_Geo",
+      "source_index": 1512,
+      "question_sha256_8": "2c81ac9b"
+    },
+    {
+      "id": "2009|2.ª Fase|Geography|I|4",
+      "subject": "Geography",
+      "source_index": 745,
+      "question_sha256_8": "87c68dca"
+    },
+    {
+      "id": "2016|1.ª Fase|History A|I|3",
+      "subject": "History A",
+      "source_index": 602,
+      "question_sha256_8": "63c02180"
+    },
+    {
+      "id": "2016|2.ª Fase|Mathematics A|I|7",
+      "subject": "Mathematics A",
+      "source_index": 445,
+      "question_sha256_8": "8be8a46e"
+    },
+    {
+      "id": "2007|1.ª FASE|Philosophy|I|2",
+      "subject": "Philosophy",
+      "source_index": 1135,
+      "question_sha256_8": "f2daac2b"
+    },
+    {
+      "id": "2014|2.ª Fase|Portuguese|II|1.5.",
+      "subject": "Portuguese",
+      "source_index": 110,
+      "question_sha256_8": "3e1a475c"
+    },
+    {
+      "id": "2015|Época Especial|Bio_Geo|III|7",
+      "subject": "Bio_Geo",
+      "source_index": 1662,
+      "question_sha256_8": "420a92e9"
+    },
+    {
+      "id": "2013|2.ª Fase|Geography|I|3",
+      "subject": "Geography",
+      "source_index": 856,
+      "question_sha256_8": "177e1da5"
+    },
+    {
+      "id": "2015|Época Especial|History A|IV|2",
+      "subject": "History A",
+      "source_index": 599,
+      "question_sha256_8": "f2672851"
+    },
+    {
+      "id": "2020|1ª Fase|Mathematics A|1|1.2",
+      "subject": "Mathematics A",
+      "source_index": 530,
+      "question_sha256_8": "8b4e6273"
+    },
+    {
+      "id": "2015|2.ª Fase|Philosophy|I|7",
+      "subject": "Philosophy",
+      "source_index": 1239,
+      "question_sha256_8": "ce0ffd5f"
+    },
+    {
+      "id": "2012|1.ª Fase|Portuguese|II|1.4",
+      "subject": "Portuguese",
+      "source_index": 60,
+      "question_sha256_8": "3a9c24f4"
+    },
+    {
+      "id": "2015|Época Especial|Bio_Geo|III|4",
+      "subject": "Bio_Geo",
+      "source_index": 1660,
+      "question_sha256_8": "e4a36bd0"
+    },
+    {
+      "id": "2014|Época Especial|Geography|II|5",
+      "subject": "Geography",
+      "source_index": 906,
+      "question_sha256_8": "45a337a2"
+    },
+    {
+      "id": "2015|2.ª Fase|History A|IV|1",
+      "subject": "History A",
+      "source_index": 592,
+      "question_sha256_8": "6ee9f5bb"
+    },
+    {
+      "id": "2016|1.ª Fase|Mathematics A|I|1",
+      "subject": "Mathematics A",
+      "source_index": 434,
+      "question_sha256_8": "c1977a4b"
+    },
+    {
+      "id": "2015|Época Especial|Philosophy|I|7",
+      "subject": "Philosophy",
+      "source_index": 1249,
+      "question_sha256_8": "b93acb67"
+    },
+    {
+      "id": "2010|2.ª Fase|Portuguese|II|1.1",
+      "subject": "Portuguese",
+      "source_index": 33,
+      "question_sha256_8": "a9be65bb"
+    },
+    {
+      "id": "2011|Época Especial|Bio_Geo|II|1",
+      "subject": "Bio_Geo",
+      "source_index": 1566,
+      "question_sha256_8": "82bbabdc"
+    },
+    {
+      "id": "2019|2.ª Fase|Geography|1|6",
+      "subject": "Geography",
+      "source_index": 1065,
+      "question_sha256_8": "fb367836"
+    },
+    {
+      "id": "2023|2.ª Fase|History A|I|1",
+      "subject": "History A",
+      "source_index": 685,
+      "question_sha256_8": "8122fd4a"
+    },
+    {
+      "id": "2013|2.ª Fase|Mathematics A|I|5",
+      "subject": "Mathematics A",
+      "source_index": 392,
+      "question_sha256_8": "7c1033cf"
+    },
+    {
+      "id": "2012|Época Especial|Philosophy|I|3.3",
+      "subject": "Philosophy",
+      "source_index": 1173,
+      "question_sha256_8": "e19e1e9c"
+    },
+    {
+      "id": "2015|2.ª Fase|Portuguese|II|2",
+      "subject": "Portuguese",
+      "source_index": 128,
+      "question_sha256_8": "95670c92"
+    },
+    {
+      "id": "2014|2.ª Fase|Bio_Geo|IV|1",
+      "subject": "Bio_Geo",
+      "source_index": 1622,
+      "question_sha256_8": "34aa4248"
+    },
+    {
+      "id": "2016|2.ª Fase|Geography|II|5",
+      "subject": "Geography",
+      "source_index": 969,
+      "question_sha256_8": "07932b43"
+    },
+    {
+      "id": "2015|Época Especial|History A|III|1",
+      "subject": "History A",
+      "source_index": 598,
+      "question_sha256_8": "9c52b79b"
+    },
+    {
+      "id": "2006|1.ª FASE|Mathematics A|I|5",
+      "subject": "Mathematics A",
+      "source_index": 308,
+      "question_sha256_8": "5300b196"
+    },
+    {
+      "id": "2019|2.ª Fase|Philosophy|I|1",
+      "subject": "Philosophy",
+      "source_index": 1357,
+      "question_sha256_8": "1536f7b8"
+    },
+    {
+      "id": "2022|2.ª Fase|Portuguese|II|7",
+      "subject": "Portuguese",
+      "source_index": 272,
+      "question_sha256_8": "b569db4e"
+    },
+    {
+      "id": "2015|2.ª Fase|Bio_Geo|IV|6",
+      "subject": "Bio_Geo",
+      "source_index": 1651,
+      "question_sha256_8": "9c7906cc"
+    },
+    {
+      "id": "2016|1ª Fase|Geography|III|6",
+      "subject": "Geography",
+      "source_index": 960,
+      "question_sha256_8": "cfd217c4"
+    },
+    {
+      "id": "2014|2.ª Fase|History A|II|4",
+      "subject": "History A",
+      "source_index": 577,
+      "question_sha256_8": "b638f99d"
+    },
+    {
+      "id": "2014|2.ª Fase|Mathematics A|I|4",
+      "subject": "Mathematics A",
+      "source_index": 407,
+      "question_sha256_8": "73ebd700"
+    },
+    {
+      "id": "2018|2.ª Fase|Philosophy|Percurso B|9",
+      "subject": "Philosophy",
+      "source_index": 1333,
+      "question_sha256_8": "e243bc76"
+    },
+    {
+      "id": "2015|2.ª Fase|Portuguese|II|4",
+      "subject": "Portuguese",
+      "source_index": 130,
+      "question_sha256_8": "365ac935"
+    },
+    {
+      "id": "2008|1.ª Fase|Bio_Geo|IV|2",
+      "subject": "Bio_Geo",
+      "source_index": 1525,
+      "question_sha256_8": "ef552d6c"
+    },
+    {
+      "id": "2015|1.ª Fase|Geography|I|4",
+      "subject": "Geography",
+      "source_index": 916,
+      "question_sha256_8": "85af6069"
+    },
+    {
+      "id": "2017|Época Especial|History A|I|2",
+      "subject": "History A",
+      "source_index": 629,
+      "question_sha256_8": "ec14ff92"
+    },
+    {
+      "id": "2023|2.ª Fase|Mathematics A|1|1",
+      "subject": "Mathematics A",
+      "source_index": 563,
+      "question_sha256_8": "1a6a538a"
+    },
+    {
+      "id": "2016|1.ª Fase|Philosophy|I|10",
+      "subject": "Philosophy",
+      "source_index": 1262,
+      "question_sha256_8": "d0c441bb"
+    },
+    {
+      "id": "2011|2.ª Fase|Portuguese|II|1.1.",
+      "subject": "Portuguese",
+      "source_index": 43,
+      "question_sha256_8": "905f3a81"
+    },
+    {
+      "id": "2015|1.ª Fase|Bio_Geo|GRUPO IV|5",
+      "subject": "Bio_Geo",
+      "source_index": 1644,
+      "question_sha256_8": "c564a96d"
+    },
+    {
+      "id": "2009|2.ª Fase|Geography|III|4",
+      "subject": "Geography",
+      "source_index": 751,
+      "question_sha256_8": "3b832e71"
+    },
+    {
+      "id": "2020|2.ª Fase|History A|I|1",
+      "subject": "History A",
+      "source_index": 659,
+      "question_sha256_8": "8888a8de"
+    },
+    {
+      "id": "2012|2.ª Fase|Mathematics A|I|1",
+      "subject": "Mathematics A",
+      "source_index": 371,
+      "question_sha256_8": "f2fa0b74"
+    },
+    {
+      "id": "2007|2.ª|Philosophy|I|6",
+      "subject": "Philosophy",
+      "source_index": 1149,
+      "question_sha256_8": "3175cdd9"
+    },
+    {
+      "id": "2016|Época Especial|Portuguese|II|7",
+      "subject": "Portuguese",
+      "source_index": 161,
+      "question_sha256_8": "4215d6cc"
+    },
+    {
+      "id": "2014|2.ª Fase|Bio_Geo|IV|2",
+      "subject": "Bio_Geo",
+      "source_index": 1623,
+      "question_sha256_8": "44aa17e9"
+    },
+    {
+      "id": "2016|1ª Fase|Geography|IV|4",
+      "subject": "Geography",
+      "source_index": 962,
+      "question_sha256_8": "17578eea"
+    },
+    {
+      "id": "2017|Época Especial|History A|I|1",
+      "subject": "History A",
+      "source_index": 628,
+      "question_sha256_8": "8ab70d33"
+    },
+    {
+      "id": "2017|Época Especial|Mathematics A|I|8",
+      "subject": "Mathematics A",
+      "source_index": 473,
+      "question_sha256_8": "d55fd6ab"
+    },
+    {
+      "id": "2015|1.ª Fase|Philosophy|I|6",
+      "subject": "Philosophy",
+      "source_index": 1228,
+      "question_sha256_8": "af395d9b"
+    },
+    {
+      "id": "2023|1.ª Fase|Portuguese|II|5",
+      "subject": "Portuguese",
+      "source_index": 287,
+      "question_sha256_8": "c4be6b92"
+    },
+    {
+      "id": "2015|2.ª Fase|Bio_Geo|IV|3",
+      "subject": "Bio_Geo",
+      "source_index": 1648,
+      "question_sha256_8": "305097a9"
+    },
+    {
+      "id": "2020|2.ª Fase|Geography|1|11.2",
+      "subject": "Geography",
+      "source_index": 1080,
+      "question_sha256_8": "34b86266"
+    },
+    {
+      "id": "2014|Época Especial|History A|II|4",
+      "subject": "History A",
+      "source_index": 581,
+      "question_sha256_8": "efec8610"
+    },
+    {
+      "id": "2016|1.ª Fase|Mathematics A|I|6",
+      "subject": "Mathematics A",
+      "source_index": 438,
+      "question_sha256_8": "900e0600"
+    },
+    {
+      "id": "2020|Época Especial|Philosophy|1|1",
+      "subject": "Philosophy",
+      "source_index": 1397,
+      "question_sha256_8": "c0f87c6c"
+    },
+    {
+      "id": "2013|Época Especial|Portuguese|II|1.3.",
+      "subject": "Portuguese",
+      "source_index": 94,
+      "question_sha256_8": "fc34e972"
+    },
+    {
+      "id": "2013|2.ª|Bio_Geo|III|6",
+      "subject": "Bio_Geo",
+      "source_index": 1610,
+      "question_sha256_8": "caff6cae"
+    },
+    {
+      "id": "2014|2.ª Fase|Geography|I|6",
+      "subject": "Geography",
+      "source_index": 889,
+      "question_sha256_8": "e9c6ad70"
+    },
+    {
+      "id": "2017|1ª Fase|History A|I|4",
+      "subject": "History A",
+      "source_index": 618,
+      "question_sha256_8": "bb20d360"
+    },
+    {
+      "id": "2018|Época Especial|Mathematics A|2|12.2",
+      "subject": "Mathematics A",
+      "source_index": 500,
+      "question_sha256_8": "612343ce"
+    },
+    {
+      "id": "2014|2.ª Fase|Philosophy|I|9",
+      "subject": "Philosophy",
+      "source_index": 1211,
+      "question_sha256_8": "9dfdff86"
+    },
+    {
+      "id": "2018|1.ª Fase|Portuguese|II|3",
+      "subject": "Portuguese",
+      "source_index": 185,
+      "question_sha256_8": "9b3f6e34"
+    },
+    {
+      "id": "2013|2.ª|Bio_Geo|III|2",
+      "subject": "Bio_Geo",
+      "source_index": 1606,
+      "question_sha256_8": "6b25dd25"
+    },
+    {
+      "id": "2010|1.ª|Geography|I|3",
+      "subject": "Geography",
+      "source_index": 756,
+      "question_sha256_8": "5e46368b"
+    },
+    {
+      "id": "2016|Época Especial|History A|II|3",
+      "subject": "History A",
+      "source_index": 616,
+      "question_sha256_8": "67deae40"
+    },
+    {
+      "id": "2017|Época Especial|Mathematics A|I|6",
+      "subject": "Mathematics A",
+      "source_index": 472,
+      "question_sha256_8": "fdf35cd1"
+    },
+    {
+      "id": "2017|1.ª|Philosophy|I|6",
+      "subject": "Philosophy",
+      "source_index": 1288,
+      "question_sha256_8": "82cf1942"
+    },
+    {
+      "id": "2017|Época Especial|Portuguese|II|3",
+      "subject": "Portuguese",
+      "source_index": 178,
+      "question_sha256_8": "e4affeb2"
+    },
+    {
+      "id": "2018|2.ª Fase|Bio_Geo|IV|6",
+      "subject": "Bio_Geo",
+      "source_index": 1735,
+      "question_sha256_8": "fb001bab"
+    },
+    {
+      "id": "2017|2.ª Fase|Geography|IV|3",
+      "subject": "Geography",
+      "source_index": 1014,
+      "question_sha256_8": "3ee949c8"
+    },
+    {
+      "id": "2016|2.ª Fase|History A|III|1",
+      "subject": "History A",
+      "source_index": 610,
+      "question_sha256_8": "f8f1a9d6"
+    },
+    {
+      "id": "2016|Época Especial|Mathematics A|I|4",
+      "subject": "Mathematics A",
+      "source_index": 450,
+      "question_sha256_8": "272c8663"
+    },
+    {
+      "id": "2017|2.ª Fase|Philosophy|I|10",
+      "subject": "Philosophy",
+      "source_index": 1302,
+      "question_sha256_8": "382bf261"
+    },
+    {
+      "id": "2022|1.ª Fase|Portuguese|I|6",
+      "subject": "Portuguese",
+      "source_index": 256,
+      "question_sha256_8": "be79e52c"
+    },
+    {
+      "id": "2013|2.ª|Bio_Geo|III|5",
+      "subject": "Bio_Geo",
+      "source_index": 1609,
+      "question_sha256_8": "31c9a896"
+    },
+    {
+      "id": "2017|1ª Fase|Geography|I|6",
+      "subject": "Geography",
+      "source_index": 992,
+      "question_sha256_8": "41915b35"
+    },
+    {
+      "id": "2019|1.ª Fase|History A|I|1",
+      "subject": "History A",
+      "source_index": 641,
+      "question_sha256_8": "371a8580"
+    },
+    {
+      "id": "2016|2.ª Fase|Mathematics A|I|3",
+      "subject": "Mathematics A",
+      "source_index": 442,
+      "question_sha256_8": "fd52bd9d"
+    },
+    {
+      "id": "2018|1ª Fase|Philosophy|I|2",
+      "subject": "Philosophy",
+      "source_index": 1314,
+      "question_sha256_8": "834b4ba0"
+    },
+    {
+      "id": "2011|1.ª Fase|Portuguese|II|1.1.",
+      "subject": "Portuguese",
+      "source_index": 36,
+      "question_sha256_8": "bf73006b"
+    },
+    {
+      "id": "2014|Época Especial|Bio_Geo|II|2",
+      "subject": "Bio_Geo",
+      "source_index": 1628,
+      "question_sha256_8": "537dfb2a"
+    },
+    {
+      "id": "2011|1.ª|Geography|II|3",
+      "subject": "Geography",
+      "source_index": 781,
+      "question_sha256_8": "0c2c97b0"
+    },
+    {
+      "id": "2016|Época Especial|History A|I|4",
+      "subject": "History A",
+      "source_index": 615,
+      "question_sha256_8": "d38849c9"
+    },
+    {
+      "id": "2012|Época Especial|Mathematics A|I|2",
+      "subject": "Mathematics A",
+      "source_index": 377,
+      "question_sha256_8": "16156142"
+    },
+    {
+      "id": "2018|Época Especial|Philosophy|I|8",
+      "subject": "Philosophy",
+      "source_index": 1342,
+      "question_sha256_8": "5d850841"
+    },
+    {
+      "id": "2017|Época Especial|Portuguese|II|4",
+      "subject": "Portuguese",
+      "source_index": 179,
+      "question_sha256_8": "5c987366"
+    },
+    {
+      "id": "2023|Época Especial|Bio_Geo|I|12",
+      "subject": "Bio_Geo",
+      "source_index": 1815,
+      "question_sha256_8": "9e9ba9fb"
+    },
+    {
+      "id": "2010|2.ª Fase|Geography|IV|4",
+      "subject": "Geography",
+      "source_index": 777,
+      "question_sha256_8": "b3f66c58"
+    },
+    {
+      "id": "2016|1.ª Fase|History A|II|1",
+      "subject": "History A",
+      "source_index": 604,
+      "question_sha256_8": "34a1fb6c"
+    },
+    {
+      "id": "2023|1ª Fase|Mathematics A|1|12.1",
+      "subject": "Mathematics A",
+      "source_index": 562,
+      "question_sha256_8": "67f3daf0"
+    },
+    {
+      "id": "2007|1.ª FASE|Philosophy|I|3",
+      "subject": "Philosophy",
+      "source_index": 1136,
+      "question_sha256_8": "cfbede45"
+    },
+    {
+      "id": "2011|Época Especial|Portuguese|II|1.7",
+      "subject": "Portuguese",
+      "source_index": 56,
+      "question_sha256_8": "1cba6469"
+    },
+    {
+      "id": "2019|1.ª Fase|Bio_Geo|IV|2",
+      "subject": "Bio_Geo",
+      "source_index": 1737,
+      "question_sha256_8": "a0cc3ec1"
+    },
+    {
+      "id": "2017|2.ª Fase|Geography|III|3",
+      "subject": "Geography",
+      "source_index": 1010,
+      "question_sha256_8": "54dbcf92"
+    },
+    {
+      "id": "2017|2.ª Fase|History A|I|4",
+      "subject": "History A",
+      "source_index": 625,
+      "question_sha256_8": "ebc3cfd1"
+    },
+    {
+      "id": "2017|1.ª Fase|Mathematics A|I|8",
+      "subject": "Mathematics A",
+      "source_index": 460,
+      "question_sha256_8": "e992e622"
+    },
+    {
+      "id": "2016|2.ª Fase|Philosophy|I|6",
+      "subject": "Philosophy",
+      "source_index": 1268,
+      "question_sha256_8": "cc3dd180"
+    },
+    {
+      "id": "2010|1.ª Fase|Portuguese|II|6",
+      "subject": "Portuguese",
+      "source_index": 31,
+      "question_sha256_8": "2442e21b"
+    },
+    {
+      "id": "2020|1.ª Fase|Bio_Geo|I|14.3",
+      "subject": "Bio_Geo",
+      "source_index": 1765,
+      "question_sha256_8": "80a7005e"
+    },
+    {
+      "id": "2013|2.ª Fase|Geography|III|2",
+      "subject": "Geography",
+      "source_index": 860,
+      "question_sha256_8": "a9a8c0d5"
+    },
+    {
+      "id": "2020|2.ª Fase|History A|I|2",
+      "subject": "History A",
+      "source_index": 660,
+      "question_sha256_8": "57e929ba"
+    },
+    {
+      "id": "2017|2.ª Fase|Mathematics A|I|3",
+      "subject": "Mathematics A",
+      "source_index": 463,
+      "question_sha256_8": "2144d8ec"
+    },
+    {
+      "id": "2021|Época Especial|Philosophy|1|3",
+      "subject": "Philosophy",
+      "source_index": 1429,
+      "question_sha256_8": "ed22d942"
+    },
+    {
+      "id": "2015|1.ª Fase|Portuguese|II|5",
+      "subject": "Portuguese",
+      "source_index": 124,
+      "question_sha256_8": "7dac15cc"
+    },
+    {
+      "id": "2014|Época Especial|Bio_Geo|IV|4",
+      "subject": "Bio_Geo",
+      "source_index": 1638,
+      "question_sha256_8": "79a04458"
+    },
+    {
+      "id": "2010|1.ª|Geography|IV|4",
+      "subject": "Geography",
+      "source_index": 765,
+      "question_sha256_8": "dfa31564"
+    },
+    {
+      "id": "2019|2.ª Fase|History A|I|2",
+      "subject": "History A",
+      "source_index": 646,
+      "question_sha256_8": "8475af5a"
+    },
+    {
+      "id": "2019|1ª|Mathematics A|2|12.1",
+      "subject": "Mathematics A",
+      "source_index": 509,
+      "question_sha256_8": "f4810798"
+    },
+    {
+      "id": "2022|2.ª Fase|Philosophy|1|10",
+      "subject": "Philosophy",
+      "source_index": 1456,
+      "question_sha256_8": "1da2bf9e"
+    },
+    {
+      "id": "2021|2.ª Fase|Portuguese|II|6",
+      "subject": "Portuguese",
+      "source_index": 244,
+      "question_sha256_8": "1742905c"
+    },
+    {
+      "id": "2012|Época Especial|Bio_Geo|GRUPO II|3",
+      "subject": "Bio_Geo",
+      "source_index": 1588,
+      "question_sha256_8": "57480d58"
+    },
+    {
+      "id": "2014|Época Especial|Geography|II|3",
+      "subject": "Geography",
+      "source_index": 905,
+      "question_sha256_8": "3d4512bb"
+    },
+    {
+      "id": "2023|Época Especial|History A|II|1",
+      "subject": "History A",
+      "source_index": 689,
+      "question_sha256_8": "b5927d15"
+    },
+    {
+      "id": "2021|Época Especial|Mathematics A|1|8",
+      "subject": "Mathematics A",
+      "source_index": 552,
+      "question_sha256_8": "0c790b17"
+    },
+    {
+      "id": "2016|2.ª Fase|Philosophy|I|2",
+      "subject": "Philosophy",
+      "source_index": 1264,
+      "question_sha256_8": "fe0e4641"
+    },
+    {
+      "id": "2015|2.ª Fase|Portuguese|II|1",
+      "subject": "Portuguese",
+      "source_index": 127,
+      "question_sha256_8": "01968460"
+    },
+    {
+      "id": "2019|1.ª Fase|Bio_Geo|IV|3",
+      "subject": "Bio_Geo",
+      "source_index": 1738,
+      "question_sha256_8": "0ee7d9a2"
+    },
+    {
+      "id": "2007|1.ª FASE|Geography|II|4",
+      "subject": "Geography",
+      "source_index": 700,
+      "question_sha256_8": "ee16441d"
+    },
+    {
+      "id": "2017|1ª Fase|History A|IV|3",
+      "subject": "History A",
+      "source_index": 621,
+      "question_sha256_8": "8137138f"
+    },
+    {
+      "id": "2015|Época Especial|Mathematics A|I|5",
+      "subject": "Mathematics A",
+      "source_index": 431,
+      "question_sha256_8": "1c7da9a6"
+    },
+    {
+      "id": "2023|2.ª Fase|Philosophy|1|10",
+      "subject": "Philosophy",
+      "source_index": 1486,
+      "question_sha256_8": "f26f2dbb"
+    },
+    {
+      "id": "2014|Época Especial|Portuguese|II|1.1.",
+      "subject": "Portuguese",
+      "source_index": 113,
+      "question_sha256_8": "8ddd1ee3"
+    },
+    {
+      "id": "2020|1.ª Fase|Bio_Geo|I|14.2",
+      "subject": "Bio_Geo",
+      "source_index": 1764,
+      "question_sha256_8": "75f9ac3b"
+    },
+    {
+      "id": "2020|1ª Fase|Geography|1|7.4",
+      "subject": "Geography",
+      "source_index": 1074,
+      "question_sha256_8": "9d78de18"
+    },
+    {
+      "id": "2022|2.ª Fase|History A|I|2",
+      "subject": "History A",
+      "source_index": 678,
+      "question_sha256_8": "e2c89690"
+    },
+    {
+      "id": "2011|Época Especial|Mathematics A|I|1",
+      "subject": "Mathematics A",
+      "source_index": 362,
+      "question_sha256_8": "2808b235"
+    },
+    {
+      "id": "2022|1ª|Philosophy|1|8",
+      "subject": "Philosophy",
+      "source_index": 1444,
+      "question_sha256_8": "2742fe5a"
+    },
+    {
+      "id": "2013|1.ª Fase|Portuguese|II|1.1",
+      "subject": "Portuguese",
+      "source_index": 78,
+      "question_sha256_8": "a75f9548"
+    },
+    {
+      "id": "2017|Época Especial|Bio_Geo|IV|2",
+      "subject": "Bio_Geo",
+      "source_index": 1713,
+      "question_sha256_8": "1cb395a4"
+    },
+    {
+      "id": "2011|1.ª|Geography|IV|4",
+      "subject": "Geography",
+      "source_index": 788,
+      "question_sha256_8": "7eccded9"
+    },
+    {
+      "id": "2014|1.ª Fase|History A|I|3",
+      "subject": "History A",
+      "source_index": 572,
+      "question_sha256_8": "f982c262"
+    },
+    {
+      "id": "2020|2.ª Fase|Mathematics A|1|5",
+      "subject": "Mathematics A",
+      "source_index": 536,
+      "question_sha256_8": "51672ad7"
+    },
+    {
+      "id": "2012|2.ª|Philosophy|I|3.1",
+      "subject": "Philosophy",
+      "source_index": 1162,
+      "question_sha256_8": "625d27b7"
+    },
+    {
+      "id": "2019|Época Especial|Portuguese|II|1",
+      "subject": "Portuguese",
+      "source_index": 208,
+      "question_sha256_8": "38d5fbd8"
+    },
+    {
+      "id": "2016|1.ª Fase|Bio_Geo|IV|6",
+      "subject": "Bio_Geo",
+      "source_index": 1680,
+      "question_sha256_8": "5f1990c8"
+    },
+    {
+      "id": "2017|2.ª Fase|Geography|III|6",
+      "subject": "Geography",
+      "source_index": 1013,
+      "question_sha256_8": "4fa4c317"
+    },
+    {
+      "id": "2021|1.ª|History A|II|1",
+      "subject": "History A",
+      "source_index": 666,
+      "question_sha256_8": "35a63b1f"
+    },
+    {
+      "id": "2006|1.ª FASE|Mathematics A|I|2",
+      "subject": "Mathematics A",
+      "source_index": 306,
+      "question_sha256_8": "674a6353"
+    },
+    {
+      "id": "2020|Época Especial|Philosophy|1|9",
+      "subject": "Philosophy",
+      "source_index": 1405,
+      "question_sha256_8": "04e09016"
+    },
+    {
+      "id": "2019|Época Especial|Portuguese|II|3",
+      "subject": "Portuguese",
+      "source_index": 210,
+      "question_sha256_8": "da545e83"
+    },
+    {
+      "id": "2017|2.ª Fase|Bio_Geo|IV|3",
+      "subject": "Bio_Geo",
+      "source_index": 1708,
+      "question_sha256_8": "c5767187"
+    },
+    {
+      "id": "2016|Época Especial|Geography|III|5",
+      "subject": "Geography",
+      "source_index": 984,
+      "question_sha256_8": "8187ff20"
+    },
+    {
+      "id": "2016|2.ª Fase|History A|I|2",
+      "subject": "History A",
+      "source_index": 606,
+      "question_sha256_8": "eed6c320"
+    },
+    {
+      "id": "2018|1ª|Mathematics A|2|12.1",
+      "subject": "Mathematics A",
+      "source_index": 481,
+      "question_sha256_8": "3624d4fc"
+    },
+    {
+      "id": "2016|1.ª Fase|Philosophy|I|9",
+      "subject": "Philosophy",
+      "source_index": 1261,
+      "question_sha256_8": "de9bfa84"
+    },
+    {
+      "id": "2022|Época Especial|Portuguese|I|6",
+      "subject": "Portuguese",
+      "source_index": 274,
+      "question_sha256_8": "d48393e8"
+    },
+    {
+      "id": "2008|2.ª Fase|Bio_Geo|I|6",
+      "subject": "Bio_Geo",
+      "source_index": 1531,
+      "question_sha256_8": "e7a72dfb"
+    },
+    {
+      "id": "2015|Época Especial|Geography|GRUPO II|2",
+      "subject": "Geography",
+      "source_index": 942,
+      "question_sha256_8": "d6816f9e"
+    },
+    {
+      "id": "2016|1.ª Fase|History A|I|1",
+      "subject": "History A",
+      "source_index": 600,
+      "question_sha256_8": "6ec0739a"
+    },
+    {
+      "id": "2018|1ª|Mathematics A|1|3.1",
+      "subject": "Mathematics A",
+      "source_index": 475,
+      "question_sha256_8": "aed5b621"
+    },
+    {
+      "id": "2017|2.ª Fase|Philosophy|I|5",
+      "subject": "Philosophy",
+      "source_index": 1297,
+      "question_sha256_8": "048350f3"
+    },
+    {
+      "id": "2012|1.ª Fase|Portuguese|II|1.5",
+      "subject": "Portuguese",
+      "source_index": 61,
+      "question_sha256_8": "f7920c21"
+    },
+    {
+      "id": "2008|1.ª Fase|Bio_Geo|I|5",
+      "subject": "Bio_Geo",
+      "source_index": 1518,
+      "question_sha256_8": "57cd9920"
+    },
+    {
+      "id": "2018|1.ª Fase|Geography|1|12.2",
+      "subject": "Geography",
+      "source_index": 1037,
+      "question_sha256_8": "e17e1a95"
+    },
+    {
+      "id": "2015|1.ª Fase|History A|I|4",
+      "subject": "History A",
+      "source_index": 585,
+      "question_sha256_8": "8c4fb5e1"
+    },
+    {
+      "id": "2009|2.ª Fase|Mathematics A|I|3",
+      "subject": "Mathematics A",
+      "source_index": 341,
+      "question_sha256_8": "fd2a3e2a"
+    },
+    {
+      "id": "2020|1ª Fase|Philosophy|1|9",
+      "subject": "Philosophy",
+      "source_index": 1385,
+      "question_sha256_8": "9795af18"
+    },
+    {
+      "id": "2020|2.ª Fase|Portuguese|II|5",
+      "subject": "Portuguese",
+      "source_index": 222,
+      "question_sha256_8": "eb5dc700"
+    },
+    {
+      "id": "2007|2.ª FASE|Bio_Geo|III|4",
+      "subject": "Bio_Geo",
+      "source_index": 1514,
+      "question_sha256_8": "7f051a40"
+    },
+    {
+      "id": "2013|Época Especial|Geography|I|4",
+      "subject": "Geography",
+      "source_index": 868,
+      "question_sha256_8": "7da2ca92"
+    },
+    {
+      "id": "2020|1.ª Fase|History A|I|1",
+      "subject": "History A",
+      "source_index": 654,
+      "question_sha256_8": "28ef37b5"
+    },
+    {
+      "id": "2013|2.ª Fase|Mathematics A|I|4",
+      "subject": "Mathematics A",
+      "source_index": 391,
+      "question_sha256_8": "95f63786"
+    },
+    {
+      "id": "2022|Época Especial|Philosophy|1|3",
+      "subject": "Philosophy",
+      "source_index": 1459,
+      "question_sha256_8": "540b68f2"
+    },
+    {
+      "id": "2016|Época Especial|Portuguese|II|2",
+      "subject": "Portuguese",
+      "source_index": 156,
+      "question_sha256_8": "9e49cd6a"
+    },
+    {
+      "id": "2019|Época Especial | Ensino Secundário|Bio_Geo|IV|7",
+      "subject": "Bio_Geo",
+      "source_index": 1759,
+      "question_sha256_8": "2efa2750"
+    },
+    {
+      "id": "2009|2.ª Fase|Geography|II|3",
+      "subject": "Geography",
+      "source_index": 747,
+      "question_sha256_8": "2798998c"
+    },
+    {
+      "id": "2019|2.ª Fase|History A|I|3",
+      "subject": "History A",
+      "source_index": 647,
+      "question_sha256_8": "f8a427e5"
+    },
+    {
+      "id": "2007|1.ª FASE|Mathematics A|I|6",
+      "subject": "Mathematics A",
+      "source_index": 316,
+      "question_sha256_8": "bb9ae050"
+    },
+    {
+      "id": "2015|Época Especial|Philosophy|I|5",
+      "subject": "Philosophy",
+      "source_index": 1247,
+      "question_sha256_8": "43467cb8"
+    },
+    {
+      "id": "2015|Época Especial|Portuguese|II|6",
+      "subject": "Portuguese",
+      "source_index": 139,
+      "question_sha256_8": "5d840f5c"
+    },
+    {
+      "id": "2019|2.ª Fase|Bio_Geo|IV|6",
+      "subject": "Bio_Geo",
+      "source_index": 1752,
+      "question_sha256_8": "888d5156"
+    },
+    {
+      "id": "2012|1ª Fase|Geography|I|3",
+      "subject": "Geography",
+      "source_index": 809,
+      "question_sha256_8": "da5d15f8"
+    },
+    {
+      "id": "2017|2.ª Fase|History A|I|1",
+      "subject": "History A",
+      "source_index": 622,
+      "question_sha256_8": "c669e897"
+    },
+    {
+      "id": "2018|2.ª|Mathematics A|2|11",
+      "subject": "Mathematics A",
+      "source_index": 488,
+      "question_sha256_8": "887d7334"
+    },
+    {
+      "id": "2013|1.ª Fase|Philosophy|I|5",
+      "subject": "Philosophy",
+      "source_index": 1179,
+      "question_sha256_8": "02860605"
+    },
+    {
+      "id": "2022|2.ª Fase|Portuguese|II|4",
+      "subject": "Portuguese",
+      "source_index": 269,
+      "question_sha256_8": "f316172a"
+    },
+    {
+      "id": "2011|1.ª Fase|Bio_Geo|GRUPO IV|4",
+      "subject": "Bio_Geo",
+      "source_index": 1556,
+      "question_sha256_8": "cd52c95b"
+    },
+    {
+      "id": "2009|2.ª Fase|Geography|II|5",
+      "subject": "Geography",
+      "source_index": 749,
+      "question_sha256_8": "fbc2fad1"
+    },
+    {
+      "id": "2017|1ª Fase|History A|III|1",
+      "subject": "History A",
+      "source_index": 620,
+      "question_sha256_8": "6b33bd6b"
+    },
+    {
+      "id": "2020|2.ª Fase|Mathematics A|1|10.1",
+      "subject": "Mathematics A",
+      "source_index": 539,
+      "question_sha256_8": "5e87fb87"
+    },
+    {
+      "id": "2021|1.ª Fase|Philosophy|1|2",
+      "subject": "Philosophy",
+      "source_index": 1408,
+      "question_sha256_8": "9d0036a7"
+    },
+    {
+      "id": "2012|2.ª Fase|Portuguese|II|1.4",
+      "subject": "Portuguese",
+      "source_index": 67,
+      "question_sha256_8": "c3e1c909"
+    },
+    {
+      "id": "2017|2.ª Fase|Bio_Geo|II|4",
+      "subject": "Bio_Geo",
+      "source_index": 1696,
+      "question_sha256_8": "3bab9ce2"
+    },
+    {
+      "id": "2019|1ª Fase|Geography|1|12",
+      "subject": "Geography",
+      "source_index": 1061,
+      "question_sha256_8": "a2fd545e"
+    },
+    {
+      "id": "2016|Época Especial|History A|I|3",
+      "subject": "History A",
+      "source_index": 614,
+      "question_sha256_8": "1c458678"
+    },
+    {
+      "id": "2006|2.ª FASE|Mathematics A|I|6",
+      "subject": "Mathematics A",
+      "source_index": 311,
+      "question_sha256_8": "5e77133c"
+    },
+    {
+      "id": "2019|Época Especial|Philosophy|I|8",
+      "subject": "Philosophy",
+      "source_index": 1374,
+      "question_sha256_8": "55813724"
+    },
+    {
+      "id": "2017|Época Especial|Portuguese|II|5",
+      "subject": "Portuguese",
+      "source_index": 180,
+      "question_sha256_8": "f416bb8c"
+    },
+    {
+      "id": "2016|1.ª Fase|Bio_Geo|IV|2",
+      "subject": "Bio_Geo",
+      "source_index": 1676,
+      "question_sha256_8": "a7895dd1"
+    },
+    {
+      "id": "2017|1ª Fase|Geography|II|4",
+      "subject": "Geography",
+      "source_index": 994,
+      "question_sha256_8": "3f061ffe"
+    },
+    {
+      "id": "2015|1.ª Fase|History A|I|1",
+      "subject": "History A",
+      "source_index": 582,
+      "question_sha256_8": "13d2c9bc"
+    },
+    {
+      "id": "2015|2.ª Fase|Mathematics A|I|7",
+      "subject": "Mathematics A",
+      "source_index": 426,
+      "question_sha256_8": "41266f33"
+    },
+    {
+      "id": "2020|2.ª|Philosophy|1|4",
+      "subject": "Philosophy",
+      "source_index": 1390,
+      "question_sha256_8": "6a127cb6"
+    },
+    {
+      "id": "2012|Época Especial|Portuguese|II|1.7",
+      "subject": "Portuguese",
+      "source_index": 77,
+      "question_sha256_8": "ab979e50"
+    },
+    {
+      "id": "2016|1.ª Fase|Bio_Geo|I|1",
+      "subject": "Bio_Geo",
+      "source_index": 1665,
+      "question_sha256_8": "36765ff1"
+    },
+    {
+      "id": "2021|1ª Fase|Geography|1|3.2",
+      "subject": "Geography",
+      "source_index": 1085,
+      "question_sha256_8": "43fa299a"
+    },
+    {
+      "id": "2020|1.ª Fase|History A|I|3",
+      "subject": "History A",
+      "source_index": 656,
+      "question_sha256_8": "5ac6f827"
+    },
+    {
+      "id": "2008|2.ª Fase|Mathematics A|I|3",
+      "subject": "Mathematics A",
+      "source_index": 330,
+      "question_sha256_8": "e261b6f8"
+    },
+    {
+      "id": "2018|2.ª Fase|Philosophy|Percurso B|10",
+      "subject": "Philosophy",
+      "source_index": 1334,
+      "question_sha256_8": "c528e266"
+    },
+    {
+      "id": "2012|1.ª Fase|Portuguese|II|1.6",
+      "subject": "Portuguese",
+      "source_index": 62,
+      "question_sha256_8": "8f9f7265"
+    },
+    {
+      "id": "2020|Época Especial|Bio_Geo|I|6.1",
+      "subject": "Bio_Geo",
+      "source_index": 1774,
+      "question_sha256_8": "c3693e44"
+    },
+    {
+      "id": "2009|1.ª Fase|Geography|III|4",
+      "subject": "Geography",
+      "source_index": 740,
+      "question_sha256_8": "2afc4e3d"
+    },
+    {
+      "id": "2020|2.ª Fase|History A|III|5",
+      "subject": "History A",
+      "source_index": 662,
+      "question_sha256_8": "8f8dfb88"
+    },
+    {
+      "id": "2007|1.ª FASE|Mathematics A|I|7",
+      "subject": "Mathematics A",
+      "source_index": 317,
+      "question_sha256_8": "8e9f2c44"
+    },
+    {
+      "id": "2013|2.ª Fase|Philosophy|I|2",
+      "subject": "Philosophy",
+      "source_index": 1185,
+      "question_sha256_8": "0f558602"
+    },
+    {
+      "id": "2020|1.ª Fase|Portuguese|II|1",
+      "subject": "Portuguese",
+      "source_index": 213,
+      "question_sha256_8": "27ca8271"
+    },
+    {
+      "id": "2008|1.ª Fase|Bio_Geo|I|4",
+      "subject": "Bio_Geo",
+      "source_index": 1517,
+      "question_sha256_8": "2b2398d6"
+    },
+    {
+      "id": "2016|2.ª Fase|Geography|III|6",
+      "subject": "Geography",
+      "source_index": 974,
+      "question_sha256_8": "bc853ea3"
+    },
+    {
+      "id": "2018|1.ª Fase|History A|I|3",
+      "subject": "History A",
+      "source_index": 635,
+      "question_sha256_8": "602437d4"
+    },
+    {
+      "id": "2018|2.ª|Mathematics A|2|9.1",
+      "subject": "Mathematics A",
+      "source_index": 486,
+      "question_sha256_8": "02393d76"
+    },
+    {
+      "id": "2014|Época Especial|Philosophy|I|6",
+      "subject": "Philosophy",
+      "source_index": 1218,
+      "question_sha256_8": "df6ef143"
+    },
+    {
+      "id": "2017|Época Especial|Portuguese|II|2",
+      "subject": "Portuguese",
+      "source_index": 177,
+      "question_sha256_8": "346d5c7c"
+    },
+    {
+      "id": "2012|Época Especial|Bio_Geo|GRUPO II|5",
+      "subject": "Bio_Geo",
+      "source_index": 1590,
+      "question_sha256_8": "ff71e826"
+    },
+    {
+      "id": "2015|Época Especial|Geography|GRUPO IV|6",
+      "subject": "Geography",
+      "source_index": 953,
+      "question_sha256_8": "91587abf"
+    },
+    {
+      "id": "2015|Época Especial|History A|I|2",
+      "subject": "History A",
+      "source_index": 594,
+      "question_sha256_8": "b79e8de2"
+    },
+    {
+      "id": "2016|2.ª Fase|Mathematics A|I|6",
+      "subject": "Mathematics A",
+      "source_index": 444,
+      "question_sha256_8": "90dc26c7"
+    },
+    {
+      "id": "2022|2.ª Fase|Philosophy|1|2",
+      "subject": "Philosophy",
+      "source_index": 1448,
+      "question_sha256_8": "87ad5b89"
+    },
+    {
+      "id": "2014|1.ª Fase|Portuguese|II|1.7.",
+      "subject": "Portuguese",
+      "source_index": 105,
+      "question_sha256_8": "b2fb1ca3"
+    },
+    {
+      "id": "2017|2.ª Fase|Bio_Geo|II|3",
+      "subject": "Bio_Geo",
+      "source_index": 1695,
+      "question_sha256_8": "ac392d43"
+    },
+    {
+      "id": "2019|2.ª Fase|Geography|1|10",
+      "subject": "Geography",
+      "source_index": 1067,
+      "question_sha256_8": "6abc19fc"
+    },
+    {
+      "id": "2021|2.ª Fase|History A|I|1",
+      "subject": "History A",
+      "source_index": 667,
+      "question_sha256_8": "5b605a18"
+    },
+    {
+      "id": "2015|1.ª Fase|Mathematics A|I|6",
+      "subject": "Mathematics A",
+      "source_index": 419,
+      "question_sha256_8": "69f4722f"
+    },
+    {
+      "id": "2019|1.ª|Philosophy|I|9B",
+      "subject": "Philosophy",
+      "source_index": 1355,
+      "question_sha256_8": "b1c7ff05"
+    },
+    {
+      "id": "2018|1.ª Fase|Portuguese|II|5",
+      "subject": "Portuguese",
+      "source_index": 187,
+      "question_sha256_8": "0555ce9b"
+    },
+    {
+      "id": "2016|1.ª Fase|Bio_Geo|IV|1",
+      "subject": "Bio_Geo",
+      "source_index": 1675,
+      "question_sha256_8": "99f42103"
+    },
+    {
+      "id": "2014|Época Especial|Geography|III|5",
+      "subject": "Geography",
+      "source_index": 909,
+      "question_sha256_8": "6d5ecfe4"
+    },
+    {
+      "id": "2019|1.ª Fase|History A|II|2",
+      "subject": "History A",
+      "source_index": 643,
+      "question_sha256_8": "2171ff1b"
+    },
+    {
+      "id": "2016|1.ª Fase|Mathematics A|I|3",
+      "subject": "Mathematics A",
+      "source_index": 436,
+      "question_sha256_8": "f615b2bc"
+    },
+    {
+      "id": "2017|2.ª Fase|Philosophy|I|9",
+      "subject": "Philosophy",
+      "source_index": 1301,
+      "question_sha256_8": "435421c8"
+    },
+    {
+      "id": "2016|Época Especial|Portuguese|II|3",
+      "subject": "Portuguese",
+      "source_index": 157,
+      "question_sha256_8": "26213bd4"
+    },
+    {
+      "id": "2011|2.ª Fase|Bio_Geo|GRUPO II|5",
+      "subject": "Bio_Geo",
+      "source_index": 1563,
+      "question_sha256_8": "a0270b8b"
+    },
+    {
+      "id": "2007|2.ª|Geography|IV|4",
+      "subject": "Geography",
+      "source_index": 721,
+      "question_sha256_8": "78045096"
+    },
+    {
+      "id": "2017|2.ª Fase|History A|I|3",
+      "subject": "History A",
+      "source_index": 624,
+      "question_sha256_8": "e407681e"
+    },
+    {
+      "id": "2018|2.ª|Mathematics A|2|14.3",
+      "subject": "Mathematics A",
+      "source_index": 491,
+      "question_sha256_8": "52040f25"
+    },
+    {
+      "id": "2019|1.ª|Philosophy|I|1",
+      "subject": "Philosophy",
+      "source_index": 1345,
+      "question_sha256_8": "90908c7d"
+    },
+    {
+      "id": "2011|Época Especial|Portuguese|II|1.1",
+      "subject": "Portuguese",
+      "source_index": 50,
+      "question_sha256_8": "3b4ac1c1"
+    },
+    {
+      "id": "2011|Época Especial|Bio_Geo|III|4",
+      "subject": "Bio_Geo",
+      "source_index": 1574,
+      "question_sha256_8": "3444d639"
+    },
+    {
+      "id": "2013|1ª Fase|Geography|II|3",
+      "subject": "Geography",
+      "source_index": 848,
+      "question_sha256_8": "18ea920e"
+    },
+    {
+      "id": "2019|2.ª Fase|History A|II|2",
+      "subject": "History A",
+      "source_index": 648,
+      "question_sha256_8": "bad04ed0"
+    },
+    {
+      "id": "2007|2.ª FASE|Mathematics A|I|2",
+      "subject": "Mathematics A",
+      "source_index": 319,
+      "question_sha256_8": "7f8f8df0"
+    },
+    {
+      "id": "2012|1.ª Fase|Philosophy|I|2.1",
+      "subject": "Philosophy",
+      "source_index": 1154,
+      "question_sha256_8": "26438e52"
+    },
+    {
+      "id": "2008|2.ª Fase|Portuguese|II|3",
+      "subject": "Portuguese",
+      "source_index": 8,
+      "question_sha256_8": "31d323b7"
+    },
+    {
+      "id": "2018|1ª|Bio_Geo|IV|2",
+      "subject": "Bio_Geo",
+      "source_index": 1719,
+      "question_sha256_8": "90ee8b47"
+    },
+    {
+      "id": "2023|2.ª Fase|Geography|1|8.3",
+      "subject": "Geography",
+      "source_index": 1112,
+      "question_sha256_8": "dea8202f"
+    },
+    {
+      "id": "2023|Época Especial|History A|I|3",
+      "subject": "History A",
+      "source_index": 688,
+      "question_sha256_8": "1b7f9d36"
+    },
+    {
+      "id": "2014|1.ª Fase|Mathematics A|I|2",
+      "subject": "Mathematics A",
+      "source_index": 401,
+      "question_sha256_8": "c1e96d0a"
+    },
+    {
+      "id": "2021|2ª|Philosophy|1|3",
+      "subject": "Philosophy",
+      "source_index": 1419,
+      "question_sha256_8": "7331b5fd"
+    },
+    {
+      "id": "2012|2.ª Fase|Portuguese|II|1.3",
+      "subject": "Portuguese",
+      "source_index": 66,
+      "question_sha256_8": "990e0e63"
+    },
+    {
+      "id": "2020|Época Especial|Bio_Geo|I|16",
+      "subject": "Bio_Geo",
+      "source_index": 1782,
+      "question_sha256_8": "63511a67"
+    },
+    {
+      "id": "2007|1.ª FASE|Geography|IV|3",
+      "subject": "Geography",
+      "source_index": 707,
+      "question_sha256_8": "ecd979b1"
+    },
+    {
+      "id": "2017|Época Especial|History A|III|1",
+      "subject": "History A",
+      "source_index": 631,
+      "question_sha256_8": "fb6a628c"
+    },
+    {
+      "id": "2014|1.ª Fase|Mathematics A|I|1",
+      "subject": "Mathematics A",
+      "source_index": 400,
+      "question_sha256_8": "0f6ab7cc"
+    },
+    {
+      "id": "2016|Época Especial|Philosophy|I|3",
+      "subject": "Philosophy",
+      "source_index": 1275,
+      "question_sha256_8": "d3fdcfa9"
+    },
+    {
+      "id": "2022|1.ª Fase|Portuguese|II|1",
+      "subject": "Portuguese",
+      "source_index": 257,
+      "question_sha256_8": "b403464e"
+    },
+    {
+      "id": "2013|2.ª|Bio_Geo|I|2",
+      "subject": "Bio_Geo",
+      "source_index": 1601,
+      "question_sha256_8": "152dc8d3"
+    },
+    {
+      "id": "2017|1ª Fase|Geography|IV|4",
+      "subject": "Geography",
+      "source_index": 1001,
+      "question_sha256_8": "3afe3031"
+    },
+    {
+      "id": "2020|1.ª Fase|History A|III|3",
+      "subject": "History A",
+      "source_index": 657,
+      "question_sha256_8": "bc7d17c5"
+    },
+    {
+      "id": "2017|1.ª Fase|Mathematics A|I|7",
+      "subject": "Mathematics A",
+      "source_index": 459,
+      "question_sha256_8": "e7da5be9"
+    },
+    {
+      "id": "2017|Época Especial|Philosophy|I|4",
+      "subject": "Philosophy",
+      "source_index": 1306,
+      "question_sha256_8": "5a769bb5"
+    },
+    {
+      "id": "2011|Época Especial|Portuguese|II|1.5",
+      "subject": "Portuguese",
+      "source_index": 54,
+      "question_sha256_8": "f6764f1a"
+    },
+    {
+      "id": "2008|2.ª Fase|Bio_Geo|II|6.2",
+      "subject": "Bio_Geo",
+      "source_index": 1536,
+      "question_sha256_8": "8d63b8d1"
+    },
+    {
+      "id": "2007|2.ª|Geography|II|4",
+      "subject": "Geography",
+      "source_index": 711,
+      "question_sha256_8": "b5bbe8db"
+    },
+    {
+      "id": "2019|Época Especial|History A|II|1",
+      "subject": "History A",
+      "source_index": 652,
+      "question_sha256_8": "c8570616"
+    },
+    {
+      "id": "2019|2.ª Fase|Mathematics A|2|13.2",
+      "subject": "Mathematics A",
+      "source_index": 519,
+      "question_sha256_8": "63c75f85"
+    },
+    {
+      "id": "2017|Época Especial|Philosophy|I|2",
+      "subject": "Philosophy",
+      "source_index": 1304,
+      "question_sha256_8": "6219ddb7"
+    },
+    {
+      "id": "2011|Época Especial|Portuguese|II|1.2",
+      "subject": "Portuguese",
+      "source_index": 51,
+      "question_sha256_8": "d5a3990d"
+    },
+    {
+      "id": "2007|1.ª FASE|Bio_Geo|II|5",
+      "subject": "Bio_Geo",
+      "source_index": 1500,
+      "question_sha256_8": "6b35bbae"
+    },
+    {
+      "id": "2013|2.ª Fase|Geography|IV|3",
+      "subject": "Geography",
+      "source_index": 864,
+      "question_sha256_8": "efd5cfb7"
+    },
+    {
+      "id": "2023|2.ª Fase|History A|I|2",
+      "subject": "History A",
+      "source_index": 686,
+      "question_sha256_8": "7a0645fe"
+    },
+    {
+      "id": "2015|1.ª Fase|Mathematics A|I|3",
+      "subject": "Mathematics A",
+      "source_index": 417,
+      "question_sha256_8": "fe86c2e7"
+    },
+    {
+      "id": "2021|Época Especial|Philosophy|1|7",
+      "subject": "Philosophy",
+      "source_index": 1433,
+      "question_sha256_8": "8ed6d474"
+    },
+    {
+      "id": "2014|Época Especial|Portuguese|II|1.6.",
+      "subject": "Portuguese",
+      "source_index": 118,
+      "question_sha256_8": "8f82a9b9"
+    }
+  ]
+}

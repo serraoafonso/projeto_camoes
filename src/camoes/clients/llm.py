@@ -26,6 +26,7 @@ class ModelConfig:
     system_prompt: str | None = None
     temperature: float = 0.0
     max_tokens: int = 1024
+    seed: int | None = None
     timeout: float = 180.0
     extra_body: dict[str, Any] = field(default_factory=dict)
     supports_tools: bool = True
@@ -109,6 +110,8 @@ class LLMClient:
             "temperature": self.config.temperature if temperature is None else temperature,
             "max_tokens": self.config.max_tokens if max_tokens is None else max_tokens,
         }
+        if self.config.seed is not None:
+            payload["seed"] = int(self.config.seed)
         if self.config.extra_body:
             payload["extra_body"] = self.config.extra_body
         if tools and self.config.supports_tools:

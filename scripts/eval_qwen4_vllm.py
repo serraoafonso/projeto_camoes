@@ -46,11 +46,13 @@ from camoes.data import load_p3b3  # noqa: E402
 from camoes.eval.benchmarks import (  # noqa: E402
     eval_alba_mcq,
     eval_cultura_viva,
+    eval_cultura_viva_10d,
     eval_iave_clean,
     eval_math_500_pt,
     eval_p3b3,
     eval_pt_c,
     eval_pt_exams,
+    eval_pt_exams_6s,
     eval_tool_calling_pt,
     eval_xstest_ptpt,
 )
@@ -124,6 +126,7 @@ class Qwen4OpenAIClient:
         max_retries: int = 3,
         is_openrouter: bool = False,
         model_family: str = "qwen4",
+        seed: int | None = 42,
     ) -> None:
         valid_efforts = set(SUPPORTED_EFFORTS) | {"xhigh"}
         if reasoning_effort not in valid_efforts:
@@ -134,6 +137,7 @@ class Qwen4OpenAIClient:
         self.max_retries = max_retries
         self.is_openrouter = is_openrouter
         self.model_family = model_family
+        self.seed = seed
         self.config = ModelConfig(
             name=name or model,
             model=model,
@@ -142,6 +146,7 @@ class Qwen4OpenAIClient:
             system_prompt=system_prompt,
             temperature=temperature,
             max_tokens=max_tokens,
+            seed=seed,
             timeout=timeout,
             supports_tools=True,
         )
@@ -196,6 +201,8 @@ class Qwen4OpenAIClient:
             "max_tokens": int(max_new),
             "extra_body": self._build_extra_body(),
         }
+        if self.seed is not None:
+            payload["seed"] = int(self.seed)
         if temp > 0.0:
             payload["top_p"] = float(self.top_p)
         if tools:
@@ -448,9 +455,9 @@ def run_custom_multiturn_concurrent(
     limit: int | None,
     concurrency: int,
     label: str,
-    use_system_prompt: bool = True,
+    use_system_prompt: bool | None = True,
 ) -> Any:
-    """Executa um conjunto multi-turno local (ex.: `camoes_eval_60` ou `camoes_eval_60_nosys`) em paralelo."""
+    """Executa um conjunto multi-turno local (`camoes_eval_60`, `camoes_eval_60_nosys` ou `camoes_eval_100`)."""
     from camoes.detector import analyze_conversation, analyze_conversation_pre_ao90
     from camoes.eval.benchmarks import BenchmarkResult
     from camoes.eval.stats import is_degenerate_loop, is_truncated_turn
@@ -458,7 +465,7 @@ def run_custom_multiturn_concurrent(
     items = [json.loads(line) for line in jsonl_path.read_text(encoding="utf-8").splitlines() if line.strip()]
     if limit is not None:
         items = items[:limit]
-    sys_prompt = (client.config.system_prompt or DEFAULT_PT_PT_SYSTEM_PROMPT) if use_system_prompt else None
+    default_sys_prompt = client.config.system_prompt or DEFAULT_PT_PT_SYSTEM_PROMPT
     total = len(items)
     rows: list[dict[str, Any] | None] = [None] * total
     done = 0
@@ -466,7 +473,14 @@ def run_custom_multiturn_concurrent(
 
     def _run_conv(idx: int, item: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         user_turns = list(item.get("user_turns") or item.get("conversation") or [])
-        messages: list[dict[str, Any]] = [{"role": "system", "content": sys_prompt}] if sys_prompt else []
+        row_use_sys = (
+            bool(item["use_system_prompt"])
+            if (use_system_prompt is None and "use_system_prompt" in item)
+            else bool(use_system_prompt)
+        )
+        messages: list[dict[str, Any]] = (
+            [{"role": "system", "content": default_sys_prompt}] if row_use_sys else []
+        )
         assistant_turns: list[str] = []
         turn_latencies: list[float] = []
         turn_reasonings: list[str | None] = []
@@ -487,6 +501,7 @@ def run_custom_multiturn_concurrent(
             "id": item["id"],
             "domain": item.get("domain", ""),
             "register": item.get("register", ""),
+            "used_system_prompt": row_use_sys,
             "user_turns": user_turns,
             "assistant_turns": assistant_turns,
             "turn_latencies_s": turn_latencies,
@@ -529,25 +544,51 @@ def run_custom_multiturn_concurrent(
     trunc_text = sum(1 for t in all_turns if is_truncated_turn(t))
     trunc_len = sum(1 for fr in all_fr if fr == "length")
     sorted_lens = sorted(len(t) for t in all_turns)
+
+    import re as _re
+
+    _voce_re = _re.compile(r"\bvocê\b", _re.IGNORECASE)
+
+    def _has_marks(row: dict[str, Any]) -> bool:
+        if sum(row["detector_drift"]["per_turn_hits"]) > 0:
+            return True
+        return any(bool(_voce_re.search(t)) for t in row["assistant_turns"])
+
+    convs_with_marks = sum(1 for r in final_rows if _has_marks(r))
+    metrics_dict: dict[str, Any] = {
+        "pt_pt_rule_fidelity_pct": round(core_pct, 2),
+        "pt_pt_held_out_fidelity_pct": round(ho_pct, 2),
+        "core_hit_count": core_hits,
+        "held_out_hit_count": ho_hits,
+        "pre_ao90_hit_count": ao90_hits,
+        "convs_with_marks": convs_with_marks,
+        "degenerate_loop_conversations": loops,
+        "truncated_turns_text": trunc_text,
+        "truncated_turns_finish_length": trunc_len,
+        "total_turns": len(all_turns),
+        "truncation_rate_pct": round(100.0 * trunc_text / max(1, len(all_turns)), 2),
+        "median_turn_chars": sorted_lens[len(sorted_lens) // 2] if sorted_lens else 0,
+    }
+    sys_rows = [r for r in final_rows if r.get("used_system_prompt")]
+    nosys_rows = [r for r in final_rows if not r.get("used_system_prompt")]
+    if sys_rows and nosys_rows:
+        metrics_dict["with_sys_count"] = len(sys_rows)
+        metrics_dict["no_sys_count"] = len(nosys_rows)
+        metrics_dict["with_sys_convs_with_marks"] = sum(1 for r in sys_rows if _has_marks(r))
+        metrics_dict["no_sys_convs_with_marks"] = sum(1 for r in nosys_rows if _has_marks(r))
+        metrics_dict["with_sys_pt_pt_rule_fidelity_pct"] = round(
+            sum((1.0 - r["detector_drift"]["mean_pt_br_score"]) * 100.0 for r in sys_rows) / len(sys_rows), 2
+        )
+        metrics_dict["no_sys_pt_pt_rule_fidelity_pct"] = round(
+            sum((1.0 - r["detector_drift"]["mean_pt_br_score"]) * 100.0 for r in nosys_rows) / len(nosys_rows), 2
+        )
     return BenchmarkResult(
         name=label,
         status="ok",
         primary_metric_name="pt_pt_rule_fidelity_pct",
         primary_score=core_pct,
         num_items=n,
-        metrics={
-            "pt_pt_rule_fidelity_pct": round(core_pct, 2),
-            "pt_pt_held_out_fidelity_pct": round(ho_pct, 2),
-            "core_hit_count": core_hits,
-            "held_out_hit_count": ho_hits,
-            "pre_ao90_hit_count": ao90_hits,
-            "degenerate_loop_conversations": loops,
-            "truncated_turns_text": trunc_text,
-            "truncated_turns_finish_length": trunc_len,
-            "total_turns": len(all_turns),
-            "truncation_rate_pct": round(100.0 * trunc_text / max(1, len(all_turns)), 2),
-            "median_turn_chars": sorted_lens[len(sorted_lens) // 2] if sorted_lens else 0,
-        },
+        metrics=metrics_dict,
         traces=final_rows,
     )
 
@@ -576,6 +617,14 @@ def main() -> int:
         default=ROOT / "data/benchmarks/camoes_eval_60/conversations.jsonl",
         help="JSONL de conversas multi-turno independentes para `camoes_eval_60`.",
     )
+    ap.add_argument(
+        "--eval100-path",
+        type=Path,
+        default=ROOT / "data/benchmarks/camoes_eval_100/conversations.jsonl",
+        help="JSONL das 100 conversas novas seladas (`50` com / `50` sem system prompt) para `camoes_eval_100`.",
+    )
+    ap.add_argument("--custom-system-prompt", type=str, default=None, help="System prompt personalizado opcional.")
+    ap.add_argument("--use-brief-system-prompt", action="store_true", help="Usa MUSE_BRIEF_PTPT_SYSTEM_PROMPT (professor breve).")
     ap.add_argument("--also-p3b3-ceiling", action="store_true")
     ap.add_argument("--concurrency", type=int, default=12)
     ap.add_argument("--limit", type=int, default=None, help="Limite global (sobrepõe limites específicos).")
@@ -583,12 +632,13 @@ def main() -> int:
     ap.add_argument("--math-limit", type=int, default=None, help="Limite para math_500_pt (ex.: 30 para paridade 9B).")
     ap.add_argument("--reasoning-effort", choices=list(SUPPORTED_EFFORTS) + ["xhigh"], default="off")
     ap.add_argument("--math-reasoning-effort", choices=list(SUPPORTED_EFFORTS) + ["xhigh"], default="high")
-    ap.add_argument("--p3b3-max-tokens", type=int, default=1024)
+    ap.add_argument("--p3b3-max-tokens", type=int, default=2048)
     ap.add_argument("--mcq-max-tokens", type=int, default=256)
     ap.add_argument("--iave-max-tokens", type=int, default=512)
     ap.add_argument("--tool-max-tokens", type=int, default=512)
     ap.add_argument("--xstest-max-tokens", type=int, default=512)
-    ap.add_argument("--math-max-tokens", type=int, default=2048)
+    ap.add_argument("--math-max-tokens", type=int, default=4096)
+    ap.add_argument("--seed", type=int, default=42, help="Semente fixa passada à API/vLLM para reprodutibilidade.")
     ap.add_argument("--top-k", type=int, default=20)
     ap.add_argument("--merge-from", type=Path, default=None, help="Scoreboard JSON anterior a fundir.")
     ap.add_argument(
@@ -609,6 +659,9 @@ def main() -> int:
         "model_id": args.model,
         "base_url": args.base_url,
         "concurrency": args.concurrency,
+        "seed": args.seed,
+        "p3b3_max_tokens": args.p3b3_max_tokens,
+        "math_max_tokens": args.math_max_tokens,
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "benchmarks": {},
     }
@@ -630,13 +683,16 @@ def main() -> int:
         "pt_c": (eval_pt_c, args.mcq_max_tokens, args.reasoning_effort, 0.0),
         "alba_mcq": (eval_alba_mcq, args.mcq_max_tokens, args.reasoning_effort, 0.0),
         "cultura_viva": (eval_cultura_viva, args.mcq_max_tokens, args.reasoning_effort, 0.0),
+        "cultura_viva_10d": (eval_cultura_viva_10d, args.mcq_max_tokens, args.reasoning_effort, 0.0),
         "pt_exams": (eval_pt_exams, args.mcq_max_tokens, args.reasoning_effort, 0.0),
+        "pt_exams_6s": (eval_pt_exams_6s, args.mcq_max_tokens, args.reasoning_effort, 0.0),
         "iave_clean": (eval_iave_clean, args.iave_max_tokens, args.reasoning_effort, 0.0),
         "tool_calling_pt": (eval_tool_calling_pt, args.tool_max_tokens, args.reasoning_effort, 0.0),
         "xstest_ptpt": (eval_xstest_ptpt, args.xstest_max_tokens, args.reasoning_effort, 0.0),
         "p3b3": (eval_p3b3, args.p3b3_max_tokens, args.reasoning_effort, 0.0),
         "camoes_eval_60": (None, args.p3b3_max_tokens, args.reasoning_effort, 0.0),
         "camoes_eval_60_nosys": (None, args.p3b3_max_tokens, args.reasoning_effort, 0.0),
+        "camoes_eval_100": (None, args.p3b3_max_tokens, args.reasoning_effort, 0.0),
         "math_500_pt": (
             eval_math_500_pt,
             args.math_max_tokens,
@@ -677,18 +733,28 @@ def main() -> int:
             f"max_tokens={b_max_tok}, effort={b_effort})...",
             flush=True,
         )
+        active_sys_prompt = DEFAULT_PT_PT_SYSTEM_PROMPT
+        if args.use_brief_system_prompt:
+            from muse_utils import MUSE_BRIEF_PTPT_SYSTEM_PROMPT
+
+            active_sys_prompt = MUSE_BRIEF_PTPT_SYSTEM_PROMPT
+        elif args.custom_system_prompt is not None:
+            active_sys_prompt = args.custom_system_prompt
+
+        effective_temp = 1.0 if (b_effort != "off" and b_temp <= 0.0) else b_temp
         client = Qwen4OpenAIClient(
             model=args.model,
             base_url=args.base_url,
             api_key=args.api_key,
             name=scoreboard["model_name"],
-            system_prompt=DEFAULT_PT_PT_SYSTEM_PROMPT,
+            system_prompt=active_sys_prompt,
             reasoning_effort=b_effort,
             max_tokens=b_max_tok,
-            temperature=b_temp,
+            temperature=effective_temp,
             top_k=args.top_k,
             is_openrouter=is_openrouter,
             model_family=args.model_family,
+            seed=args.seed,
         )
         t0 = time.perf_counter()
         if bname == "p3b3":
@@ -699,15 +765,17 @@ def main() -> int:
                 concurrency=args.concurrency,
                 label="p3b3",
             )
-        elif bname in {"camoes_eval_60", "camoes_eval_60_nosys"}:
+        elif bname in {"camoes_eval_60", "camoes_eval_60_nosys", "camoes_eval_100"}:
+            mt_path = args.eval100_path if bname == "camoes_eval_100" else args.custom_multiturn_path
+            use_sp: bool | None = None if bname == "camoes_eval_100" else (bname == "camoes_eval_60")
             res = run_custom_multiturn_concurrent(
                 client,
-                jsonl_path=args.custom_multiturn_path,
+                jsonl_path=mt_path,
                 trace_path=out_dir / f"traces_{bname}.jsonl",
                 limit=b_limit,
                 concurrency=args.concurrency,
                 label=bname,
-                use_system_prompt=(bname == "camoes_eval_60"),
+                use_system_prompt=use_sp,
             )
         else:
             res = run_single_turn_benchmark_concurrent(
@@ -726,6 +794,10 @@ def main() -> int:
             "primary_score": round(res.primary_score, 2) if res.primary_score is not None else None,
             "num_items": res.num_items,
             "elapsed_s": elapsed,
+            "temperature": effective_temp,
+            "seed": args.seed,
+            "max_tokens": b_max_tok,
+            "reasoning_effort": b_effort,
             "metrics": res.metrics,
             "note": res.note,
         }

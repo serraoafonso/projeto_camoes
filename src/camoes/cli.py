@@ -93,8 +93,10 @@ def benchmarks() -> None:
     rows = [
         ("pt_c", "amalia-llm/pt_text_completion (HF)", "Fidelidade pt-PT vs pt-BR (completação)"),
         ("alba_mcq", "amalia-llm/alba_mcq (HF)", "Competência linguística pt-PT (8 categorias)"),
-        ("cultura_viva", "amalia-llm/cultura-viva-pt-mcq (HF)", "Cultura e património português"),
-        ("pt_exams", "amalia-llm/pt_exams (HF)", "Exames nacionais 2006–2023"),
+        ("cultura_viva", "amalia-llm/cultura-viva-pt-mcq (HF)", "Cultura portuguesa (primeiros 240 = só audiovisual)"),
+        ("cultura_viva_10d", "data/benchmarks/stratified_mcq/", "Cultura portuguesa estratificada (50 × 10 domínios = 500)"),
+        ("pt_exams", "amalia-llm/pt_exams (HF)", "Exames nacionais 2006–2023 (primeiros 240 = só Português)"),
+        ("pt_exams_6s", "data/benchmarks/stratified_mcq/", "Exames nacionais estratificados (50 × 6 disciplinas = 300)"),
         ("iave_clean", "data/benchmarks/iave_2024_2026/", "Exames IAVE 2024–2026 (limpos, sem fuga)"),
         ("p3b3", "amalia-llm/P3B3 (HF)", "Drift pt-BR multi-turno (detetor + juiz opcional)"),
         ("math_500_pt", "amalia-llm/math-500-ptpt (HF)", 'Teste "10x": matemática e raciocínio em pt-PT'),

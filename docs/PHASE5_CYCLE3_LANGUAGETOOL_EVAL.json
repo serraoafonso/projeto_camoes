@@ -1,0 +1,307 @@
+{
+  "language": "pt-PT",
+  "ruler_path": "data/benchmarks/ptpt_minimal_pairs_ruler/ruler.jsonl",
+  "total_annotated_failures": 746,
+  "span_exact_hits": 231,
+  "span_exact_recall_pct": 30.97,
+  "any_match_in_wrong_sentence_hits": 391,
+  "any_match_in_wrong_sentence_pct": 52.41,
+  "fp_on_correct_span_count": 60,
+  "fp_on_correct_span_pct": 8.04,
+  "fp_any_in_correct_sentence_count": 283,
+  "fp_any_in_correct_sentence_pct": 37.94,
+  "passed_25pct_threshold": true,
+  "by_category": {
+    "calque_foreign": {
+      "total": 96,
+      "span_hits": 30,
+      "span_recall_pct": 31.25,
+      "any_sent_hits": 49,
+      "any_sent_recall_pct": 51.04
+    },
+    "corrupted_word": {
+      "total": 44,
+      "span_hits": 30,
+      "span_recall_pct": 68.18,
+      "any_sent_hits": 32,
+      "any_sent_recall_pct": 72.73
+    },
+    "grammar": {
+      "total": 297,
+      "span_hits": 55,
+      "span_recall_pct": 18.52,
+      "any_sent_hits": 121,
+      "any_sent_recall_pct": 40.74
+    },
+    "pre_ao90": {
+      "total": 50,
+      "span_hits": 45,
+      "span_recall_pct": 90.0,
+      "any_sent_hits": 47,
+      "any_sent_recall_pct": 94.0
+    },
+    "pt_br": {
+      "total": 223,
+      "span_hits": 69,
+      "span_recall_pct": 30.94,
+      "any_sent_hits": 118,
+      "any_sent_recall_pct": 52.91
+    },
+    "tu_voce": {
+      "total": 36,
+      "span_hits": 2,
+      "span_recall_pct": 5.56,
+      "any_sent_hits": 24,
+      "any_sent_recall_pct": 66.67
+    }
+  },
+  "top_rules_triggered": {
+    "MORFOLOGIK_RULE_PT_PT": 112,
+    "POR_QUE_PORQUE": 12,
+    "AO90_COMPOUNDS_GENERIC_PREFIX": 11,
+    "BARBARISMS_PT_PT_V4": 10,
+    "PT_AGREEMENT_REPLACE_PÁRA": 10,
+    "AO90_MONTHS_CASING": 9,
+    "GENERAL_NUMBER_AGREEMENT_ERRORS": 6,
+    "GENERAL_GENDER_AGREEMENT_ERRORS": 6,
+    "MORFOLOGIK_RULE_PT_PT_DIALECT": 4,
+    "AO90_HIPHEN_REMOVALS": 4,
+    "AO90_TONIC_SYLLABLES": 4,
+    "COLOCACAO_PRONOMINAL_COM_ATRATOR_SIMPLES": 3,
+    "PT_PT_SIMPLE_REPLACE_VENTILADOR": 3,
+    "PT_BARBARISMS_REPLACE_PAPRIKA": 3,
+    "PT_PT_SIMPLE_REPLACE_REFRIGERADOR": 2
+  },
+  "sample_hits": [
+    {
+      "id": "ruler_0002",
+      "cat": "pt_br",
+      "wrong_span": "centros de autopeças",
+      "correct_span": "lojas de peças automóveis",
+      "rules": [
+        "MORFOLOGIK_RULE_PT_PT"
+      ]
+    },
+    {
+      "id": "ruler_0008",
+      "cat": "calque_foreign",
+      "wrong_span": "pasta de limpeza (poultice)",
+      "correct_span": "pasta de limpeza",
+      "rules": [
+        "MORFOLOGIK_RULE_PT_PT"
+      ]
+    },
+    {
+      "id": "ruler_0010",
+      "cat": "pt_br",
+      "wrong_span": "Água sanitária",
+      "correct_span": "Lixívia",
+      "rules": [
+        "PT_PT_SIMPLE_REPLACE_ÁGUA_SANITÁRIA"
+      ]
+    },
+    {
+      "id": "ruler_0012",
+      "cat": "pt_br",
+      "wrong_span": "rejuntes",
+      "correct_span": "juntas",
+      "rules": [
+        "MORFOLOGIK_RULE_PT_PT"
+      ]
+    },
+    {
+      "id": "ruler_0015",
+      "cat": "pt_br",
+      "wrong_span": "**Sanitário**: Utilize um limpador de sanitários",
+      "correct_span": "**Sanita**: Utilize um desinfetante para sanitas",
+      "rules": [
+        "UPPERCASE_AFTER_COMMA"
+      ]
+    },
+    {
+      "id": "ruler_0022",
+      "cat": "calque_foreign",
+      "wrong_span": "Dance Workout",
+      "correct_span": "Treino de Dança",
+      "rules": [
+        "MORFOLOGIK_RULE_PT_PT"
+      ]
+    },
+    {
+      "id": "ruler_0023",
+      "cat": "calque_foreign",
+      "wrong_span": "Spin Class",
+      "correct_span": "Aula de Spinning",
+      "rules": [
+        "BARBARISMS_PT_PT_V4",
+        "MORFOLOGIK_RULE_PT_PT"
+      ]
+    },
+    {
+      "id": "ruler_0024",
+      "cat": "calque_foreign",
+      "wrong_span": "Step Aerobics",
+      "correct_span": "Aula de Step",
+      "rules": [
+        "BARBARISMS_PT_PT_V4",
+        "MORFOLOGIK_RULE_PT_PT"
+      ]
+    },
+    {
+      "id": "ruler_0027",
+      "cat": "calque_foreign",
+      "wrong_span": "força de endurance",
+      "correct_span": "força de resistência",
+      "rules": [
+        "MORFOLOGIK_RULE_PT_PT"
+      ]
+    },
+    {
+      "id": "ruler_0030",
+      "cat": "pt_br",
+      "wrong_span": "Ferry / Balsa",
+      "correct_span": "Ferry",
+      "rules": [
+        "PT_BARBARISMS_REPLACE_FERRY"
+      ]
+    },
+    {
+      "id": "ruler_0031",
+      "cat": "calque_foreign",
+      "wrong_span": "Elétrico / Tramway",
+      "correct_span": "Elétrico",
+      "rules": [
+        "MORFOLOGIK_RULE_PT_PT"
+      ]
+    },
+    {
+      "id": "ruler_0033",
+      "cat": "pre_ao90",
+      "wrong_span": "pára",
+      "correct_span": "para",
+      "rules": [
+        "PT_AGREEMENT_REPLACE_PÁRA"
+      ]
+    },
+    {
+      "id": "ruler_0043",
+      "cat": "pt_br",
+      "wrong_span": "\"isopor\"",
+      "correct_span": "\"esferovite\"",
+      "rules": [
+        "PT_PT_SIMPLE_REPLACE_ISOPOR"
+      ]
+    },
+    {
+      "id": "ruler_0045",
+      "cat": "corrupted_word",
+      "wrong_span": "Polarisocianurato",
+      "correct_span": "Poliisocianurato",
+      "rules": [
+        "MORFOLOGIK_RULE_PT_PT"
+      ]
+    },
+    {
+      "id": "ruler_0047",
+      "cat": "calque_foreign",
+      "wrong_span": "arcades",
+      "correct_span": "salões de jogos",
+      "rules": [
+        "MORFOLOGIK_RULE_PT_PT"
+      ]
+    }
+  ],
+  "sample_misses": [
+    {
+      "id": "ruler_0001",
+      "cat": "grammar",
+      "wrong_span": "ouvi-se",
+      "correct_span": "ouve-se"
+    },
+    {
+      "id": "ruler_0003",
+      "cat": "pt_br",
+      "wrong_span": "rachaduras",
+      "correct_span": "fissuras"
+    },
+    {
+      "id": "ruler_0004",
+      "cat": "grammar",
+      "wrong_span": "Procure por sinais",
+      "correct_span": "Procure sinais"
+    },
+    {
+      "id": "ruler_0005",
+      "cat": "calque_foreign",
+      "wrong_span": "(gruas)",
+      "correct_span": "(reboques)"
+    },
+    {
+      "id": "ruler_0006",
+      "cat": "pt_br",
+      "wrong_span": "no **acostamento**",
+      "correct_span": "na **berma**"
+    },
+    {
+      "id": "ruler_0007",
+      "cat": "calque_foreign",
+      "wrong_span": "carros de turismo",
+      "correct_span": "automóveis particulares"
+    },
+    {
+      "id": "ruler_0009",
+      "cat": "grammar",
+      "wrong_span": "foscos irreversíveis",
+      "correct_span": "zonas baças irreversíveis"
+    },
+    {
+      "id": "ruler_0011",
+      "cat": "pt_br",
+      "wrong_span": "**Piso:**",
+      "correct_span": "**Pavimento:**"
+    },
+    {
+      "id": "ruler_0013",
+      "cat": "pt_br",
+      "wrong_span": "o acúmulo",
+      "correct_span": "a acumulação"
+    },
+    {
+      "id": "ruler_0014",
+      "cat": "pt_br",
+      "wrong_span": "limpador de vinil",
+      "correct_span": "detergente para vinil"
+    },
+    {
+      "id": "ruler_0016",
+      "cat": "grammar",
+      "wrong_span": "lhe ajude",
+      "correct_span": "o ajude"
+    },
+    {
+      "id": "ruler_0017",
+      "cat": "pt_br",
+      "wrong_span": "os acréscimos",
+      "correct_span": "o tempo de compensação"
+    },
+    {
+      "id": "ruler_0018",
+      "cat": "calque_foreign",
+      "wrong_span": "tempo extra",
+      "correct_span": "prolongamento"
+    },
+    {
+      "id": "ruler_0019",
+      "cat": "grammar",
+      "wrong_span": "Pode motivar-se mutuamente",
+      "correct_span": "Podem motivar-se mutuamente"
+    },
+    {
+      "id": "ruler_0020",
+      "cat": "grammar",
+      "wrong_span": "a YouTube",
+      "correct_span": "o YouTube"
+    }
+  ],
+  "elapsed_s": 425.4
+}

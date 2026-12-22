@@ -48,6 +48,15 @@ MUSE_LORA_TARGET_MODULES_REGEX = (
 # Data fixa para o `chat_template.jinja` do Muse-Glimmer-1.5 (reprodutibilidade entre dias)
 MUSE_DEFAULT_TRAIN_DATE = "2026-12-21"
 
+# System prompt pt-PT AO90 breve e conciso para destilação (Proposta 3 — Ciclo 3)
+MUSE_BRIEF_PTPT_SYSTEM_PROMPT = (
+    "És um assistente útil que responde sempre em Português Europeu (pt-PT) segundo o Acordo Ortográfico de 1990. "
+    "Mantém o registo do utilizador («tu» ou formal) de forma estritamente consistente do princípio ao fim, "
+    "sem misturar pessoas gramaticais nem usar vocabulário ou construções do Brasil. "
+    "Sê direto, claro e conciso: vai logo ao essencial, evita repetições, introduções longas e listas desnecessárias, "
+    "dando respostas completas mas cerca de 30% a 40% mais curtas e fáceis de ler."
+)
+
 
 def normalize_muse_effort(effort: str | None) -> str:
     """Mapeia `reasoning_effort` do pipeline CAMÕES para os níveis nativos do Muse (`low..xhigh`)."""
@@ -139,6 +148,61 @@ def load_muse_bf16_text_gpu(
     if hasattr(model, "config") and hasattr(model.config, "use_cache"):
         model.config.use_cache = False
     return model, tokenizer
+
+
+def load_text_model_bf16(
+    model_id: str = MUSE_MODEL_ID,
+    *,
+    device: str | None = None,
+    drop_vision: bool = True,
+) -> tuple[Any, Any]:
+    """Carrega `Muse-Glimmer-1.5-30B` (BF16 texto-só) ou qualquer modelo causal genérico (para testes CPU/MPS)."""
+    from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer
+
+    if device is None:
+        if torch.cuda.is_available():
+            device = "cuda:0"
+        elif getattr(torch.backends, "mps", None) and torch.backends.mps.is_available():
+            device = "mps"
+        else:
+            device = "cpu"
+
+    cfg = AutoConfig.from_pretrained(model_id)
+    is_multimodal = hasattr(cfg, "vision_config") or hasattr(cfg, "text_config")
+    if is_multimodal:
+        return load_muse_bf16_text_gpu(model_id, device=device, drop_vision=drop_vision)
+
+    tokenizer = AutoTokenizer.from_pretrained(model_id)
+    dtype = torch.bfloat16 if device.startswith("cuda") else torch.float32
+    model = AutoModelForCausalLM.from_pretrained(model_id, dtype=dtype, low_cpu_mem_usage=True)
+    model = model.to(device)
+    if hasattr(model, "config") and hasattr(model.config, "use_cache"):
+        model.config.use_cache = False
+    return model, tokenizer
+
+
+def get_text_backbone_meta(model: Any) -> dict[str, Any]:
+    """Devolve metadados unificados do tronco de texto para Muse-Glimmer-1.5 e modelos causais genéricos."""
+    base = model.base_model.model if hasattr(model, "base_model") and hasattr(model.base_model, "model") else model
+    is_muse = hasattr(base, "model") and hasattr(base.model, "language_model")
+    if is_muse:
+        embed_param = base.model.language_model.embed_tokens.weight
+        text_cfg = base.config.text_config
+        target_modules: Any = MUSE_LORA_TARGET_MODULES_REGEX
+    else:
+        embed_param = base.get_input_embeddings().weight
+        text_cfg = base.config
+        target_modules = ["q_proj", "k_proj", "v_proj", "o_proj"]
+    return {
+        "base_gen_model": base,
+        "backbone": base.model if hasattr(base, "model") else base,
+        "lm_head": base.lm_head,
+        "device": embed_param.device,
+        "output_multiplier": float(getattr(text_cfg, "output_multiplier", 1.0)),
+        "final_logit_softcapping": getattr(text_cfg, "final_logit_softcapping", None),
+        "lora_target_modules": target_modules,
+        "is_muse": is_muse,
+    }
 
 
 def mask_muse_assistant_spans_by_tokens(
@@ -291,6 +355,7 @@ def mask_muse_dpo_response_body_only(
     labels: list[int],
     *,
     message_token_id: int = MUSE_MESSAGE_TOKEN_ID,
+    tokenizer: Any | None = None,
 ) -> list[int]:
     """Isola o último turno do assistente e mascara o cabeçalho até ao último `<|message|>` a `-100`.
 
@@ -298,6 +363,11 @@ def mask_muse_dpo_response_body_only(
     sem isto, as *labels* DPO incluíam `<|start|>assistant to=user<|message|>` sem bloco `to=self`
     antes, ensinando o modelo a saltar o raciocínio nativo.
     """
+    if tokenizer is not None:
+        tok = unwrap_text_tokenizer(tokenizer)
+        cand = tok.convert_tokens_to_ids("<|message|>")
+        if isinstance(cand, int) and cand >= 0 and cand != getattr(tok, "unk_token_id", -1):
+            message_token_id = cand
     isolated = isolate_last_assistant_turn_labels(labels)
     last_msg_idx = -1
     for i, (tid, lbl) in enumerate(zip(input_ids, isolated, strict=True)):
@@ -361,6 +431,113 @@ def chunked_sequence_logp_and_nll(
 
     mean_nll = -raw_logp / tok_count.clamp(min=1.0)
     return weighted_logp, raw_logp, mean_nll
+
+
+def align_student_teacher_response_positions(
+    student_ids: list[int],
+    student_labels: list[int],
+    teacher_ids: list[int],
+    teacher_labels: list[int],
+) -> tuple[list[int], list[int], list[int]]:
+    """Alinha exatamente as posições preditoras `(s_pred_pos, t_pred_pos, target_token_ids)` entre aluno e professor.
+
+    Permite prefixos de tamanhos diferentes (ex.: aluno sem *system prompt* vs professor com *system prompt* breve)
+    garantindo alinhamento token-a-token exato na resposta ativa. Se houver uma fusão de fronteira no 1.º token,
+    alinha pelo sufixo exato mais longo em comum.
+    """
+    s_pos = [i - 1 for i in range(1, len(student_labels)) if student_labels[i] != -100]
+    t_pos = [i - 1 for i in range(1, len(teacher_labels)) if teacher_labels[i] != -100]
+    s_toks = [student_ids[p + 1] for p in s_pos]
+    t_toks = [teacher_ids[p + 1] for p in t_pos]
+
+    if s_toks == t_toks:
+        return s_pos, t_pos, s_toks
+
+    # Alinhamento exato pelo sufixo comum (tolera diferença de fronteira no 1.º token do turno)
+    k = 0
+    max_k = min(len(s_toks), len(t_toks))
+    while k < max_k and s_toks[len(s_toks) - 1 - k] == t_toks[len(t_toks) - 1 - k]:
+        k += 1
+    if k < 4:
+        return [], [], []
+    return s_pos[-k:], t_pos[-k:], s_toks[-k:]
+
+
+def chunked_muse_kl_distill_loss(
+    student_hidden: torch.Tensor,
+    teacher_hidden: torch.Tensor,
+    lm_head: torch.nn.Module,
+    student_pred_positions: list[int],
+    teacher_pred_positions: list[int],
+    target_token_ids: list[int],
+    *,
+    output_multiplier: float = 1.0,
+    final_logit_softcapping: float | None = None,
+    mode: str = "reverse_kl",
+    temperature: float = 1.0,
+    sft_alpha: float = 0.0,
+    chunk_size: int = 128,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Calcula perda OPCD (`reverse_kl`, `forward_kl` ou `jsd`) + NLL opcional em blocos de baixa VRAM.
+
+    Evita materializar `(1, seq_len, vocab_size)` em FP32 para `vocab_size=202_048`.
+    Devolve `(total_loss, mean_kl, mean_nll)`.
+    """
+    n_tok = len(target_token_ids)
+    if n_tok == 0:
+        z = torch.zeros((), dtype=torch.float32, device=student_hidden.device, requires_grad=True)
+        return z, z.detach(), z.detach()
+
+    dev = student_hidden.device
+    s_idx = torch.tensor(student_pred_positions, dtype=torch.long, device=dev)
+    t_idx = torch.tensor(teacher_pred_positions, dtype=torch.long, device=dev)
+    tgt = torch.tensor(target_token_ids, dtype=torch.long, device=dev)
+
+    s_act = student_hidden[0, s_idx, :]  # (M, D)
+    t_act = teacher_hidden[0, t_idx, :].detach()  # (M, D)
+
+    def _proj(h: torch.Tensor) -> torch.Tensor:
+        lg = lm_head(h)
+        if output_multiplier is not None and output_multiplier != 1.0:
+            lg = lg * output_multiplier
+        if final_logit_softcapping is not None and final_logit_softcapping > 0:
+            lg = torch.tanh(lg / final_logit_softcapping) * final_logit_softcapping
+        return lg.float() / float(temperature)
+
+    kl_sum = torch.zeros((), dtype=torch.float32, device=dev)
+    nll_sum = torch.zeros((), dtype=torch.float32, device=dev)
+
+    for start in range(0, n_tok, chunk_size):
+        end = min(n_tok, start + chunk_size)
+        s_lg = _proj(s_act[start:end])
+        with torch.no_grad():
+            t_lg = _proj(t_act[start:end])
+            log_pt = F.log_softmax(t_lg, dim=-1)
+        log_ps = F.log_softmax(s_lg, dim=-1)
+
+        if mode == "reverse_kl":
+            ps = log_ps.exp()
+            kl_c = (ps * (log_ps - log_pt)).sum(dim=-1)
+        elif mode == "forward_kl":
+            pt = log_pt.exp()
+            kl_c = (pt * (log_pt - log_ps)).sum(dim=-1)
+        elif mode == "jsd":
+            ps = log_ps.exp()
+            pt = log_pt.exp()
+            m_prob = 0.5 * (ps + pt)
+            log_m = torch.log(m_prob.clamp(min=1e-12))
+            kl_c = 0.5 * ((ps * (log_ps - log_m)).sum(dim=-1) + (pt * (log_pt - log_m)).sum(dim=-1))
+        else:
+            raise ValueError(f"Modo KL desconhecido: {mode!r}")
+
+        kl_sum = kl_sum + kl_c.sum()
+        nll_c = F.cross_entropy(s_lg, tgt[start:end], reduction="sum")
+        nll_sum = nll_sum + nll_c
+
+    mean_kl = (kl_sum / float(n_tok)) * (float(temperature) ** 2)
+    mean_nll = nll_sum / float(n_tok)
+    total = mean_kl + float(sft_alpha) * mean_nll
+    return total, mean_kl.detach(), mean_nll.detach()
 
 
 def chunked_sft_loss(
@@ -430,3 +607,110 @@ def chunked_muse_lm_head_logp_and_nll(
 
     mean_nll = -raw_logp / tok_count.clamp(min=1.0)
     return weighted_logp, raw_logp, mean_nll
+
+
+def align_student_teacher_response_positions(
+    student_ids: list[int],
+    student_labels: list[int],
+    teacher_ids: list[int],
+    teacher_labels: list[int],
+) -> tuple[list[int], list[int], list[int]]:
+    """Alinha exatamente as posições preditoras `(s_pred_pos, t_pred_pos, target_token_ids)` entre aluno e professor.
+
+    Permite prefixos de tamanhos diferentes (ex.: aluno sem *system prompt* vs professor com *system prompt* breve)
+    garantindo alinhamento token-a-token exato na resposta ativa. Se houver uma fusão de fronteira no 1.º token,
+    alinha pelo sufixo exato mais longo em comum.
+    """
+    s_pos = [i - 1 for i in range(1, len(student_labels)) if student_labels[i] != -100]
+    t_pos = [i - 1 for i in range(1, len(teacher_labels)) if teacher_labels[i] != -100]
+    s_toks = [student_ids[p + 1] for p in s_pos]
+    t_toks = [teacher_ids[p + 1] for p in t_pos]
+
+    if s_toks == t_toks:
+        return s_pos, t_pos, s_toks
+
+    # Alinhamento exato pelo sufixo comum (tolera diferença de fronteira no 1.º token do turno)
+    k = 0
+    max_k = min(len(s_toks), len(t_toks))
+    while k < max_k and s_toks[len(s_toks) - 1 - k] == t_toks[len(t_toks) - 1 - k]:
+        k += 1
+    if k < 4:
+        return [], [], []
+    return s_pos[-k:], t_pos[-k:], s_toks[-k:]
+
+
+def chunked_muse_kl_distill_loss(
+    student_hidden: torch.Tensor,
+    teacher_hidden: torch.Tensor,
+    lm_head: torch.nn.Module,
+    student_pred_positions: list[int],
+    teacher_pred_positions: list[int],
+    target_token_ids: list[int],
+    *,
+    output_multiplier: float = 1.0,
+    final_logit_softcapping: float | None = None,
+    mode: str = "reverse_kl",
+    temperature: float = 1.0,
+    sft_alpha: float = 0.0,
+    chunk_size: int = 128,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Calcula perda OPCD (`reverse_kl`, `forward_kl` ou `jsd`) + NLL opcional em blocos de baixa VRAM.
+
+    Evita materializar `(1, seq_len, vocab_size)` em FP32 para `vocab_size=202_048`.
+    Devolve `(total_loss, mean_kl, mean_nll)`.
+    """
+    n_tok = len(target_token_ids)
+    if n_tok == 0:
+        z = torch.zeros((), dtype=torch.float32, device=student_hidden.device, requires_grad=True)
+        return z, z.detach(), z.detach()
+
+    dev = student_hidden.device
+    s_idx = torch.tensor(student_pred_positions, dtype=torch.long, device=dev)
+    t_idx = torch.tensor(teacher_pred_positions, dtype=torch.long, device=dev)
+    tgt = torch.tensor(target_token_ids, dtype=torch.long, device=dev)
+
+    s_act = student_hidden[0, s_idx, :]  # (M, D)
+    t_act = teacher_hidden[0, t_idx, :].detach()  # (M, D)
+
+    def _proj(h: torch.Tensor) -> torch.Tensor:
+        lg = lm_head(h)
+        if output_multiplier is not None and output_multiplier != 1.0:
+            lg = lg * output_multiplier
+        if final_logit_softcapping is not None and final_logit_softcapping > 0:
+            lg = torch.tanh(lg / final_logit_softcapping) * final_logit_softcapping
+        return lg.float() / float(temperature)
+
+    kl_sum = torch.zeros((), dtype=torch.float32, device=dev)
+    nll_sum = torch.zeros((), dtype=torch.float32, device=dev)
+
+    for start in range(0, n_tok, chunk_size):
+        end = min(n_tok, start + chunk_size)
+        s_lg = _proj(s_act[start:end])
+        with torch.no_grad():
+            t_lg = _proj(t_act[start:end])
+            log_pt = F.log_softmax(t_lg, dim=-1)
+        log_ps = F.log_softmax(s_lg, dim=-1)
+
+        if mode == "reverse_kl":
+            ps = log_ps.exp()
+            kl_c = (ps * (log_ps - log_pt)).sum(dim=-1)
+        elif mode == "forward_kl":
+            pt = log_pt.exp()
+            kl_c = (pt * (log_pt - log_ps)).sum(dim=-1)
+        elif mode == "jsd":
+            ps = log_ps.exp()
+            pt = log_pt.exp()
+            m_prob = 0.5 * (ps + pt)
+            log_m = torch.log(m_prob.clamp(min=1e-12))
+            kl_c = 0.5 * ((ps * (log_ps - log_m)).sum(dim=-1) + (pt * (log_pt - log_m)).sum(dim=-1))
+        else:
+            raise ValueError(f"Modo KL desconhecido: {mode!r}")
+
+        kl_sum = kl_sum + kl_c.sum()
+        nll_c = F.cross_entropy(s_lg, tgt[start:end], reduction="sum")
+        nll_sum = nll_sum + nll_c
+
+    mean_kl = (kl_sum / float(n_tok)) * (float(temperature) ** 2)
+    mean_nll = nll_sum / float(n_tok)
+    total = mean_kl + float(sft_alpha) * mean_nll
+    return total, mean_kl.detach(), mean_nll.detach()

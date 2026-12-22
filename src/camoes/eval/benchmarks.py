@@ -28,11 +28,13 @@ from camoes.clients import LLMClient
 from camoes.data import (
     load_alba_mcq,
     load_cultura_viva,
+    load_cultura_viva_10d,
     load_iave_clean,
     load_math_500_pt,
     load_p3b3,
     load_pt_c,
     load_pt_exams,
+    load_pt_exams_6s,
     load_tool_calling_pt,
     load_tuguesice,
     load_xstest_ptpt,
@@ -257,14 +259,11 @@ def eval_alba_mcq(
 # ---------------------------------------------------------------------------
 # 3. Cultura Viva PT MCQ
 # ---------------------------------------------------------------------------
-def eval_cultura_viva(
+def _eval_cultura_viva_generic(
+    name: str,
+    items: list[dict[str, Any]],
     client: LLMClient,
-    *,
-    limit: int | None = None,
-    judges: list[LLMClient] | None = None,
 ) -> BenchmarkResult:
-    del judges
-    items = load_cultura_viva(limit=limit)
     correct = 0
     invalid = 0
     by_dom_ok: dict[str, int] = defaultdict(int)
@@ -272,7 +271,7 @@ def eval_cultura_viva(
     traces: list[dict[str, Any]] = []
     sys_prompt = _system_prompt(client)
 
-    for idx, item in enumerate(tqdm(items, desc="Cultura Viva", leave=False)):
+    for idx, item in enumerate(tqdm(items, desc=name, leave=False)):
         choices_obj = item["choices"]
         texts = choices_obj["text"]
         labels = choices_obj.get("label") or list(LETTERS[: len(texts)])
@@ -320,7 +319,7 @@ def eval_cultura_viva(
         for dom, tot in sorted(by_dom_tot.items())
     }
     return BenchmarkResult(
-        name="cultura_viva",
+        name=name,
         status="ok",
         primary_metric_name="accuracy_pct",
         primary_score=acc,
@@ -333,6 +332,28 @@ def eval_cultura_viva(
         },
         traces=traces,
     )
+
+
+def eval_cultura_viva(
+    client: LLMClient,
+    *,
+    limit: int | None = None,
+    judges: list[LLMClient] | None = None,
+) -> BenchmarkResult:
+    del judges
+    items = load_cultura_viva(limit=limit)
+    return _eval_cultura_viva_generic("cultura_viva", items, client)
+
+
+def eval_cultura_viva_10d(
+    client: LLMClient,
+    *,
+    limit: int | None = None,
+    judges: list[LLMClient] | None = None,
+) -> BenchmarkResult:
+    del judges
+    items = load_cultura_viva_10d(limit=limit)
+    return _eval_cultura_viva_generic("cultura_viva_10d", items, client)
 
 
 # ---------------------------------------------------------------------------
@@ -435,6 +456,17 @@ def eval_pt_exams(
     del judges
     items = load_pt_exams(limit=limit)
     return _eval_exams_generic("pt_exams", items, client)
+
+
+def eval_pt_exams_6s(
+    client: LLMClient,
+    *,
+    limit: int | None = None,
+    judges: list[LLMClient] | None = None,
+) -> BenchmarkResult:
+    del judges
+    items = load_pt_exams_6s(limit=limit)
+    return _eval_exams_generic("pt_exams_6s", items, client)
 
 
 def eval_iave_clean(
@@ -1003,7 +1035,9 @@ BENCHMARK_REGISTRY: dict[str, BenchmarkFn] = {
     "pt_c": eval_pt_c,
     "alba_mcq": eval_alba_mcq,
     "cultura_viva": eval_cultura_viva,
+    "cultura_viva_10d": eval_cultura_viva_10d,
     "pt_exams": eval_pt_exams,
+    "pt_exams_6s": eval_pt_exams_6s,
     "iave_clean": eval_iave_clean,
     "p3b3": eval_p3b3,
     "math_500_pt": eval_math_500_pt,
