@@ -225,3 +225,69 @@ def test_run_custom_multiturn_concurrent_with_and_without_system_prompt(tmp_path
     )
     assert res_nosys.num_items == 2
     assert seen_roles[0][0] == "user"
+
+
+def test_eval_qwen4_vllm_resume_skips_completed_benchmarks(tmp_path, monkeypatch):
+    """Confirma que `eval_qwen4_vllm.py --resume` salta benchmarks já concluídos com traces válidos."""
+    import eval_qwen4_vllm as mod
+
+    out_dir = tmp_path / "eval_resume_test"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "traces_camoes_eval_60.jsonl").write_text('{"id": "c60_01"}\n', encoding="utf-8")
+    (out_dir / "scoreboard.json").write_text(
+        json.dumps(
+            {
+                "model_name": "dummy",
+                "benchmarks": {
+                    "camoes_eval_60": {
+                        "status": "ok",
+                        "primary_metric_name": "pt_pt_rule_fidelity_pct",
+                        "primary_score": 99.5,
+                        "num_items": 60,
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    called: list[str] = []
+
+    def _fake_custom(client, *, jsonl_path, trace_path, limit, concurrency, label, use_system_prompt=True):
+        from camoes.eval.benchmarks import BenchmarkResult
+
+        del client, jsonl_path, limit, concurrency, use_system_prompt
+        called.append(label)
+        trace_path.write_text('{"id": "c60_01"}\n', encoding="utf-8")
+        return BenchmarkResult(
+            name=label,
+            status="ok",
+            primary_metric_name="pt_pt_rule_fidelity_pct",
+            primary_score=98.0,
+            num_items=2,
+            metrics={},
+            traces=[],
+        )
+
+    monkeypatch.setattr(mod, "run_custom_multiturn_concurrent", _fake_custom)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "eval_qwen4_vllm.py",
+            "--model",
+            "dummy",
+            "--benchmarks",
+            "camoes_eval_60,camoes_eval_60_nosys",
+            "--limit",
+            "2",
+            "--resume",
+            "--out-dir",
+            str(out_dir),
+        ],
+    )
+    assert mod.main() == 0
+    assert called == ["camoes_eval_60_nosys"]
+    sb = json.loads((out_dir / "scoreboard.json").read_text(encoding="utf-8"))
+    assert sb["benchmarks"]["camoes_eval_60"]["primary_score"] == 99.5
+    assert sb["benchmarks"]["camoes_eval_60_nosys"]["primary_score"] == 98.0

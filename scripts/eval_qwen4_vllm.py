@@ -591,6 +591,11 @@ def main() -> int:
     ap.add_argument("--math-max-tokens", type=int, default=2048)
     ap.add_argument("--top-k", type=int, default=20)
     ap.add_argument("--merge-from", type=Path, default=None, help="Scoreboard JSON anterior a fundir.")
+    ap.add_argument(
+        "--resume",
+        action="store_true",
+        help="Carrega scoreboard.json existente em --out-dir e salta benchmarks já concluídos com traces válidos.",
+    )
     ap.add_argument("--out-dir", type=Path, default=None)
     args = ap.parse_args()
 
@@ -611,6 +616,15 @@ def main() -> int:
         prev = json.loads(args.merge_from.read_text(encoding="utf-8"))
         scoreboard["benchmarks"].update(prev.get("benchmarks") or {})
         scoreboard["merged_from"] = str(args.merge_from)
+    existing_sb = out_dir / "scoreboard.json"
+    if args.resume and existing_sb.exists():
+        prev_cur = json.loads(existing_sb.read_text(encoding="utf-8"))
+        scoreboard["benchmarks"].update(prev_cur.get("benchmarks") or {})
+
+    def _save_scoreboard_atomic() -> None:
+        tmp_sb = out_dir / "scoreboard.json.tmp"
+        tmp_sb.write_text(json.dumps(scoreboard, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        tmp_sb.replace(out_dir / "scoreboard.json")
 
     eval_map = {
         "pt_c": (eval_pt_c, args.mcq_max_tokens, args.reasoning_effort, 0.0),
@@ -635,6 +649,21 @@ def main() -> int:
     for bname in bench_list:
         if bname not in eval_map:
             print(f"[WARN] Benchmark desconhecido ignorado: {bname}", flush=True)
+            continue
+        trace_file = out_dir / f"traces_{bname}.jsonl"
+        prev_entry = scoreboard["benchmarks"].get(bname)
+        if (
+            args.resume
+            and isinstance(prev_entry, dict)
+            and prev_entry.get("status") == "ok"
+            and trace_file.exists()
+            and trace_file.stat().st_size > 0
+        ):
+            print(
+                f"<<< [RESUME SKIP] {bname} já concluído em {out_dir} "
+                f"(score={prev_entry.get('primary_score')}, n={prev_entry.get('num_items')}).",
+                flush=True,
+            )
             continue
         fn, b_max_tok, b_effort, b_temp = eval_map[bname]
         b_limit = args.limit
@@ -700,9 +729,7 @@ def main() -> int:
             "metrics": res.metrics,
             "note": res.note,
         }
-        (out_dir / "scoreboard.json").write_text(
-            json.dumps(scoreboard, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-        )
+        _save_scoreboard_atomic()
         print(
             f"<<< {bname}: {res.primary_metric_name}={scoreboard['benchmarks'][bname]['primary_score']} "
             f"(n={res.num_items}, {elapsed}s)",
@@ -745,9 +772,7 @@ def main() -> int:
             "metrics": res_c.metrics,
             "note": "P3B3@1024 com DISTILLATION_SYSTEM_PROMPT_PTPT (teto de professor OPCD).",
         }
-        (out_dir / "scoreboard.json").write_text(
-            json.dumps(scoreboard, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-        )
+        _save_scoreboard_atomic()
         print(
             f"<<< p3b3_teacher_ceiling: {res_c.primary_metric_name}="
             f"{scoreboard['benchmarks']['p3b3_teacher_ceiling']['primary_score']} "
