@@ -118,3 +118,55 @@ def test_prepare_v02_split_filters_excluded_bad_swaps():
     assert _has_excluded_bad_swap({"changed_words": [["Dreno", "Escoadouro"]]}) is not None
     assert _has_excluded_bad_swap({"rejected": "Tenha sempre cuidado.", "chosen": "Tens sempre cuidado.", "changed_words": []}) is not None
     assert _has_excluded_bad_swap({"changed_words": [["geladeira", "frigorífico"]]}) is None
+
+
+def test_prepare_v02_split_strips_35pct_system_prompt_by_conv_id(tmp_path):
+    """Confirma que `--only-eval-sys-mined` remove `system` a ~35% dos minerados por `conv_id` em treino e val."""
+    import json
+    from prepare_muse_v02_dpo_split import build_v02_split
+
+    mined_p = tmp_path / "mined.jsonl"
+    prompts_p = tmp_path / "prompts.jsonl"
+    mined_rows = []
+    for i in range(60):
+        for t in (1, 2):
+            mined_rows.append(
+                {
+                    "task_id": f"c_{i:03d}_t{t}",
+                    "conv_id": f"c_{i:03d}",
+                    "dpo_mode": "proposta1b_dual_verify",
+                    "turn_index": t,
+                    "used_eval_system_prompt": True,
+                    "source": "test",
+                    "messages_prompt": [
+                        {"role": "system", "content": "Escreve em pt-PT."},
+                        {"role": "user", "content": f"Pergunta limpa {i} turno {t} em Portugal."},
+                    ],
+                    "chosen": f"Resposta limpa {i} turno {t} no frigorífico.",
+                    "rejected": f"Resposta suja {i} turno {t} na geladeira.",
+                    "changed_words": [["geladeira", "frigorífico"]],
+                }
+            )
+    mined_p.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in mined_rows) + "\n", encoding="utf-8")
+    prompts_p.write_text("", encoding="utf-8")
+
+    out_dir = tmp_path / "out_strip"
+    m = build_v02_split(
+        mined_path=mined_p,
+        prompts_path=prompts_p,
+        out_dir=out_dir,
+        val_size=20,
+        qa_sample_size=20,
+        only_eval_sys_mined=True,
+    )
+    assert m["strip_mined_sys_ratio"] == 0.35
+    assert m["train_mined_sys_stripped_count"] > 0
+    assert m["val_mined_sys_stripped_count"] > 0
+    assert m["train_effective_sys_prompt_counts"][False] == m["train_mined_sys_stripped_count"]
+    # Consistência por conv_id: todos os turnos da mesma conversa têm o mesmo estado de system prompt
+    train_rows = [json.loads(l) for l in (out_dir / "dpo_train.jsonl").read_text().splitlines() if l.strip()]
+    by_c: dict[str, set[bool]] = {}
+    for r in train_rows:
+        has_sys = any(msg.get("role") == "system" for msg in r["messages_prompt"])
+        by_c.setdefault(r["conv_id"], set()).add(has_sys)
+    assert all(len(v) == 1 for v in by_c.values())

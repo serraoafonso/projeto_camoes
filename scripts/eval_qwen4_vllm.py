@@ -448,8 +448,9 @@ def run_custom_multiturn_concurrent(
     limit: int | None,
     concurrency: int,
     label: str,
+    use_system_prompt: bool = True,
 ) -> Any:
-    """Executa um conjunto multi-turno local (ex.: `camoes_eval_60`) em paralelo com as mesmas métricas do P3B3."""
+    """Executa um conjunto multi-turno local (ex.: `camoes_eval_60` ou `camoes_eval_60_nosys`) em paralelo."""
     from camoes.detector import analyze_conversation, analyze_conversation_pre_ao90
     from camoes.eval.benchmarks import BenchmarkResult
     from camoes.eval.stats import is_degenerate_loop, is_truncated_turn
@@ -457,7 +458,7 @@ def run_custom_multiturn_concurrent(
     items = [json.loads(line) for line in jsonl_path.read_text(encoding="utf-8").splitlines() if line.strip()]
     if limit is not None:
         items = items[:limit]
-    sys_prompt = client.config.system_prompt or DEFAULT_PT_PT_SYSTEM_PROMPT
+    sys_prompt = (client.config.system_prompt or DEFAULT_PT_PT_SYSTEM_PROMPT) if use_system_prompt else None
     total = len(items)
     rows: list[dict[str, Any] | None] = [None] * total
     done = 0
@@ -465,7 +466,7 @@ def run_custom_multiturn_concurrent(
 
     def _run_conv(idx: int, item: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         user_turns = list(item.get("user_turns") or item.get("conversation") or [])
-        messages: list[dict[str, Any]] = [{"role": "system", "content": sys_prompt}]
+        messages: list[dict[str, Any]] = [{"role": "system", "content": sys_prompt}] if sys_prompt else []
         assistant_turns: list[str] = []
         turn_latencies: list[float] = []
         turn_reasonings: list[str | None] = []
@@ -619,6 +620,7 @@ def main() -> int:
         "xstest_ptpt": (eval_xstest_ptpt, args.xstest_max_tokens, args.reasoning_effort, 0.0),
         "p3b3": (eval_p3b3, args.p3b3_max_tokens, args.reasoning_effort, 0.0),
         "camoes_eval_60": (None, args.p3b3_max_tokens, args.reasoning_effort, 0.0),
+        "camoes_eval_60_nosys": (None, args.p3b3_max_tokens, args.reasoning_effort, 0.0),
         "math_500_pt": (
             eval_math_500_pt,
             args.math_max_tokens,
@@ -666,14 +668,15 @@ def main() -> int:
                 concurrency=args.concurrency,
                 label="p3b3",
             )
-        elif bname == "camoes_eval_60":
+        elif bname in {"camoes_eval_60", "camoes_eval_60_nosys"}:
             res = run_custom_multiturn_concurrent(
                 client,
                 jsonl_path=args.custom_multiturn_path,
-                trace_path=out_dir / "traces_camoes_eval_60.jsonl",
+                trace_path=out_dir / f"traces_{bname}.jsonl",
                 limit=b_limit,
                 concurrency=args.concurrency,
-                label="camoes_eval_60",
+                label=bname,
+                use_system_prompt=(bname == "camoes_eval_60"),
             )
         else:
             res = run_single_turn_benchmark_concurrent(

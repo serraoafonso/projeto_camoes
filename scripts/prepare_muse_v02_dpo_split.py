@@ -78,6 +78,42 @@ def _pair_text_for_decontam(row: dict[str, Any]) -> str:
     return f"{user_txt}\n{row.get('chosen', '')}\n{row.get('rejected', '')}"
 
 
+def _strip_system_prompt_by_conv(
+    rows: list[dict[str, Any]],
+    *,
+    ratio: float,
+    seed: int,
+) -> tuple[list[dict[str, Any]], int]:
+    """Remove a mensagem `system` a ~`ratio` dos pares minerados, agrupado por `conv_id` e semente fixa.
+
+    Preserva intactos os textos `chosen`/`rejected` (gerados limpos com `eval_sys=True`) para ensinar
+    ao modelo a responder em pt-PT limpo também quando o utilizador não envia *system prompt*.
+    """
+    if ratio <= 0.0:
+        return rows, 0
+    mined_cids = sorted({str(r["conv_id"]) for r in rows if r.get("dpo_mode") != "curated_ao90"})
+    rng_s = random.Random(seed)
+    rng_s.shuffle(mined_cids)
+    n_strip = int(round(len(mined_cids) * ratio))
+    strip_cids = set(mined_cids[:n_strip])
+
+    stripped_pairs = 0
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        rc = dict(r)
+        if rc.get("dpo_mode") != "curated_ao90" and str(rc["conv_id"]) in strip_cids:
+            rc["messages_prompt"] = [m for m in (rc.get("messages_prompt") or []) if m.get("role") != "system"]
+            rc["train_has_system_prompt"] = False
+            rc["system_prompt_stripped_opcd"] = True
+            stripped_pairs += 1
+        else:
+            has_sys = any(m.get("role") == "system" for m in (rc.get("messages_prompt") or []))
+            rc["train_has_system_prompt"] = has_sys
+            rc["system_prompt_stripped_opcd"] = False
+        out.append(rc)
+    return out, stripped_pairs
+
+
 def build_v02_split(
     *,
     mined_path: Path | list[Path],
@@ -87,6 +123,7 @@ def build_v02_split(
     qa_sample_size: int = 60,
     seed: int = 20261222,
     only_eval_sys_mined: bool = False,
+    strip_mined_sys_ratio: float | None = None,
 ) -> dict[str, Any]:
     rng = random.Random(seed)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -221,6 +258,14 @@ def build_v02_split(
     if overlap_convs:
         raise RuntimeError(f"BUG: sobreposição de conv_id entre treino e validação: {overlap_convs}")
 
+    # Ajuste OPCD: quando só entram minerados `eval_sys=True`, remover `system` a ~35% dos minerados
+    # em treino e validação (por `conv_id`, semente fixa) para cobrir uso sem *system prompt* mantendo texto limpo!
+    eff_strip_ratio = (
+        0.35 if (strip_mined_sys_ratio is None and only_eval_sys_mined) else float(strip_mined_sys_ratio or 0.0)
+    )
+    train_rows, train_stripped = _strip_system_prompt_by_conv(train_rows, ratio=eff_strip_ratio, seed=seed + 101)
+    val_rows, val_stripped = _strip_system_prompt_by_conv(val_rows, ratio=eff_strip_ratio, seed=seed + 202)
+
     train_path = out_dir / "dpo_train.jsonl"
     val_path = out_dir / "dpo_val.jsonl"
     for p, rows in ((train_path, train_rows), (val_path, val_rows)):
@@ -238,6 +283,7 @@ def build_v02_split(
     manifest = {
         "seed": seed,
         "only_eval_sys_mined": only_eval_sys_mined,
+        "strip_mined_sys_ratio": eff_strip_ratio,
         "mined_input_count": len(mined_raw),
         "excluded_no_sys_count": excluded_no_sys,
         "excluded_bad_swaps_count": len(excluded_bad_swaps),
@@ -253,6 +299,14 @@ def build_v02_split(
         "val_mined_count": len(val_mined),
         "val_curated_count": len(val_cur),
         "train_val_conv_overlap": 0,
+        "train_mined_sys_stripped_count": train_stripped,
+        "val_mined_sys_stripped_count": val_stripped,
+        "train_effective_sys_prompt_counts": dict(
+            Counter(any(m.get("role") == "system" for m in (r.get("messages_prompt") or [])) for r in train_rows)
+        ),
+        "val_effective_sys_prompt_counts": dict(
+            Counter(any(m.get("role") == "system" for m in (r.get("messages_prompt") or [])) for r in val_rows)
+        ),
         "train_eval_sys_counts": dict(Counter(bool(r.get("used_eval_system_prompt")) for r in train_rows)),
         "val_eval_sys_counts": dict(Counter(bool(r.get("used_eval_system_prompt")) for r in val_rows)),
         "train_turn_index_counts": dict(Counter(int(r.get("turn_index", 1)) for r in train_rows)),
@@ -278,6 +332,7 @@ def main() -> int:
     ap.add_argument("--qa-sample-size", type=int, default=60)
     ap.add_argument("--seed", type=int, default=20261222)
     ap.add_argument("--only-eval-sys-mined", action="store_true", help="Mantém apenas pares minerados com used_eval_system_prompt=True (95,2% limpos na auditoria QA).")
+    ap.add_argument("--strip-mined-sys-ratio", type=float, default=None, help="Fração de pares minerados (por conv_id) a que remover `system` no treino/val (por omissão 0,35 com --only-eval-sys-mined).")
     args = ap.parse_args()
     m = build_v02_split(
         mined_path=args.mined,
@@ -287,6 +342,7 @@ def main() -> int:
         qa_sample_size=args.qa_sample_size,
         seed=args.seed,
         only_eval_sys_mined=args.only_eval_sys_mined,
+        strip_mined_sys_ratio=args.strip_mined_sys_ratio,
     )
     print(json.dumps(m, indent=2, ensure_ascii=False))
     return 0
