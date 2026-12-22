@@ -829,6 +829,7 @@ def main() -> int:
         "resume": args.resume,
         "steps_completed": [],
         "step2_ruler_status": None,
+        "step4b_combine_status": None,
         "step5b_ruler_status": None,
         "brief_len_passed": None,
         "brief_teacher_passed": None,
@@ -1117,9 +1118,19 @@ def main() -> int:
                         label="Step4b-ReplayBase",
                         timeout_s=1200,
                     )
+                    try:
+                        rt.download_dir("/content/projeto_camoes/results/cycle3_stage1/opcd_rollouts", args.out_dir / "opcd_rollouts")
+                    except Exception as dl_exc:
+                        print(f"  [WARN] Não foi possível descarregar opcd_rollouts: {dl_exc}", flush=True)
                     if rc_rb != 0:
-                        raise RuntimeError(f"Step4b-ReplayBase falhou RC={rc_rb}")
-                    rt.download_dir("/content/projeto_camoes/results/cycle3_stage1/opcd_rollouts", args.out_dir / "opcd_rollouts")
+                        report["step4b_combine_status"] = f"nonfatal_rc_{rc_rb}"
+                        print(
+                            f"[WARN] Step4b-ReplayBase/combine falhou RC={rc_rb} (não-fatal) — "
+                            "rollouts preservados no Mac; a saltar Passos 5 e 6 e seguir para o Passo 7.",
+                            flush=True,
+                        )
+                    else:
+                        report["step4b_combine_status"] = "ok"
                 report["steps_completed"].append("step4_base")
             finally:
                 rt.stop_vllm()
@@ -1128,7 +1139,10 @@ def main() -> int:
 
         # ===== PORTÃO DO VEREDICTO CEGO (Ponto #5: só exigido antes do Passo 5, até 10 min) =====
         verdict_file = args.out_dir / "BRIEF_TEACHER_VERDICT.json"
-        if report["brief_len_passed"]:
+        opcd_train_ready = (report["step4b_combine_status"] == "ok") or (
+            args.resume and (args.out_dir / "opcd_rollouts/opcd_train_480.jsonl").exists()
+        )
+        if report["brief_len_passed"] and opcd_train_ready:
             t_wait = time.perf_counter()
             max_wait = min(float(args.verdict_wait_s), max(0.0, remaining_budget_s() - 30.0))
             while not verdict_file.exists() and (time.perf_counter() - t_wait) < max_wait:
@@ -1138,12 +1152,12 @@ def main() -> int:
         else:
             report["brief_teacher_passed"] = False
         print(
-            f"[BRIEF TEACHER GATE] len_ok={report['brief_len_passed']} | "
+            f"[BRIEF TEACHER GATE] len_ok={report['brief_len_passed']} | opcd_train_ready={opcd_train_ready} | "
             f"verdict_exists={verdict_file.exists()} -> PASSED={report['brief_teacher_passed']}",
             flush=True,
         )
 
-        # ===== PASSO 5: Piloto OPCD (~480 ex., --save-every 20) + Régua em 3 pontos (não-fatal -> final) =====
+        # ===== PASSO 5: Piloto OPCD (~480 ex., --max-seq-len 4096, --save-every 20) + Régua em 3 pontos =====
         opcd_best_local = args.opcd_best_dir
         step5_resumed = args.resume and (args.out_dir / "opcd_train_summary.json").exists() and (opcd_best_local / "adapter_config.json").exists()
         best_remote_ckpt = "outputs/muse_c3_opcd_pilot_best" if step5_resumed else "outputs/muse_c3_opcd_pilot"
@@ -1152,7 +1166,7 @@ def main() -> int:
             report["best_opcd_ckpt"] = "resumed"
             report["steps_completed"].append("step5_opcd")
             print("[RESUME] Step5-OPCD já completo no Mac.", flush=True)
-        elif report["brief_teacher_passed"] and require_budget("Step5-OPCD", 6.2):
+        elif report["brief_teacher_passed"] and opcd_train_ready and require_budget("Step5-OPCD", 6.2):
             rc_tr = rt.run_detached(
                 "/content/c3_step5_opcd.log",
                 "python3 scripts/train_muse_opcd.py "
@@ -1160,7 +1174,7 @@ def main() -> int:
                 "--output-dir outputs/muse_c3_opcd_pilot "
                 "--teacher-adapter outputs/muse_exp6a_dpo "
                 "--student-init-adapter outputs/muse_exp6a_dpo "
-                "--max-seq-len 3072 --epochs 1.0 --grad-accum 8 --lr 1.0e-5 --save-every 20",
+                "--max-seq-len 4096 --max-drop-pct 10.0 --epochs 1.0 --grad-accum 8 --lr 1.0e-5 --save-every 20",
                 label="Step5a-TrainOPCD",
                 timeout_s=1500,
             )

@@ -382,7 +382,31 @@ def test_end_to_end_tiny_model_dpo_opcd_and_ruler_cli(tmp_path):
     assert ts_opcd["num_reverse_kl"] == 2 and ts_opcd["num_forward_kl"] == 2
     assert ts_opcd["num_sft_alpha_zero"] == 1
     assert ts_opcd["num_chat_multiturn"] == 1
+    assert ts_opcd["dropped"] == 0 and ts_opcd["dropped_by_num_turns"] == {}
     assert ts_opcd["steps_completed"] == 4
+
+    # Trava --max-drop-pct: 1 linha vazia em 4 (25% > 10%) tem de abortar antes do 1.º passo!
+    opcd_bad_drop = tmp_path / "opcd_drop.jsonl"
+    opcd_bad_drop.write_text(
+        "\n".join(json.dumps(r, ensure_ascii=False) for r in opcd_rows[:3] + [{"task_id": "empty_1", "kind": "chat", "student_messages": [{"role": "user", "content": "olá"}], "teacher_messages": [{"role": "user", "content": "olá"}], "response_text": ""}]) + "\n",
+        encoding="utf-8",
+    )
+    res_drop = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "scripts/train_muse_opcd.py"),
+            "--model-id", str(model_dir),
+            "--dataset", str(opcd_bad_drop),
+            "--output-dir", str(tmp_path / "adp_opcd_drop"),
+            "--max-seq-len", "128",
+            "--max-drop-pct", "10.0",
+            "--optimizer", "adamw",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res_drop.returncode != 0 and "ABORTADO" in (res_drop.stderr + res_drop.stdout)
 
     # 3. Régua minúscula (`with_sp` + `no_sp`, origem AMALIA + Base, `combination_type="cat"`, KV cache + trava 5 CU)
     ruler_rows = [
@@ -870,7 +894,7 @@ def test_stage1_driver_mock_colab_zero_syntax_errors_and_resilience(tmp_path, mo
     deleted_remote_dirs: list[str] = []
     dl_excludes: list[tuple[str, list[str] | None]] = []
     deleted_runtime = {"n": 0}
-    fail_ruler_rc = {"step2": 0, "step5b": 0}
+    fail_ruler_rc = {"step2": 0, "step4b": 0, "step5b": 0}
 
     class _MockRT(drv.Stage1ColabClient):
         def exec(self, code: str, *, timeout: int = 90, retries: int = 20) -> dict[str, Any]:
@@ -885,6 +909,8 @@ def test_stage1_driver_mock_colab_zero_syntax_errors_and_resilience(tmp_path, mo
             if "DONE=" in code:
                 if "c3_step2_ruler.log" in code and fail_ruler_rc["step2"]:
                     return {"stdout": f"DONE=True RC={fail_ruler_rc['step2']}\n---TAIL---\n"}
+                if "c3_step4_replay.log" in code and fail_ruler_rc["step4b"]:
+                    return {"stdout": f"DONE=True RC={fail_ruler_rc['step4b']}\n---TAIL---\n"}
                 if "c3_step5_ruler_ckpts.log" in code and fail_ruler_rc["step5b"]:
                     return {"stdout": f"DONE=True RC={fail_ruler_rc['step5b']}\n---TAIL---\n"}
                 return {"stdout": "DONE=True RC=0\n---TAIL---\nok"}
@@ -992,8 +1018,25 @@ def test_stage1_driver_mock_colab_zero_syntax_errors_and_resilience(tmp_path, mo
     assert done2["best_opcd_ckpt"] == "final"
     assert "step6_eval_opcd" in done2["steps_completed"]
 
-    # 3) `--resume` sobre `out1` salta passos já no Mac; e ledger esgotado bloqueia alocação de GPU!
+    # 3) Step 4b `combine` falhado (não-fatal): descarrega opcd_rollouts, salta 5/6 e corre Passo 7!
     fail_ruler_rc["step2"] = 0
+    fail_ruler_rc["step4b"] = 1
+    fail_ruler_rc["step5b"] = 0
+    out3 = tmp_path / "run3_step4b_nonfatal"
+    best3 = tmp_path / "best3"
+    monkeypatch.setattr(sys, "argv", ["drv", "--out-dir", str(out3), "--opcd-best-dir", str(best3)])
+    assert drv.main() == 0
+    assert syntax_errors == []
+    done3 = json.loads((out3 / "STAGE1_DONE.json").read_text(encoding="utf-8"))
+    assert done3["step4b_combine_status"] == "nonfatal_rc_1"
+    assert "step5_opcd" not in done3["steps_completed"]
+    assert "step6_eval_opcd" not in done3["steps_completed"]
+    assert "step7_amalia_strat_mcq" in done3["steps_completed"]
+    assert (out3 / "opcd_rollouts").is_dir()
+
+    # 4) `--resume` sobre `out1` salta passos já no Mac; e ledger esgotado bloqueia alocação de GPU!
+    fail_ruler_rc["step2"] = 0
+    fail_ruler_rc["step4b"] = 0
     fail_ruler_rc["step5b"] = 0
     monkeypatch.setattr(sys, "argv", ["drv", "--out-dir", str(out1), "--opcd-best-dir", str(best1), "--resume"])
     assert drv.main() == 0

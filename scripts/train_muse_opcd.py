@@ -216,7 +216,8 @@ def main() -> int:
     ap.add_argument("--kl-mode", choices=["reverse_kl", "forward_kl", "jsd"], default="reverse_kl")
     ap.add_argument("--kl-temperature", type=float, default=1.0)
     ap.add_argument("--sft-alpha", type=float, default=0.05, help="Âncora NLL ligeira sobre os tokens do rollout (0=KL puro).")
-    ap.add_argument("--max-seq-len", type=int, default=3072)
+    ap.add_argument("--max-seq-len", type=int, default=4096)
+    ap.add_argument("--max-drop-pct", type=float, default=10.0, help="Aborta antes do 1.º passo se descartados > X%%.")
     ap.add_argument("--lora-r", type=int, default=32)
     ap.add_argument("--lora-alpha", type=int, default=64)
     ap.add_argument("--lora-dropout", type=float, default=0.05)
@@ -250,6 +251,7 @@ def main() -> int:
 
     examples: list[dict[str, Any]] = []
     dropped = 0
+    dropped_by_num_turns: dict[str, int] = {}
     for row in raw_rows:
         ex = render_opcd_example(
             tokenizer,
@@ -261,10 +263,19 @@ def main() -> int:
         )
         if ex is None:
             dropped += 1
+            s_msgs = row.get("student_messages") or row.get("messages_prompt") or []
+            nt = str(int(row.get("num_turns", sum(1 for m in s_msgs if m.get("role") == "user"))))
+            dropped_by_num_turns[nt] = dropped_by_num_turns.get(nt, 0) + 1
         else:
             examples.append(ex)
     if not examples:
         raise RuntimeError("Nenhum exemplo OPCD válido após alinhamento!")
+    drop_pct = 100.0 * dropped / max(1, len(raw_rows))
+    if drop_pct > args.max_drop_pct:
+        raise RuntimeError(
+            f"ABORTADO antes do 1.º passo: descartados {dropped}/{len(raw_rows)} ({drop_pct:.1f}% > limite {args.max_drop_pct:.1f}%), "
+            f"por n.º de turnos: {dropped_by_num_turns}."
+        )
     n_chat = sum(1 for e in examples if e["kind"] == "chat")
     n_rep = len(examples) - n_chat
     n_rev = sum(1 for e in examples if e["kl_mode"] == "reverse_kl")
@@ -486,6 +497,8 @@ def main() -> int:
         "num_forward_kl": n_fwd,
         "num_sft_alpha_zero": n_sft0,
         "dropped": dropped,
+        "drop_pct": round(drop_pct, 2),
+        "dropped_by_num_turns": dict(sorted(dropped_by_num_turns.items())),
         "max_seq_len": args.max_seq_len,
         "lr": args.lr,
         "epochs": args.epochs,
