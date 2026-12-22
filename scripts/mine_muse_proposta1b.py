@@ -299,6 +299,7 @@ def process_conversation_proposta1b(
     verify_effort: str = "medium",
     max_pairs_per_conv: int = 2,
     conv_timeout_s: float = 240.0,
+    force_eval_sys: bool = False,
 ) -> tuple[list[dict[str, Any]], Counter[str]]:
     """Gera a conversa multi-turno inteira, corrige e verifica qualquer turno (incl. turno 1)."""
     local_stats: Counter[str] = Counter()
@@ -311,7 +312,7 @@ def process_conversation_proposta1b(
     eff_turns = [u0] + user_turns[1:]
     full_prompt_txt = f"{g_ctx}\n" + "\n".join(user_turns)
 
-    used_eval_sys = bool(item.get("use_eval_system_prompt", False))
+    used_eval_sys = True if force_eval_sys else bool(item.get("use_eval_system_prompt", False))
     sys_prefix = [{"role": "system", "content": DEFAULT_PT_PT_SYSTEM_PROMPT}] if used_eval_sys else []
     history_msgs: list[dict[str, Any]] = []
 
@@ -435,6 +436,8 @@ def main() -> int:
     ap.add_argument("--seed", type=int, default=20261222)
     ap.add_argument("--max-pairs-per-conv", type=int, default=2)
     ap.add_argument("--max-per-swap", type=int, default=15, help="Teto de pares por palavra trocada.")
+    ap.add_argument("--force-eval-sys-prompt", action="store_true", help="Força DEFAULT_PT_PT_SYSTEM_PROMPT em 100% das conversas (95,2% limpas na auditoria QA).")
+    ap.add_argument("--extra-done-convs", type=Path, default=None, help="Ficheiro done_convs.txt adicional a saltar (evita repetir conversas já mineradas).")
     args = ap.parse_args()
 
     from camoes.detector.ptpt_purity import get_ptpt_dictionary
@@ -457,6 +460,8 @@ def main() -> int:
     done_log = args.out_path.with_suffix(".done_convs.txt")
     if done_log.exists():
         done_convs.update(line.strip() for line in done_log.read_text(encoding="utf-8").splitlines() if line.strip())
+    if args.extra_done_convs is not None and args.extra_done_convs.exists():
+        done_convs.update(line.strip() for line in args.extra_done_convs.read_text(encoding="utf-8").splitlines() if line.strip())
 
     swap_counts: Counter[str] = Counter()
     for r in existing:
@@ -505,6 +510,7 @@ def main() -> int:
                 verify_effort=args.verify_effort,
                 max_pairs_per_conv=args.max_pairs_per_conv,
                 conv_timeout_s=args.conv_timeout_s,
+                force_eval_sys=args.force_eval_sys_prompt,
             )
             in_flight[fut] = it
 

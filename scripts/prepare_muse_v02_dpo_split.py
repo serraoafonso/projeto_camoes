@@ -33,7 +33,7 @@ from camoes.data.minimal_edit_dpo import changed_words, check_integral_ptpt_vari
 from camoes.eval.prompts import DEFAULT_PT_PT_SYSTEM_PROMPT  # noqa: E402
 
 
-# Trocas erradas identificadas na leitura dos 171 pares da Proposta 1b (excluir do treino/validação)
+# Trocas erradas ou pares auditados com pré-AO90 residual a excluir do treino/validação
 EXCLUDED_BAD_SWAPS: tuple[tuple[str, str], ...] = (
     ("portuguesa", "adaptada"),
     ("costelinha", "costeletas"),
@@ -41,6 +41,12 @@ EXCLUDED_BAD_SWAPS: tuple[tuple[str, str], ...] = (
     ("porquê que", "por que"),
     ("dreno", "escoadouro"),
     ("não me interpretem mal", "sem ofender"),
+)
+
+EXCLUDED_AUDITED_TASK_IDS: frozenset[str] = frozenset(
+    {
+        "m5v02_sd_phase4_portugal_culture_103_t1",  # pré-AO90 residual (meses maiúsculos + 'ruptura')
+    }
 )
 
 
@@ -74,26 +80,37 @@ def _pair_text_for_decontam(row: dict[str, Any]) -> str:
 
 def build_v02_split(
     *,
-    mined_path: Path,
+    mined_path: Path | list[Path],
     prompts_path: Path,
     out_dir: Path,
     val_size: int = 40,
     qa_sample_size: int = 60,
     seed: int = 20261222,
+    only_eval_sys_mined: bool = False,
 ) -> dict[str, Any]:
     rng = random.Random(seed)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    # 1. Carregar pares minerados Proposta 1b (deduplicar por task_id e filtrar trocas erradas auditadas)
-    mined_raw = _load_jsonl(mined_path)
+    # 1. Carregar pares minerados Proposta 1b (suporta múltiplos ficheiros, deduplica por task_id e filtra)
+    mined_paths = [mined_path] if isinstance(mined_path, Path) else list(mined_path)
+    mined_raw: list[dict[str, Any]] = []
+    for mp in mined_paths:
+        mined_raw.extend(_load_jsonl(mp))
     seen_ids: set[str] = set()
     mined_pairs: list[dict[str, Any]] = []
     excluded_bad_swaps: list[dict[str, str]] = []
+    excluded_no_sys = 0
     for r in mined_raw:
         tid = str(r["task_id"])
         if tid in seen_ids:
             continue
         seen_ids.add(tid)
+        if only_eval_sys_mined and not bool(r.get("used_eval_system_prompt", False)):
+            excluded_no_sys += 1
+            continue
+        if tid in EXCLUDED_AUDITED_TASK_IDS:
+            excluded_bad_swaps.append({"task_id": tid, "matched": "audited_task_id"})
+            continue
         bad_hit = _has_excluded_bad_swap(r)
         if bad_hit:
             excluded_bad_swaps.append({"task_id": tid, "matched": bad_hit})
@@ -220,7 +237,9 @@ def build_v02_split(
 
     manifest = {
         "seed": seed,
+        "only_eval_sys_mined": only_eval_sys_mined,
         "mined_input_count": len(mined_raw),
+        "excluded_no_sys_count": excluded_no_sys,
         "excluded_bad_swaps_count": len(excluded_bad_swaps),
         "excluded_bad_swaps": excluded_bad_swaps,
         "mined_after_audit_filter_count": len(mined_pairs),
@@ -252,12 +271,13 @@ def build_v02_split(
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--mined", type=Path, default=ROOT / "data/phase5/muse_v02/dpo_p1b_mined.jsonl")
+    ap.add_argument("--mined", type=Path, nargs="+", default=[ROOT / "data/phase5/muse_v02/dpo_p1b_mined.jsonl"])
     ap.add_argument("--prompts", type=Path, default=ROOT / "data/phase5/muse_v02/dpo_prompts.jsonl")
     ap.add_argument("--out-dir", type=Path, default=ROOT / "data/phase5/muse_v02")
     ap.add_argument("--val-size", type=int, default=40)
     ap.add_argument("--qa-sample-size", type=int, default=60)
     ap.add_argument("--seed", type=int, default=20261222)
+    ap.add_argument("--only-eval-sys-mined", action="store_true", help="Mantém apenas pares minerados com used_eval_system_prompt=True (95,2% limpos na auditoria QA).")
     args = ap.parse_args()
     m = build_v02_split(
         mined_path=args.mined,
@@ -266,6 +286,7 @@ def main() -> int:
         val_size=args.val_size,
         qa_sample_size=args.qa_sample_size,
         seed=args.seed,
+        only_eval_sys_mined=args.only_eval_sys_mined,
     )
     print(json.dumps(m, indent=2, ensure_ascii=False))
     return 0
