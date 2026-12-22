@@ -25,13 +25,14 @@ import argparse
 import difflib
 import json
 import os
+import random
 import re
 import sys
 import threading
 import time
 import unicodedata
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 from typing import Any
 
@@ -223,46 +224,64 @@ def apply_dual_order_line_verification(
     rewritten: str,
     *,
     verify_effort: str = "medium",
+    deadline: float | None = None,
 ) -> tuple[str, dict[str, Any]]:
-    """Verifica cada bloco de linhas editado nas duas ordens; reverte ao original os que perderem."""
+    """Verifica cada bloco de linhas editado nas duas ordens EM PARALELO; reverte ao original os que perderem."""
     a_lines = original.split("\n")
     b_lines = rewritten.split("\n")
-    out_lines: list[str] = []
-    kept_hunks = 0
-    reverted_hunks = 0
-    hunk_log: list[dict[str, Any]] = []
+    opcodes = list(difflib.SequenceMatcher(None, a_lines, b_lines, autojunk=False).get_opcodes())
 
-    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a_lines, b_lines, autojunk=False).get_opcodes():
+    # Identificar hunks elegíveis para verificação paralela
+    pending_hunks: list[tuple[int, str, str]] = []
+    pre_results: dict[int, tuple[bool, dict[str, Any]]] = {}
+    for idx, (tag, i1, i2, j1, j2) in enumerate(opcodes):
         if tag == "equal":
-            out_lines.extend(a_lines[i1:i2])
             continue
         orig_seg = a_lines[i1:i2]
         edit_seg = b_lines[j1:j2]
         orig_txt = "\n".join(orig_seg).strip()
         edit_txt = "\n".join(edit_seg).strip()
         if not orig_txt or not edit_txt or orig_txt == edit_txt:
-            # Inserção/remoção pura de linha vazia ou bloco inteiro -> reverter (evita apagar secções!)
-            out_lines.extend(orig_seg)
-            reverted_hunks += 1
-            hunk_log.append({"kept": False, "reason": "empty_or_structural_hunk"})
+            pre_results[idx] = (False, {"kept": False, "reason": "empty_or_structural_hunk"})
             continue
-
-        # Se este hunk em si introduz termo bloqueado ou maiúscula interna, reverter sem gastar GPU!
         ok_q, q_reason, _ = check_proposta1b_edit_quality(orig_txt, edit_txt)
         if not ok_q:
-            out_lines.extend(orig_seg)
-            reverted_hunks += 1
-            hunk_log.append({"kept": False, "reason": f"precheck_{q_reason}"})
+            pre_results[idx] = (False, {"kept": False, "reason": f"precheck_{q_reason}"})
             continue
+        pending_hunks.append((idx, orig_txt, edit_txt))
 
-        keep, o1, o2 = verify_hunk_dual_order(gen, orig_txt, edit_txt, verify_effort=verify_effort)
+    if pending_hunks:
+        def _verify_one(entry: tuple[int, str, str]) -> tuple[int, bool, str, str]:
+            h_idx, o_txt, e_txt = entry
+            if deadline is not None and time.perf_counter() > deadline:
+                return h_idx, False, "TIMEOUT", "SKIP"
+            keep, o1, o2 = verify_hunk_dual_order(gen, o_txt, e_txt, verify_effort=verify_effort)
+            return h_idx, keep, o1, o2
+
+        if len(pending_hunks) == 1:
+            h_idx, keep, o1, o2 = _verify_one(pending_hunks[0])
+            pre_results[h_idx] = (keep, {"kept": keep, "o1": o1, "o2": o2})
+        else:
+            with ThreadPoolExecutor(max_workers=min(6, len(pending_hunks))) as vex:
+                for h_idx, keep, o1, o2 in vex.map(_verify_one, pending_hunks):
+                    pre_results[h_idx] = (keep, {"kept": keep, "o1": o1, "o2": o2})
+
+    out_lines: list[str] = []
+    kept_hunks = 0
+    reverted_hunks = 0
+    hunk_log: list[dict[str, Any]] = []
+    for idx, (tag, i1, i2, j1, j2) in enumerate(opcodes):
+        if tag == "equal":
+            out_lines.extend(a_lines[i1:i2])
+            continue
+        keep, info = pre_results[idx]
         if keep:
-            out_lines.extend(edit_seg)
+            out_lines.extend(b_lines[j1:j2])
             kept_hunks += 1
         else:
-            out_lines.extend(orig_seg)
+            out_lines.extend(a_lines[i1:i2])
             reverted_hunks += 1
-        hunk_log.append({"kept": keep, "o1": o1, "o2": o2})
+        hunk_log.append(info)
 
     final_text = "\n".join(out_lines)
     return final_text, {
@@ -279,10 +298,12 @@ def process_conversation_proposta1b(
     rewrite_effort: str = "low",
     verify_effort: str = "medium",
     max_pairs_per_conv: int = 2,
+    conv_timeout_s: float = 240.0,
 ) -> tuple[list[dict[str, Any]], Counter[str]]:
     """Gera a conversa multi-turno inteira, corrige e verifica qualquer turno (incl. turno 1)."""
     local_stats: Counter[str] = Counter()
     pairs_out: list[dict[str, Any]] = []
+    deadline = time.perf_counter() + conv_timeout_s
 
     user_turns = list(item["user_turns"])
     g_ctx = str(item.get("grounding_context") or "").strip()
@@ -297,6 +318,9 @@ def process_conversation_proposta1b(
     for t_idx, u_turn in enumerate(eff_turns):
         if len(pairs_out) >= max_pairs_per_conv:
             break
+        if time.perf_counter() > deadline:
+            local_stats["conv_timeout_4m"] += 1
+            break
 
         target_prompt = sys_prefix + history_msgs + [{"role": "user", "content": u_turn}]
         gen_res = gen.complete(target_prompt, reasoning_effort="low", temperature=0.30, max_tokens=1536)
@@ -310,6 +334,9 @@ def process_conversation_proposta1b(
         if is_mostly_english(orig):
             local_stats["turn_english"] += 1
             break
+        if time.perf_counter() > deadline:
+            local_stats["conv_timeout_4m"] += 1
+            break
 
         # Passo 2: Reescrita direta v2 (effort=low)
         rw_msgs = build_direct_rewrite_critic_messages(eff_turns[: t_idx + 1], orig)
@@ -322,10 +349,13 @@ def process_conversation_proposta1b(
             local_stats["rewrite_empty_or_length"] += 1
         elif rw_raw == orig:
             local_stats["turn_clean_no_edit"] += 1
+        elif time.perf_counter() > deadline:
+            local_stats["conv_timeout_4m"] += 1
+            break
         else:
-            # Passo 3: Verificação linha a linha nas duas ordens (A/B e B/A)
+            # Passo 3: Verificação linha a linha nas duas ordens (A/B e B/A) em paralelo
             verified_text, v_info = apply_dual_order_line_verification(
-                gen, orig, rw_raw, verify_effort=verify_effort
+                gen, orig, rw_raw, verify_effort=verify_effort, deadline=deadline
             )
             if v_info["kept_hunks"] == 0 or verified_text == orig:
                 local_stats["verify_all_hunks_reverted"] += 1
@@ -394,12 +424,15 @@ def main() -> int:
     ap.add_argument("--dpo-prompts", type=Path, default=ROOT / "data/phase5/muse_v02/dpo_prompts.jsonl")
     ap.add_argument("--out-path", type=Path, default=ROOT / "data/phase5/muse_v02/dpo_p1b_mined.jsonl")
     ap.add_argument("--summary-path", type=Path, default=ROOT / "data/phase5/muse_v02/dpo_p1b_summary.json")
-    ap.add_argument("--concurrency", type=int, default=96)
+    ap.add_argument("--concurrency", type=int, default=160)
     ap.add_argument("--rewrite-effort", choices=["low", "medium"], default="low")
     ap.add_argument("--verify-effort", choices=["low", "medium"], default="medium")
     ap.add_argument("--conv-limit", type=int, default=None, help="Limite de conversas multi-turno a processar.")
     ap.add_argument("--target-pairs", type=int, default=500, help="Alvo de pares minerados (para ao atingir).")
-    ap.add_argument("--max-minutes", type=float, default=80.0, help="Teto de tempo GPU em minutos.")
+    ap.add_argument("--max-minutes", type=float, default=60.0, help="Teto de tempo GPU em minutos.")
+    ap.add_argument("--conv-timeout-s", type=float, default=240.0, help="Limite por conversa em segundos (4 min).")
+    ap.add_argument("--tail-cutoff", type=int, default=5, help="Termina logo se sobrarem < N conversas sem novas na fila.")
+    ap.add_argument("--seed", type=int, default=20261222)
     ap.add_argument("--max-pairs-per-conv", type=int, default=2)
     ap.add_argument("--max-per-swap", type=int, default=15, help="Teto de pares por palavra trocada.")
     args = ap.parse_args()
@@ -410,7 +443,7 @@ def main() -> int:
     print(f"[INFO] Proposta 1b (DirectRewrite + DualOrderVerify) | hunspell={d_obj is not None}", flush=True)
 
     all_prompts = _load_jsonl(args.dpo_prompts)
-    # Usar APENAS conversas multi-turno (`block == 'MT'` e `len(user_turns) >= 2`)
+    # Usar APENAS conversas multi-turno (`len(user_turns) >= 2`)
     mt_prompts = [
         r for r in all_prompts
         if r.get("kind") == "mine_minimal_edit" and len(r.get("user_turns") or []) >= 2
@@ -421,7 +454,6 @@ def main() -> int:
     args.out_path.parent.mkdir(parents=True, exist_ok=True)
     existing = _load_jsonl(args.out_path)
     done_convs = {str(r.get("conv_id") or r["task_id"].rsplit("_t", 1)[0]) for r in existing}
-    # Registar conversas já processadas (mesmo que tenham gerado 0 pares) num ficheiro auxiliar
     done_log = args.out_path.with_suffix(".done_convs.txt")
     if done_log.exists():
         done_convs.update(line.strip() for line in done_log.read_text(encoding="utf-8").splitlines() if line.strip())
@@ -433,26 +465,53 @@ def main() -> int:
             swap_counts[str(sk)] += 1
 
     pending = [it for it in mt_prompts if str(it["task_id"]) not in done_convs]
+    # Baralhar ordem das conversas pendentes para uma paragem antecipada não excluir nenhuma fonte!
+    random.Random(args.seed).shuffle(pending)
+
     print(
         f"=== [Proposta 1b] mt_prompts={len(mt_prompts)}, convs_já_vistas={len(done_convs)}, "
         f"pendentes={len(pending)}, pares_já_guardados={len(existing)}, target={args.target_pairs}, "
-        f"max_min={args.max_minutes}, c={args.concurrency} ===",
+        f"max_min={args.max_minutes}, c={args.concurrency}, tail_cutoff={args.tail_cutoff} ===",
         flush=True,
     )
 
-    gen = MuseVLLMGenerator(base_url=args.base_url, model=args.model, api_key=args.api_key, timeout=240.0)
+    gen = MuseVLLMGenerator(base_url=args.base_url, model=args.model, api_key=args.api_key, timeout=180.0, max_retries=2)
     t0 = time.perf_counter()
-    lock = threading.Lock()
     agg_stats: Counter[str] = Counter()
     total_saved = len(existing)
     kept_new = 0
     convs_processed = 0
     stopped_reason = "completed_pool"
 
-    batch_sz = max(args.concurrency, 96)
-    with args.out_path.open("a", encoding="utf-8") as fh, done_log.open("a", encoding="utf-8") as dfh:
-        with ThreadPoolExecutor(max_workers=max(1, args.concurrency)) as ex:
-            for b_start in range(0, len(pending), batch_sz):
+    # Sliding-window executor: mantém exatamente `concurrency` conversas ativas em contínuo (0 caudas entre lotes!)
+    ex = ThreadPoolExecutor(max_workers=max(1, args.concurrency))
+    in_flight: dict[Any, dict[str, Any]] = {}
+    p_iter = iter(pending)
+    queue_exhausted = False
+
+    def _refill() -> None:
+        nonlocal queue_exhausted
+        while not queue_exhausted and len(in_flight) < args.concurrency:
+            try:
+                it = next(p_iter)
+            except StopIteration:
+                queue_exhausted = True
+                break
+            fut = ex.submit(
+                process_conversation_proposta1b,
+                gen,
+                it,
+                rewrite_effort=args.rewrite_effort,
+                verify_effort=args.verify_effort,
+                max_pairs_per_conv=args.max_pairs_per_conv,
+                conv_timeout_s=args.conv_timeout_s,
+            )
+            in_flight[fut] = it
+
+    try:
+        with args.out_path.open("a", encoding="utf-8") as fh, done_log.open("a", encoding="utf-8") as dfh:
+            _refill()
+            while in_flight:
                 elapsed_min = (time.perf_counter() - t0) / 60.0
                 if total_saved >= args.target_pairs:
                     stopped_reason = f"target_pairs_reached:{total_saved}"
@@ -460,53 +519,49 @@ def main() -> int:
                 if elapsed_min >= args.max_minutes:
                     stopped_reason = f"max_minutes_reached:{elapsed_min:.1f}m"
                     break
+                if queue_exhausted and len(in_flight) < args.tail_cutoff:
+                    stopped_reason = f"tail_cutoff_remaining:{len(in_flight)}"
+                    break
 
-                chunk = pending[b_start : b_start + batch_sz]
-                futs = {
-                    ex.submit(
-                        process_conversation_proposta1b,
-                        gen,
-                        it,
-                        rewrite_effort=args.rewrite_effort,
-                        verify_effort=args.verify_effort,
-                        max_pairs_per_conv=args.max_pairs_per_conv,
-                    ): it
-                    for it in chunk
-                }
-                for fut in as_completed(futs):
-                    it = futs[fut]
+                done_set, _ = wait(in_flight.keys(), timeout=15.0, return_when=FIRST_COMPLETED)
+                for fut in done_set:
+                    it = in_flight.pop(fut)
                     try:
                         pairs, st = fut.result()
                     except Exception as exc:
                         pairs, st = [], Counter({f"err:{type(exc).__name__}": 1})
-                    with lock:
-                        convs_processed += 1
-                        agg_stats.update(st)
-                        dfh.write(str(it["task_id"]) + "\n")
-                        dfh.flush()
-                        for rec in pairs:
-                            if total_saved >= args.target_pairs:
-                                agg_stats["dropped_after_target"] += 1
-                                continue
-                            sk = rec.get("primary_swap")
-                            if sk and swap_counts[str(sk)] >= args.max_per_swap:
-                                agg_stats["dropped_swap_cap"] += 1
-                                continue
-                            if sk:
-                                swap_counts[str(sk)] += 1
-                            fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
-                            fh.flush()
-                            total_saved += 1
-                            kept_new += 1
+                    convs_processed += 1
+                    agg_stats.update(st)
+                    dfh.write(str(it["task_id"]) + "\n")
+                    dfh.flush()
+                    for rec in pairs:
+                        if total_saved >= args.target_pairs:
+                            agg_stats["dropped_after_target"] += 1
+                            continue
+                        sk = rec.get("primary_swap")
+                        if sk and swap_counts[str(sk)] >= args.max_per_swap:
+                            agg_stats["dropped_swap_cap"] += 1
+                            continue
+                        if sk:
+                            swap_counts[str(sk)] += 1
+                        fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+                        fh.flush()
+                        total_saved += 1
+                        kept_new += 1
 
-                        if convs_processed % 25 == 0 or convs_processed == len(pending) or total_saved >= args.target_pairs:
-                            el = max(0.01, time.perf_counter() - t0)
-                            print(
-                                f"  [P1b] convs={convs_processed}/{len(pending)} "
-                                f"({convs_processed/el:.2f} conv/s, saved={total_saved}/{args.target_pairs}, "
-                                f"{el/60:.1f}m) top={agg_stats.most_common(5)}",
-                                flush=True,
-                            )
+                    if convs_processed % 25 == 0 or total_saved >= args.target_pairs:
+                        el = max(0.01, time.perf_counter() - t0)
+                        print(
+                            f"  [P1b] convs={convs_processed}/{len(pending)} (in_flight={len(in_flight)}, "
+                            f"{convs_processed/el:.2f} conv/s, saved={total_saved}/{args.target_pairs}, "
+                            f"{el/60:.1f}m) top={agg_stats.most_common(5)}",
+                            flush=True,
+                        )
+                if total_saved < args.target_pairs and ((time.perf_counter() - t0) / 60.0) < args.max_minutes:
+                    _refill()
+    finally:
+        # Não bloquear à espera de eventuais stragglers descartados pelo tail_cutoff / max_minutes!
+        ex.shutdown(wait=False, cancel_futures=True)
 
     summary = {
         "mode": "proposta1b_dual_verify",
@@ -526,6 +581,9 @@ def main() -> int:
     }
     args.summary_path.write_text(json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8")
     print("\n[CONCLUÍDO Proposta 1b]:", json.dumps(summary, indent=2, ensure_ascii=False), flush=True)
+    # os._exit(0) se houver threads straggler pendentes de HTTP para libertar o processo de imediato
+    if in_flight:
+        os._exit(0)
     return 0
 
 
