@@ -73,15 +73,18 @@ AUDITED_PHASE4_MINIMAL_AO90_IDS: frozenset[str] = frozenset(
 )
 
 
-# 6 prompts excluídos por proximidade temática ao `camoes_eval_60` (sinalizados antes do treino)
-EXCLUDED_CAMOES_EVAL_60_THEMATIC_IDS: frozenset[str] = frozenset(
+# Fingerprints excluídos por proximidade temática ao `camoes_eval_60` (incl. colisões de índice `018`)
+EXCLUDED_CAMOES_EVAL_60_FINGERPRINTS: frozenset[str] = frozenset(
     {
-        "m5v02_sd_everyday_095",
-        "m5v02_sd_phase4_e_116",
-        "m5v02_sd_everyday_018",
-        "m5v02_sd_phase4_p_026",
-        "m5v02_sd_everyday_089",
-        "m5v02_sd_phase4_e_117",
+        "4cfd253017272930",  # phase4_everyday_conversational_seeds (ralo do chuveiro)
+        "36aefa6e0eb0b572",  # phase4_everyday_conversational_seeds (despedida de solteiro)
+        "44aa9519550db838",  # phase4_portugal_culture_seeds (mudar de emprego / aviso prévio)
+        "ca132c86334077ca",  # everyday_pt_v14_seeds (aspirador vertical)
+        "69eafa5aa4c7814b",  # everyday_pt_v14_seeds (ensino secundário)
+        "0150b8f99be5c285",  # everyday_pt_v14_seeds (disjuntor do quadro elétrico)
+        "67ab9a3bec0b548f",  # everyday_pt_v10_seeds (colisão 018)
+        "ccaabb456950a236",  # everyday_pt_v11_seeds (colisão 018)
+        "de608c407e3aab6f",  # everyday_pt_v12_seeds (colisão 018)
     }
 )
 
@@ -139,8 +142,6 @@ def build_muse_v02_dpo_prompts(
         domain: str,
         grounding_context: str = "",
     ) -> bool:
-        if task_id in EXCLUDED_CAMOES_EVAL_60_THEMATIC_IDS:
-            return False
         clean_turns = [str(t).strip() for t in turns if str(t).strip()][:3]
         if len(clean_turns) < 2:
             return False
@@ -156,7 +157,7 @@ def build_muse_v02_dpo_prompts(
         if len(g_ctx) > 1500:
             g_ctx = g_ctx[:1500].rsplit(" ", 1)[0] + "…"
         fp = _prompt_fingerprint(clean_turns, g_ctx)
-        if fp in seen_fp:
+        if fp in seen_fp or fp in EXCLUDED_CAMOES_EVAL_60_FINGERPRINTS:
             return False
         seen_fp.add(fp)
         mine_items.append(
@@ -192,10 +193,11 @@ def build_muse_v02_dpo_prompts(
             continue
         rows = _load_jsonl(spath)
         rng.shuffle(rows)
+        short_src = fname.replace("_seeds.jsonl", "").replace(".jsonl", "")
         for idx, row in enumerate(rows):
             turns = row.get("turns") or row.get("user_turns") or []
             _try_add_multiturn(
-                f"{tag}_sd_{fname[:8]}_{idx:03d}",
+                f"{tag}_sd_{short_src}_{idx:03d}",
                 list(turns),
                 source=src_name,
                 license_str="apache-2.0",
