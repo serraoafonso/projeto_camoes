@@ -20,6 +20,7 @@ exatamente nas escolhas lexicais/ortográficas, com margem naturalmente controla
 from __future__ import annotations
 
 import difflib
+import json
 import re
 from dataclasses import asdict, dataclass, field
 from typing import Any
@@ -28,7 +29,7 @@ from camoes.detector.analyzer import analyze_text, strip_non_prose
 from camoes.detector.ao90 import analyze_pre_ao90
 from camoes.detector.ptpt_purity import check_ptpt_purity
 
-MINIMAL_EDIT_VERSION = "0.3.0"
+MINIMAL_EDIT_VERSION = "0.4.0"
 
 # Léxico pt-BR / espanholismos / pré-AO90 de hifenização frequentes no `Muse-Glimmer-1.5` que o
 # detetor `rules.py` ou `ao90.py` ainda não cobre (verificados na auditoria cega de 60 pares).
@@ -68,8 +69,6 @@ EXTRA_LEXICAL_HINTS: dict[str, str] = {
     "baldeação": "transbordo",
     "baldeações": "transbordos",
     "autopeças": "peças automóvel",
-    "maçaneta": "puxador",
-    "maçanetas": "puxadores",
     "bagageiro": "bagageira",
     "embrague": "embraiagem",
     "bocina": "buzina",
@@ -210,7 +209,13 @@ class MinimalEditReport:
         return asdict(self)
 
 
-def collect_flags(text: str, *, prompt_text: str = "") -> list[EditFlag]:
+def collect_flags(
+    text: str,
+    *,
+    prompt_text: str = "",
+    rule_scope: str = "all",
+    include_extra_hints: bool = True,
+) -> list[EditFlag]:
     """Lista deduplicada de falhas pt-PT corrigíveis numa resposta (ignora código e raciocínio)."""
     flags: list[EditFlag] = []
     seen: set[tuple[str, str]] = set()
@@ -222,12 +227,12 @@ def collect_flags(text: str, *, prompt_text: str = "") -> list[EditFlag]:
         seen.add(key)
         flags.append(EditFlag(kind=kind, text=matched.strip(), suggestion=suggestion.strip()))
 
-    for m in analyze_text(text, rule_scope="all").matches:
+    for m in analyze_text(text, rule_scope=rule_scope).matches:
         _add("pt_br", m.matched_text, m.suggestion_pt_pt)
     for m in analyze_pre_ao90(text).matches:
         _add("pre_ao90", m.matched_text, m.suggestion_ao90)
 
-    rep = check_ptpt_purity(text, prompt_text=prompt_text, rule_scope="all", check_oov=False)
+    rep = check_ptpt_purity(text, prompt_text=prompt_text, rule_scope=rule_scope, check_oov=False)
     for w in rep.spanish_hits:
         _add("spanish", w, "substituir pelo termo corrente em Portugal")
     for w in rep.english_hits:
@@ -235,23 +240,24 @@ def collect_flags(text: str, *, prompt_text: str = "") -> list[EditFlag]:
     for w in rep.gender_hits:
         _add("gender", w, "corrigir o género/concordância")
 
-    prompt_lower = (prompt_text or "").lower()
-    prose_raw = strip_non_prose(text)
-    prose = prose_raw.lower()
-    for word, sug in EXTRA_LEXICAL_HINTS.items():
-        if word in prompt_lower:
-            continue
-        if re.search(rf"(?<!\w){re.escape(word)}(?!\w)", prose):
-            _add("lexical_hint", word, sug)
-
-    for pattern, ctx_re, sug in _CONTEXTUAL_HINTS:
-        if ctx_re is not None and not ctx_re.search(prose_raw):
-            continue
-        for m in pattern.finditer(prose_raw):
-            matched = m.group(0).strip()
-            if matched.lower() in prompt_lower:
+    if include_extra_hints:
+        prompt_lower = (prompt_text or "").lower()
+        prose_raw = strip_non_prose(text)
+        prose = prose_raw.lower()
+        for word, sug in EXTRA_LEXICAL_HINTS.items():
+            if word in prompt_lower:
                 continue
-            _add("lexical_hint", matched, sug)
+            if re.search(rf"(?<!\w){re.escape(word)}(?!\w)", prose):
+                _add("lexical_hint", word, sug)
+
+        for pattern, ctx_re, sug in _CONTEXTUAL_HINTS:
+            if ctx_re is not None and not ctx_re.search(prose_raw):
+                continue
+            for m in pattern.finditer(prose_raw):
+                matched = m.group(0).strip()
+                if matched.lower() in prompt_lower:
+                    continue
+                _add("lexical_hint", matched, sug)
     return flags
 
 
@@ -303,11 +309,18 @@ def validate_minimal_edit(
     prompt_text: str = "",
     min_similarity: float = 0.90,
     max_length_delta: float = 0.08,
+    rule_scope: str = "all",
+    include_extra_hints: bool = True,
+    check_integral_variety: bool = False,
 ) -> tuple[str, MinimalEditReport]:
     """Valida uma reescrita de edição mínima. Devolve `(chosen_normalizado, relatório)`."""
     chosen = _strip_wrappers(rewritten)
-    flags_before = collect_flags(original, prompt_text=prompt_text)
-    flags_after = collect_flags(chosen, prompt_text=prompt_text)
+    flags_before = collect_flags(
+        original, prompt_text=prompt_text, rule_scope=rule_scope, include_extra_hints=include_extra_hints
+    )
+    flags_after = collect_flags(
+        chosen, prompt_text=prompt_text, rule_scope=rule_scope, include_extra_hints=include_extra_hints
+    )
 
     sim = difflib.SequenceMatcher(None, original, chosen, autojunk=False).ratio()
     length_ratio = len(chosen) / max(1, len(original))
@@ -326,9 +339,258 @@ def validate_minimal_edit(
     if _structure_signature(original) != _structure_signature(chosen):
         reasons.append("structure_changed")
 
+    if check_integral_variety:
+        ok_var, var_markers = check_integral_ptpt_variety(chosen, prompt_text=prompt_text)
+        if not ok_var:
+            reasons.append(f"integral_ptbr:{'+'.join(var_markers[:4])}")
+
     # Não pode introduzir palavras fora do dicionário pt-PT que não existiam no original.
-    rep_o = check_ptpt_purity(original, prompt_text=prompt_text, check_oov=True, max_oov=10_000)
-    rep_c = check_ptpt_purity(chosen, prompt_text=prompt_text, check_oov=True, max_oov=10_000)
+    rep_o = check_ptpt_purity(original, prompt_text=prompt_text, rule_scope=rule_scope, check_oov=True, max_oov=10_000)
+    rep_c = check_ptpt_purity(chosen, prompt_text=prompt_text, rule_scope=rule_scope, check_oov=True, max_oov=10_000)
+    orig_oov = {w.lower() for w in rep_o.oov_words}
+    new_oov = sorted({w for w in (x.lower() for x in rep_c.oov_words) if w not in orig_oov})
+    if new_oov:
+        reasons.append(f"new_oov:{len(new_oov)}")
+    if rep_c.cjk_hits > rep_o.cjk_hits:
+        reasons.append("new_foreign_script")
+
+    report = MinimalEditReport(
+        accepted=not reasons,
+        reasons=reasons,
+        similarity=round(sim, 4),
+        length_ratio=round(length_ratio, 4),
+        flags_before=len(flags_before),
+        flags_after=len(flags_after),
+        new_oov=new_oov,
+    )
+    return chosen, report
+
+
+# ---------------------------------------------------------------------------
+# Filtro de variedade integral pt-PT vs pt-BR (Ciclo 2 — docs/PHASE5_V01_BLIND_AUDIT.md §5, §10)
+# ---------------------------------------------------------------------------
+# Instituições/termos exclusivamente brasileiros: bastam 1 ocorrência (fora do prompt) para rejeitar.
+_HARD_BR_INSTITUTIONS_RE = re.compile(
+    r"\b(?:CPF|CNPJ|DETRAN|PROCON|FGTS|IRPF|IBGE|CNH|boleto\s+banc[aá]rio|Pix|SUS|INSS|IPTU|holerite)\b",
+    re.UNICODE,
+)
+
+# Marcas lexicais/morfossintáticas de pt-BR (incluindo as que o detetor `core` não cobre):
+# rejeita-se o `chosen` se acumular >= 2 marcas distintas fora do prompt.
+_INTEGRAL_PTBR_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("voce", re.compile(r"\bvoc[eê]s?\b", re.IGNORECASE | re.UNICODE)),
+    ("gerenciar", re.compile(r"\bgerenci(?:ar|a|am|ando|amento|e|es|ei)\b", re.IGNORECASE | re.UNICODE)),
+    ("porcentagem", re.compile(r"\bporcentagen?s?\b", re.IGNORECASE | re.UNICODE)),
+    ("estoque", re.compile(r"\bestoques?\b", re.IGNORECASE | re.UNICODE)),
+    ("horario_de_pico", re.compile(r"\bhor[aá]rios?\s+de\s+pico\b|\bhora\s+de\s+pico\b", re.IGNORECASE | re.UNICODE)),
+    ("parada_transporte", re.compile(r"\b(?:na|da|uma|pela)\s+parada\b|\bparada\s+de\s+(?:[oô]nibus|autocarro|metr[oô]|comboio|trem)\b", re.IGNORECASE | re.UNICODE)),
+    ("cadastrar", re.compile(r"\bcadastr(?:ar|o|os|ado|ados|ada|adas|e|ando|amento)\b", re.IGNORECASE | re.UNICODE)),
+    ("bonus_br", re.compile(r"\bb[oô]nus\b", re.IGNORECASE | re.UNICODE)),
+    ("frete", re.compile(r"\bfretes?\b", re.IGNORECASE | re.UNICODE)),
+    ("treinamento", re.compile(r"\btreinamentos?\b", re.IGNORECASE | re.UNICODE)),
+    ("aplicativo", re.compile(r"\baplicativos?\b", re.IGNORECASE | re.UNICODE)),
+    ("usuario", re.compile(r"\busu[aá]rios?\b", re.IGNORECASE | re.UNICODE)),
+    ("celular", re.compile(r"\bcelulares?\b", re.IGNORECASE | re.UNICODE)),
+    ("tela_ecra", re.compile(r"\b(?:na|da|a)\s+tela\b|\btela\s+(?:do|de|t[aá]til|sens[ií]vel)\b", re.IGNORECASE | re.UNICODE)),
+    ("planejar", re.compile(r"\bplanej(?:ar|e|a|am|ando|amento)\b", re.IGNORECASE | re.UNICODE)),
+    ("compartilhar", re.compile(r"\bcompartilh(?:ar|e|a|am|ando|amento)\b", re.IGNORECASE | re.UNICODE)),
+    ("parcelar", re.compile(r"\bparcel(?:ar|e|a|am|ando|amento)\b", re.IGNORECASE | re.UNICODE)),
+    ("aluguel", re.compile(r"\balugu[eé]i?s?\b|\baluguel\b", re.IGNORECASE | re.UNICODE)),
+    ("sindico", re.compile(r"\bs[ií]ndic[oa]s?\b", re.IGNORECASE | re.UNICODE)),
+    ("praticidade", re.compile(r"\bpraticidade\b", re.IGNORECASE | re.UNICODE)),
+    ("confiavel", re.compile(r"\bconfi[aá]ve(?:l|is)\b", re.IGNORECASE | re.UNICODE)),
+    ("acessar", re.compile(r"\bacess(?:ar|e|a|am|ando)\b", re.IGNORECASE | re.UNICODE)),
+    ("geladeira", re.compile(r"\bgeladeiras?\b", re.IGNORECASE | re.UNICODE)),
+    ("banheiro", re.compile(r"\bbanheiros?\b", re.IGNORECASE | re.UNICODE)),
+    ("onibus", re.compile(r"\b[oô]nibus\b", re.IGNORECASE | re.UNICODE)),
+    ("metro_br", re.compile(r"\bmetr[oô]s?\b", re.IGNORECASE | re.UNICODE)),
+    ("cafe_da_manha", re.compile(r"\bcaf[eé]\s+da\s+manh[aã]\b", re.IGNORECASE | re.UNICODE)),
+    ("suco", re.compile(r"\bsucos?\b", re.IGNORECASE | re.UNICODE)),
+    ("sorvete", re.compile(r"\bsorvetes?\b", re.IGNORECASE | re.UNICODE)),
+    ("abobrinha", re.compile(r"\babobrinhas?\b", re.IGNORECASE | re.UNICODE)),
+    ("berinjela", re.compile(r"\bberinjelas?\b", re.IGNORECASE | re.UNICODE)),
+    ("agua_sanitaria", re.compile(r"\b[aá]gua\s+sanit[aá]ria\b", re.IGNORECASE | re.UNICODE)),
+    ("reparo_br", re.compile(r"\breparos?\b", re.IGNORECASE | re.UNICODE)),
+    ("ponto_de_onibus", re.compile(r"\bpontos?\s+de\s+(?:[oô]nibus|autocarro)\b", re.IGNORECASE | re.UNICODE)),
+    ("gerundio_prog", re.compile(r"\b(?:estou|est[aá]|est[aã]o|estamos|estava|estavam|estar)\s+[a-zà-ÿ]{3,}(?:ando|endo|indo)\b", re.IGNORECASE | re.UNICODE)),
+    ("proclise_inicio", re.compile(r"(?:^|[.!?]\s+)(?:Me|Te|Se|Nos|Lhe|Lhes)\s+[a-záéíóúâêôãõç]{3,}\b", re.UNICODE)),
+    ("para_com_voce", re.compile(r"\b(?:para|com|de)\s+voc[eê]\b", re.IGNORECASE | re.UNICODE)),
+    ("procure_por", re.compile(r"\bprocur(?:e|a|ar)\s+por\b", re.IGNORECASE | re.UNICODE)),
+    ("beneficia_se_br", re.compile(r"\bse\s+benefici(?:a|am)\b", re.IGNORECASE | re.UNICODE)),
+    ("acrescimos_br", re.compile(r"\bacr[eé]scimos\b", re.IGNORECASE | re.UNICODE)),
+    ("refrigerador", re.compile(r"\brefrigerador(?:es)?\b", re.IGNORECASE | re.UNICODE)),
+    ("encanador", re.compile(r"\bencanador(?:es)?\b", re.IGNORECASE | re.UNICODE)),
+    ("pedestre", re.compile(r"\bpedestres?\b", re.IGNORECASE | re.UNICODE)),
+    ("grama_relva", re.compile(r"\bgrama\b", re.IGNORECASE | re.UNICODE)),
+    ("calca_sing_br", re.compile(r"\b(?:a|uma|sua|minha)\s+cal[cç]a\b", re.IGNORECASE | re.UNICODE)),
+    ("porcelanato", re.compile(r"\bporcelanatos?\b", re.IGNORECASE | re.UNICODE)),
+    ("rejunte", re.compile(r"\brejuntes?\b", re.IGNORECASE | re.UNICODE)),
+    ("coifa", re.compile(r"\bcoifas?\b", re.IGNORECASE | re.UNICODE)),
+    ("isopor", re.compile(r"\bisopor\b", re.IGNORECASE | re.UNICODE)),
+    ("papelao", re.compile(r"\bpapel[aã]o\b", re.IGNORECASE | re.UNICODE)),
+    ("plastico_bolha", re.compile(r"\b(?:pl[aá]stico|papel\s+de)\s+bolha\b", re.IGNORECASE | re.UNICODE)),
+    ("baba_ama", re.compile(r"\bbab[aá]s?\b", re.IGNORECASE | re.UNICODE)),
+    ("baldeacao", re.compile(r"\bbaldea[cç](?:[aã]o|[oõ]es)\b", re.IGNORECASE | re.UNICODE)),
+    ("porta_malas", re.compile(r"\bporta-malas\b|\bbagageiro\b", re.IGNORECASE | re.UNICODE)),
+    ("acostamento", re.compile(r"\bacostamento\b", re.IGNORECASE | re.UNICODE)),
+    ("travesseiro", re.compile(r"\btravesseiros?\b", re.IGNORECASE | re.UNICODE)),
+    ("bueiro", re.compile(r"\bbueiros?\b", re.IGNORECASE | re.UNICODE)),
+    ("brecho", re.compile(r"\bbrech[oó]s?\b", re.IGNORECASE | re.UNICODE)),
+    ("vitrine", re.compile(r"\bvitrines?\b", re.IGNORECASE | re.UNICODE)),
+)
+
+
+def check_integral_ptpt_variety(text: str, *, prompt_text: str = "") -> tuple[bool, list[str]]:
+    """Rejeita respostas em pt-BR remendado (mesmo quando passam o detetor `core`).
+
+    Devolve `(is_clean_ptpt, markers_found)`:
+    - Rejeita de imediato com >= 1 instituição/termo exclusivamente brasileiro (CPF, CNPJ, Pix, etc.)
+      ausente do prompt.
+    - Rejeita se encontrar >= 2 marcas distintas de pt-BR ausentes do prompt (ex.: `você` +
+      `gerenciar`, `porcentagem`, `estoque`, `horários de pico`, `parada`, etc.).
+    """
+    prose = strip_non_prose(text, strip_thinking=True)
+    prompt_l = (prompt_text or "").lower()
+    markers: list[str] = []
+
+    for m in _HARD_BR_INSTITUTIONS_RE.finditer(prose):
+        tok = m.group(0)
+        if tok.lower() not in prompt_l:
+            markers.append(f"br_inst:{tok}")
+    if markers:
+        return False, sorted(set(markers))
+
+    for name, pat in _INTEGRAL_PTBR_PATTERNS:
+        m = pat.search(prose)
+        if not m:
+            continue
+        matched_l = m.group(0).lower()
+        # Ignorar se o termo exato veio do prompt (exceto 'você', que não justifica responder em pt-BR integral)
+        if name != "voce" and matched_l in prompt_l:
+            continue
+        # "grama" é válido em pt-PT quando é unidade de massa (ex.: "100 gramas", "uma grama" não, "um grama")
+        if name == "grama_relva" and re.search(r"\b(?:\d+|um|meio|cada)\s+grama\b", prose, re.IGNORECASE):
+            continue
+        markers.append(name)
+
+    return len(markers) < 2, markers
+
+
+# ---------------------------------------------------------------------------
+# Crítico LLM (Proposta 1 — docs/PHASE5_V01_BLIND_AUDIT.md §9–10)
+# ---------------------------------------------------------------------------
+def build_llm_critic_messages(
+    user_turns: list[str] | str,
+    original: str,
+) -> list[dict[str, str]]:
+    """Constrói o prompt para o próprio Muse (`effort=high`) ler, diagnosticar e corrigir com edição mínima."""
+    if isinstance(user_turns, str):
+        context_block = user_turns.strip()
+    else:
+        context_block = "\n".join(f"Turno {i+1} (utilizador): {u}" for i, u in enumerate(user_turns))
+
+    system = (
+        "És um revisor editorial nativo de Português Europeu (pt-PT, Acordo Ortográfico de 1990), "
+        "extremamente rigoroso e preciso.\n"
+        "Vais ler uma resposta de assistente ao pedido de um utilizador e fazer duas coisas:\n"
+        "1. Detetar TODAS as falhas concretas de língua em pt-PT (AO90):\n"
+        "   - Gramática e sintaxe pt-PT: colocação pronominal (próclise/ênclise/mesóclise), regência verbal "
+        "(ex.: «precisa de», «gostar de», «esquecer-se de»), conjugação correta (imperativo/conjuntivo, "
+        "nunca infinitivo pessoal errado nem misturar «tu» e «você» na mesma resposta), concordância de "
+        "género/número, «Porque é que» em vez de «Porquê» em interrogativas diretas.\n"
+        "   - Vocabulário e construções pt-BR (mesmo subtis: ex. «gerenciar», «porcentagem», «estoque», "
+        "«horário de pico», «parada», «cadastrar», «aplicativo», «travesseiro», «bueiro», «água sanitária», "
+        "«porcelanato», «rejunte», «piso» por pavimento, gerúndio progressivo «estar fazendo» em vez de "
+        "«estar a fazer», «para você»/«com você» em vez de «para si»/«consigo»).\n"
+        "   - Ortografia e hifenização pré-AO90 (consoantes mudas eliminadas como «tecto/sector/óptimo/acção», "
+        "acentos diferenciais antigos como «pára/pêra/vêem/pára-brisas», hífens abolidos como "
+        "«fim-de-semana/dia-a-dia/jardim-de-infância/anti-bolor/extra-longo/semi-reboque»).\n"
+        "   - Espanholismos, inglês desnecessário, calques estranhos e palavras inventadas ou estropiadas.\n"
+        "2. NÃO alteres português europeu já correto e natural (ex.: «consertar», «maçaneta», "
+        "«guarda-roupa», «valeu a pena», «legal» em sentido jurídico, termos técnicos consagrados). "
+        "NÃO mudes factos, conteúdo, estrutura Markdown, listas, ordem nem comprimento.\n\n"
+        "Responde APENAS num bloco JSON válido (sem texto fora do JSON):\n"
+        '- Se a resposta já for pt-PT (AO90) natural e gramaticalmente correta: {"status": "clean", "issues": []}\n'
+        '- Se houver falhas reais a corrigir: {"status": "edited", "issues": [{"original": "...", "fix": "...", '
+        '"category": "grammar|pt_br|ao90|calque|agreement|register|typo|spanish|english"}], '
+        '"rewritten": "<texto completo corrigido com EDIÇÃO MÍNIMA>"}'
+    )
+    user = (
+        f"Contexto do utilizador:\n{context_block}\n\n"
+        f"Resposta a rever:\n<<<\n{original}\n>>>"
+    )
+    return [{"role": "system", "content": system}, {"role": "user", "content": user}]
+
+
+def parse_llm_critic_response(raw_text: str) -> dict[str, Any] | None:
+    """Extrai o JSON estruturado devolvido pelo crítico LLM (tolera cercas ```json)."""
+    txt = (raw_text or "").strip()
+    if not txt:
+        return None
+    if txt.startswith("```"):
+        txt = re.sub(r"^```(?:json)?\s*", "", txt)
+        txt = re.sub(r"\s*```$", "", txt).strip()
+    start = txt.find("{")
+    end = txt.rfind("}")
+    if start == -1 or end == -1 or end <= start:
+        return None
+    try:
+        obj = json.loads(txt[start : end + 1])
+    except Exception:
+        return None
+    if not isinstance(obj, dict):
+        return None
+    status = str(obj.get("status") or "").strip().lower()
+    issues = obj.get("issues") if isinstance(obj.get("issues"), list) else []
+    rewritten = obj.get("rewritten")
+    if isinstance(rewritten, str):
+        rewritten = _strip_wrappers(rewritten)
+    return {"status": status, "issues": issues, "rewritten": rewritten}
+
+
+def validate_critic_minimal_edit(
+    original: str,
+    rewritten: str,
+    *,
+    prompt_text: str = "",
+    min_similarity: float = 0.84,
+    max_length_delta: float = 0.10,
+    rule_scope: str = "core",
+) -> tuple[str, MinimalEditReport]:
+    """Valida uma edição mínima proposta pelo crítico LLM (`effort=high`).
+
+    Garante:
+    - alteração real (`chosen != original`), sem reescrita de conteúdo (`similarity >= 0.84`,
+      `|Δlen| <= 10%`, mesma estrutura Markdown);
+    - zero marcas `rule_scope="core"` e zero pré-AO90 restantes;
+    - passa o filtro de variedade integral `check_integral_ptpt_variety` (bloqueia pt-BR remendado!);
+    - zero novos OOV e zero CJK introduzidos.
+    """
+    chosen = _strip_wrappers(rewritten)
+    flags_before = collect_flags(original, prompt_text=prompt_text, rule_scope=rule_scope, include_extra_hints=False)
+    flags_after = collect_flags(chosen, prompt_text=prompt_text, rule_scope=rule_scope, include_extra_hints=False)
+
+    sim = difflib.SequenceMatcher(None, original, chosen, autojunk=False).ratio()
+    length_ratio = len(chosen) / max(1, len(original))
+
+    reasons: list[str] = []
+    if chosen == original:
+        reasons.append("unchanged")
+    if flags_after:
+        reasons.append(f"still_flagged_core:{len(flags_after)}")
+    if sim < min_similarity:
+        reasons.append(f"low_similarity:{sim:.3f}")
+    if abs(length_ratio - 1.0) > max_length_delta:
+        reasons.append(f"length_drift:{length_ratio:.3f}")
+    if _structure_signature(original) != _structure_signature(chosen):
+        reasons.append("structure_changed")
+
+    ok_var, var_markers = check_integral_ptpt_variety(chosen, prompt_text=prompt_text)
+    if not ok_var:
+        reasons.append(f"integral_ptbr:{'+'.join(var_markers[:4])}")
+
+    rep_o = check_ptpt_purity(original, prompt_text=prompt_text, rule_scope=rule_scope, check_oov=True, max_oov=10_000)
+    rep_c = check_ptpt_purity(chosen, prompt_text=prompt_text, rule_scope=rule_scope, check_oov=True, max_oov=10_000)
     orig_oov = {w.lower() for w in rep_o.oov_words}
     new_oov = sorted({w for w in (x.lower() for x in rep_c.oov_words) if w not in orig_oov})
     if new_oov:

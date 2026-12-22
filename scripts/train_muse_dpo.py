@@ -43,8 +43,8 @@ from muse_utils import (  # noqa: E402
     MUSE_LORA_TARGET_MODULES_REGEX,
     MUSE_MODEL_ID,
     chunked_muse_lm_head_logp_and_nll,
-    isolate_last_assistant_turn_labels,
     load_muse_bf16_text_gpu,
+    mask_muse_dpo_response_body_only,
     render_muse_sft_example,
 )
 
@@ -118,8 +118,8 @@ def _render_muse_dpo_pair(
     if ch_ex is None or rej_ex is None:
         return None
 
-    ch_labels = isolate_last_assistant_turn_labels(ch_ex["labels"])
-    rej_labels = isolate_last_assistant_turn_labels(rej_ex["labels"])
+    ch_labels = mask_muse_dpo_response_body_only(ch_ex["input_ids"], ch_ex["labels"])
+    rej_labels = mask_muse_dpo_response_body_only(rej_ex["input_ids"], rej_ex["labels"])
     if sum(1 for x in ch_labels if x != -100) < 4 or sum(1 for x in rej_labels if x != -100) < 4:
         return None
 
@@ -131,6 +131,10 @@ def _render_muse_dpo_pair(
         bg_weight=diff_bg_weight,
         context_window=diff_context_window,
     )
+    edited_tokens = max(
+        1.0,
+        0.5 * (float(diff_stats["chosen_diff_tokens"]) + float(diff_stats["rejected_diff_tokens"])),
+    )
     return {
         "task_id": row.get("task_id", ""),
         "chosen_ids": ch_ex["input_ids"],
@@ -140,7 +144,81 @@ def _render_muse_dpo_pair(
         "rejected_labels": rej_labels,
         "rejected_weights": r_weights,
         "diff_stats": diff_stats,
+        "edited_tokens": edited_tokens,
         "reason": row.get("reason", ""),
+    }
+
+
+def _evaluate_dpo_val_pairs(
+    base_gen_model: Any,
+    val_pairs: list[dict[str, Any]],
+    *,
+    dev: torch.device,
+    out_mult: float,
+    softcap: float | None,
+    beta: float,
+    chunk_size: int,
+) -> dict[str, float]:
+    """Avalia o conjunto fixo de validação DPO sem gradiente e devolve margem por token editado e rewards/chosen."""
+    was_training = base_gen_model.training
+    base_gen_model.eval()
+    margins: list[float] = []
+    margins_per_tok: list[float] = []
+    rw_cs: list[float] = []
+    rw_rs: list[float] = []
+    hits = 0
+    with torch.no_grad():
+        for p in val_pairs:
+            c_ids = torch.tensor([p["chosen_ids"]], dtype=torch.long, device=dev)
+            c_lbl = torch.tensor([p["chosen_labels"]], dtype=torch.long, device=dev)
+            c_w = torch.tensor([p["chosen_weights"]], dtype=torch.float32, device=dev)
+            r_ids = torch.tensor([p["rejected_ids"]], dtype=torch.long, device=dev)
+            r_lbl = torch.tensor([p["rejected_labels"]], dtype=torch.long, device=dev)
+            r_w = torch.tensor([p["rejected_weights"]], dtype=torch.float32, device=dev)
+
+            c_out = base_gen_model.model(input_ids=c_ids, attention_mask=torch.ones_like(c_ids), use_cache=False)
+            pol_cw, _, _ = chunked_muse_lm_head_logp_and_nll(
+                c_out.last_hidden_state,
+                base_gen_model.lm_head,
+                c_lbl,
+                output_multiplier=out_mult,
+                final_logit_softcapping=softcap,
+                weights=c_w,
+                chunk_size=chunk_size,
+            )
+            del c_out
+
+            r_out = base_gen_model.model(input_ids=r_ids, attention_mask=torch.ones_like(r_ids), use_cache=False)
+            pol_rw, _, _ = chunked_muse_lm_head_logp_and_nll(
+                r_out.last_hidden_state,
+                base_gen_model.lm_head,
+                r_lbl,
+                output_multiplier=out_mult,
+                final_logit_softcapping=softcap,
+                weights=r_w,
+                chunk_size=chunk_size,
+            )
+            del r_out
+
+            rw_c = beta * (float(pol_cw.cpu().item()) - p["ref_chosen_wlogp"])
+            rw_r = beta * (float(pol_rw.cpu().item()) - p["ref_rejected_wlogp"])
+            m = rw_c - rw_r
+            margins.append(m)
+            margins_per_tok.append(m / max(1.0, float(p.get("edited_tokens", 1.0))))
+            rw_cs.append(rw_c)
+            rw_rs.append(rw_r)
+            if m > 0.0:
+                hits += 1
+            del c_ids, c_lbl, c_w, r_ids, r_lbl, r_w
+    if was_training:
+        base_gen_model.train()
+    n = max(1, len(val_pairs))
+    return {
+        "val_margin": round(sum(margins) / n, 4),
+        "val_margin_per_token": round(sum(margins_per_tok) / n, 4),
+        "val_rewards/chosen": round(sum(rw_cs) / n, 4),
+        "val_rewards/rejected": round(sum(rw_rs) / n, 4),
+        "val_accuracy": round(hits / n, 4),
     }
 
 
@@ -149,6 +227,8 @@ def main() -> int:
     ap.add_argument("--model-id", default=MUSE_MODEL_ID)
     ap.add_argument("--sft-adapter", type=Path, default=None, help="Adaptador SFT opcional a fundir in-place antes do DPO.")
     ap.add_argument("--dataset", type=Path, required=True)
+    ap.add_argument("--val-dataset", type=Path, default=None, help="Dataset fixo de validação DPO (ex.: 40 pares).")
+    ap.add_argument("--val-every", type=int, default=10, help="Avaliar --val-dataset a cada N passos.")
     ap.add_argument("--output-dir", type=Path, required=True)
     ap.add_argument("--max-seq-len", type=int, default=1792)
     ap.add_argument("--lora-r", type=int, default=32)
@@ -169,7 +249,9 @@ def main() -> int:
     ap.add_argument("--warmup-ratio", type=float, default=0.10)
     ap.add_argument("--weight-decay", type=float, default=0.01)
     ap.add_argument("--max-grad-norm", type=float, default=1.0)
-    ap.add_argument("--max-margin-guard", type=float, default=2.6)
+    ap.add_argument("--max-margin-guard", type=float, default=2.6, help="Travão legado de margem somada (desativado se --max-margin-per-token for definido).")
+    ap.add_argument("--max-margin-per-token", type=float, default=None, help="Travão por token editado (ex.: 0.30). Avaliado em --val-dataset (ou média móvel de treino se sem val).")
+    ap.add_argument("--min-chosen-reward", type=float, default=-0.50, help="Travão de colapso de chosen na validação/treino (ex.: -0.50).")
     ap.add_argument("--optimizer", choices=["adamw8bit", "adamw"], default="adamw8bit")
     ap.add_argument("--chunk-size", type=int, default=256)
     ap.add_argument("--fixed-date", default=MUSE_DEFAULT_TRAIN_DATE)
@@ -232,16 +314,33 @@ def main() -> int:
         flush=True,
     )
 
-    # 4. Pré-calcular reference log-probs UMA SÓ VEZ antes de anexar o LoRA DPO
+    val_pairs: list[dict[str, Any]] = []
+    if args.val_dataset is not None and args.val_dataset.exists():
+        val_raw = [json.loads(line) for line in args.val_dataset.read_text(encoding="utf-8").splitlines() if line.strip()]
+        for row in val_raw:
+            vp = _render_muse_dpo_pair(
+                tokenizer,
+                row,
+                max_seq_len=args.max_seq_len,
+                fixed_date=args.fixed_date,
+                diff_bg_weight=args.diff_bg_weight,
+                diff_context_window=args.diff_context_window,
+            )
+            if vp is not None:
+                val_pairs.append(vp)
+        print(f"[INFO] Pares de validação fixa DPO: {len(val_pairs)} (de {len(val_raw)} em {args.val_dataset})", flush=True)
+
+    # 4. Pré-calcular reference log-probs UMA SÓ VEZ antes de anexar o LoRA DPO (treino + validação)
     dev = model.model.language_model.embed_tokens.weight.device
     text_cfg = model.config.text_config
     out_mult = float(getattr(text_cfg, "output_multiplier", 1.0))
     softcap = getattr(text_cfg, "final_logit_softcapping", None)
     model.eval()
     t_ref = time.perf_counter()
-    print("[INFO] A pré-calcular reference log-probs (modelo referência congelado)...", flush=True)
+    all_ref_pairs = pairs + val_pairs
+    print(f"[INFO] A pré-calcular reference log-probs ({len(pairs)} treino + {len(val_pairs)} val)...", flush=True)
     with torch.no_grad():
-        for idx, p in enumerate(pairs, start=1):
+        for idx, p in enumerate(all_ref_pairs, start=1):
             c_ids = torch.tensor([p["chosen_ids"]], dtype=torch.long, device=dev)
             c_lbl = torch.tensor([p["chosen_labels"]], dtype=torch.long, device=dev)
             c_w = torch.tensor([p["chosen_weights"]], dtype=torch.float32, device=dev)
@@ -278,8 +377,8 @@ def main() -> int:
             p["ref_chosen_rawlogp"] = float(ref_craw.cpu().item())
             p["ref_rejected_rawlogp"] = float(ref_rraw.cpu().item())
             del c_ids, c_lbl, c_w, r_ids, r_lbl, r_w
-            if idx % 100 == 0 or idx == len(pairs):
-                print(f"  [ref_logps] {idx}/{len(pairs)} ({time.perf_counter() - t_ref:.1f}s)", flush=True)
+            if idx % 100 == 0 or idx == len(all_ref_pairs):
+                print(f"  [ref_logps] {idx}/{len(all_ref_pairs)} ({time.perf_counter() - t_ref:.1f}s)", flush=True)
 
     gc.collect()
     if torch.cuda.is_available():
@@ -335,8 +434,12 @@ def main() -> int:
     peft_model.train()
     optimizer.zero_grad(set_to_none=True)
     history: list[dict[str, Any]] = []
+    val_history: list[dict[str, Any]] = []
     recent_margins: list[float] = []
+    recent_margins_per_tok: list[float] = []
+    recent_rw_c: list[float] = []
     early_stopped = False
+    early_stop_reason: str | None = None
     t_start = time.perf_counter()
 
     acc = {
@@ -346,6 +449,7 @@ def main() -> int:
         "rw_c": 0.0,
         "rw_r": 0.0,
         "margin": 0.0,
+        "margin_per_tok": 0.0,
         "raw_margin": 0.0,
         "hit": 0.0,
         "n": 0,
@@ -409,6 +513,7 @@ def main() -> int:
         acc["rw_r"] += float(rw_r.detach().cpu().item())
         m_val = float(margin.detach().cpu().item())
         acc["margin"] += m_val
+        acc["margin_per_tok"] += m_val / max(1.0, float(p.get("edited_tokens", 1.0)))
         acc["raw_margin"] += float(raw_margin.detach().cpu().item())
         acc["hit"] += 1.0 if m_val > 0.0 else 0.0
         acc["n"] += 1
@@ -427,10 +532,15 @@ def main() -> int:
 
             n = max(1, acc["n"])
             step_margin = acc["margin"] / n
+            step_margin_per_tok = acc["margin_per_tok"] / n
             step_rw_c = acc["rw_c"] / n
             recent_margins.append(step_margin)
+            recent_margins_per_tok.append(step_margin_per_tok)
+            recent_rw_c.append(step_rw_c)
             if len(recent_margins) > 6:
                 recent_margins.pop(0)
+                recent_margins_per_tok.pop(0)
+                recent_rw_c.pop(0)
 
             entry = {
                 "step": opt_step,
@@ -441,6 +551,7 @@ def main() -> int:
                 "rewards/chosen": round(step_rw_c, 4),
                 "rewards/rejected": round(acc["rw_r"] / n, 4),
                 "rewards/margins": round(step_margin, 4),
+                "rewards/margin_per_token": round(step_margin_per_tok, 4),
                 "rewards/raw_margins": round(acc["raw_margin"] / n, 4),
                 "rewards/accuracies": round(acc["hit"] / n, 4),
                 "grad_norm": round(grad_norm, 4),
@@ -455,20 +566,63 @@ def main() -> int:
                 print(
                     f"  [Muse-DPO {opt_step:03d}/{total_opt_steps}] "
                     f"loss={entry['loss']:.4f} margin={entry['rewards/margins']:+.3f} "
-                    f"(raw={entry['rewards/raw_margins']:+.3f}) rw_c={entry['rewards/chosen']:+.3f} "
+                    f"(per_tok={entry['rewards/margin_per_token']:+.3f}) rw_c={entry['rewards/chosen']:+.3f} "
                     f"acc={entry['rewards/accuracies']:.2f} lr={lr_now:.2e} ({entry['elapsed_s']:.0f}s)",
                     flush=True,
                 )
 
-            if opt_step >= 12 and len(recent_margins) >= 5:
-                avg_m = sum(recent_margins) / len(recent_margins)
-                if avg_m > args.max_margin_guard:
-                    print(
-                        f"  [GUARD] Paragem antecipada limpa no passo {opt_step}: "
-                        f"margem média móvel {avg_m:.3f} > {args.max_margin_guard:.3f}.",
-                        flush=True,
-                    )
+            # Avaliação fixa em --val-dataset a cada --val-every passos (e no fim)
+            if val_pairs and (opt_step % args.val_every == 0 or opt_step == total_opt_steps):
+                vm = _evaluate_dpo_val_pairs(
+                    base_gen_model,
+                    val_pairs,
+                    dev=dev,
+                    out_mult=out_mult,
+                    softcap=softcap,
+                    beta=args.beta,
+                    chunk_size=args.chunk_size,
+                )
+                vm["step"] = opt_step
+                val_history.append(vm)
+                print(
+                    f"  [VAL step {opt_step:03d}] margin={vm['val_margin']:+.3f} "
+                    f"per_tok={vm['val_margin_per_token']:+.3f} rw_c={vm['val_rewards/chosen']:+.3f} "
+                    f"acc={vm['val_accuracy']:.2f}",
+                    flush=True,
+                )
+                if args.max_margin_per_token is not None and vm["val_margin_per_token"] > args.max_margin_per_token:
                     early_stopped = True
+                    early_stop_reason = f"val_margin_per_token={vm['val_margin_per_token']:.4f} > {args.max_margin_per_token}"
+                    print(f"  [GUARD] Paragem antecipada (val): {early_stop_reason}", flush=True)
+                    if not history or history[-1]["step"] != opt_step:
+                        history.append(entry)
+                    break
+                if vm["val_rewards/chosen"] < args.min_chosen_reward:
+                    early_stopped = True
+                    early_stop_reason = f"val_rewards/chosen={vm['val_rewards/chosen']:.4f} < {args.min_chosen_reward}"
+                    print(f"  [GUARD] Paragem antecipada (val): {early_stop_reason}", flush=True)
+                    if not history or history[-1]["step"] != opt_step:
+                        history.append(entry)
+                    break
+
+            # Fallback de guarda sobre treino quando não há --val-dataset
+            if not val_pairs and opt_step >= 12 and len(recent_margins) >= 5:
+                if args.max_margin_per_token is not None:
+                    avg_mpt = sum(recent_margins_per_tok) / len(recent_margins_per_tok)
+                    avg_rwc = sum(recent_rw_c) / len(recent_rw_c)
+                    if avg_mpt > args.max_margin_per_token:
+                        early_stopped = True
+                        early_stop_reason = f"train_margin_per_token={avg_mpt:.4f} > {args.max_margin_per_token}"
+                    elif avg_rwc < args.min_chosen_reward:
+                        early_stopped = True
+                        early_stop_reason = f"train_rewards/chosen={avg_rwc:.4f} < {args.min_chosen_reward}"
+                elif args.max_margin_guard > 0:
+                    avg_m = sum(recent_margins) / len(recent_margins)
+                    if avg_m > args.max_margin_guard:
+                        early_stopped = True
+                        early_stop_reason = f"train_margin={avg_m:.3f} > {args.max_margin_guard:.3f}"
+                if early_stopped:
+                    print(f"  [GUARD] Paragem antecipada no passo {opt_step}: {early_stop_reason}", flush=True)
                     if not history or history[-1]["step"] != opt_step:
                         history.append(entry)
                     break
@@ -484,8 +638,12 @@ def main() -> int:
         "model_id": args.model_id,
         "sft_adapter": str(args.sft_adapter) if args.sft_adapter else None,
         "dataset": str(args.dataset),
+        "val_dataset": str(args.val_dataset) if args.val_dataset else None,
         "num_pairs": len(pairs),
+        "num_val_pairs": len(val_pairs),
         "dropped_pairs": dropped,
+        "max_margin_per_token": args.max_margin_per_token,
+        "min_chosen_reward": args.min_chosen_reward,
         "beta": args.beta,
         "rpo_alpha": args.rpo_alpha,
         "diff_bg_weight": args.diff_bg_weight,
@@ -499,9 +657,11 @@ def main() -> int:
         "steps_completed": opt_step,
         "total_steps_planned": total_opt_steps,
         "early_stopped_margin_guard": early_stopped,
+        "early_stop_reason": early_stop_reason,
         "peak_vram_gib": round(peak_gb, 2),
         "elapsed_s": round(time.perf_counter() - t_start, 1),
         "final_metrics": history[-1] if history else None,
+        "val_curve": val_history,
         "curve": history,
     }
     (args.output_dir / "train_summary.json").write_text(

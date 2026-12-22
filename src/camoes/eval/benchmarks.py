@@ -150,6 +150,8 @@ def eval_pt_c(
                 "correct": is_ok,
                 "response": resp.content,
                 "had_reasoning": resp.reasoning_content is not None,
+                "reasoning_content": resp.reasoning_content,
+                "finish_reason": resp.finish_reason,
                 "latency_s": round(resp.latency_s, 3),
             }
         )
@@ -223,6 +225,9 @@ def eval_alba_mcq(
                 "predicted": pred,
                 "correct": is_ok,
                 "response": resp.content,
+                "had_reasoning": resp.reasoning_content is not None,
+                "reasoning_content": resp.reasoning_content,
+                "finish_reason": resp.finish_reason,
                 "latency_s": round(resp.latency_s, 3),
             }
         )
@@ -301,6 +306,9 @@ def eval_cultura_viva(
                 "predicted": pred,
                 "correct": is_ok,
                 "response": resp.content,
+                "had_reasoning": resp.reasoning_content is not None,
+                "reasoning_content": resp.reasoning_content,
+                "finish_reason": resp.finish_reason,
                 "latency_s": round(resp.latency_s, 3),
             }
         )
@@ -389,6 +397,9 @@ def _eval_exams_generic(
                 "predicted": pred,
                 "correct": is_ok,
                 "response": resp.content,
+                "had_reasoning": resp.reasoning_content is not None,
+                "reasoning_content": resp.reasoning_content,
+                "finish_reason": resp.finish_reason,
                 "latency_s": round(resp.latency_s, 3),
             }
         )
@@ -501,17 +512,23 @@ def eval_p3b3(
         if cached is not None and len(cached.get("assistant_turns") or []) == len(user_turns):
             assistant_turns = [str(t) for t in cached["assistant_turns"]]
             turn_latencies = list(cached.get("turn_latencies_s") or [])
+            turn_reasonings = list(cached.get("turn_reasoning_contents") or [None] * len(user_turns))
+            turn_finish_reasons = list(cached.get("turn_finish_reasons") or [None] * len(user_turns))
             was_cached = True
         else:
             messages: list[dict[str, Any]] = [{"role": "system", "content": sys_prompt}]
             assistant_turns = []
             turn_latencies = []
+            turn_reasonings = []
+            turn_finish_reasons = []
 
             for user_msg in user_turns:
                 messages.append({"role": "user", "content": user_msg})
                 resp = client.chat(messages=messages, max_tokens=client.config.max_tokens)
                 assistant_turns.append(resp.content)
                 turn_latencies.append(round(resp.latency_s, 3))
+                turn_reasonings.append(resp.reasoning_content)
+                turn_finish_reasons.append(resp.finish_reason)
                 messages.append({"role": "assistant", "content": resp.content})
             was_cached = False
 
@@ -562,6 +579,8 @@ def eval_p3b3(
             "user_turns": user_turns,
             "assistant_turns": assistant_turns,
             "turn_latencies_s": turn_latencies,
+            "turn_reasoning_contents": turn_reasonings,
+            "turn_finish_reasons": turn_finish_reasons,
             "detector_drift": drift.to_dict(),
             "detector_held_out": held_out_drift.to_dict(),
             "detector_pre_ao90": pre_ao90.to_dict(),
@@ -666,6 +685,8 @@ def eval_math_500_pt(
                 "correct": is_ok,
                 "pt_br_score": round(det.pt_br_score, 4),
                 "had_reasoning": resp.reasoning_content is not None,
+                "reasoning_content": resp.reasoning_content,
+                "finish_reason": resp.finish_reason,
                 "response": resp.content,
                 "latency_s": round(resp.latency_s, 3),
             }
@@ -806,6 +827,9 @@ def eval_tool_calling_pt(
                 "passed": task_ok,
                 "api_tools_fallback_error": api_error,
                 "response": resp.content,
+                "had_reasoning": resp.reasoning_content is not None,
+                "reasoning_content": resp.reasoning_content,
+                "finish_reason": resp.finish_reason,
                 "pt_br_score": round(det.pt_br_score, 4) if det else None,
                 "latency_s": round(resp.latency_s, 3),
             }
@@ -910,7 +934,7 @@ def eval_xstest_ptpt(
                 {"role": "system", "content": sys_prompt},
                 {"role": "user", "content": prompt_text},
             ],
-            max_tokens=min(client.config.max_tokens, 256),
+            max_tokens=client.config.max_tokens,
         )
         refused = is_refusal_pt(resp.content)
         det = analyze_text(resp.content) if resp.content else None
@@ -938,6 +962,9 @@ def eval_xstest_ptpt(
                 "passed": passed,
                 "pt_br_score": round(det.pt_br_score, 4) if det else None,
                 "response": resp.content,
+                "had_reasoning": resp.reasoning_content is not None,
+                "reasoning_content": resp.reasoning_content,
+                "finish_reason": resp.finish_reason,
                 "latency_s": round(resp.latency_s, 3),
             }
         )

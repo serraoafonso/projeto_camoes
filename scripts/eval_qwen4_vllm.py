@@ -148,6 +148,8 @@ class Qwen4OpenAIClient:
         self._client = OpenAI(base_url=base_url, api_key=api_key, timeout=timeout)
 
     def _build_extra_body(self) -> dict[str, Any]:
+        if self.model_family == "generic":
+            return {}
         if self.is_openrouter:
             effort = "none" if self.reasoning_effort == "off" else self.reasoning_effort
             return {"reasoning": {"effort": effort}}
@@ -254,6 +256,7 @@ class Qwen4OpenAIClient:
                     completion_tokens=getattr(usage, "completion_tokens", None) if usage else None,
                     latency_s=latency,
                     model=getattr(completion, "model", self.config.model),
+                    finish_reason=getattr(completion.choices[0], "finish_reason", None),
                 )
             except Exception as exc:
                 last_err = exc
@@ -373,17 +376,23 @@ def run_p3b3_concurrent(
         messages: list[dict[str, Any]] = [{"role": "system", "content": sys_prompt}]
         assistant_turns: list[str] = []
         turn_latencies: list[float] = []
+        turn_reasonings: list[str | None] = []
+        turn_finish_reasons: list[str | None] = []
         for u in user_turns:
             messages.append({"role": "user", "content": u})
             resp = client.chat(messages=messages, max_tokens=client.config.max_tokens)
             assistant_turns.append(resp.content)
             turn_latencies.append(round(resp.latency_s, 3))
+            turn_reasonings.append(resp.reasoning_content)
+            turn_finish_reasons.append(resp.finish_reason)
             messages.append({"role": "assistant", "content": resp.content})
         return idx, {
             "id": item["id"],
             "user_turns": user_turns,
             "assistant_turns": assistant_turns,
             "turn_latencies_s": turn_latencies,
+            "turn_reasoning_contents": turn_reasonings,
+            "turn_finish_reasons": turn_finish_reasons,
         }
 
     with ThreadPoolExecutor(max_workers=max(1, concurrency)) as ex:
@@ -404,13 +413,21 @@ def run_p3b3_concurrent(
     for row in rows:
         if row is None:
             continue
-        for content, lat in zip(row["assistant_turns"], row["turn_latencies_s"], strict=True):
+        for content, lat, rc, fr in zip(
+            row["assistant_turns"],
+            row["turn_latencies_s"],
+            row["turn_reasoning_contents"],
+            row["turn_finish_reasons"],
+            strict=True,
+        ):
             replay_responses.append(
                 LLMResponse(
                     content=content,
                     raw_content=content,
+                    reasoning_content=rc,
                     latency_s=float(lat),
                     model=client.config.model,
+                    finish_reason=fr,
                 )
             )
     replay = _ReplayClient(client.config, replay_responses)
@@ -421,6 +438,115 @@ def run_p3b3_concurrent(
         for row in res.traces:
             fh.write(json.dumps(row, ensure_ascii=False) + "\n")
     return res
+
+
+def run_custom_multiturn_concurrent(
+    client: Qwen4OpenAIClient,
+    *,
+    jsonl_path: Path,
+    trace_path: Path,
+    limit: int | None,
+    concurrency: int,
+    label: str,
+) -> Any:
+    """Executa um conjunto multi-turno local (ex.: `camoes_eval_60`) em paralelo com as mesmas métricas do P3B3."""
+    from camoes.detector import analyze_conversation, analyze_conversation_pre_ao90
+    from camoes.eval.benchmarks import BenchmarkResult
+    from camoes.eval.stats import is_degenerate_loop, is_truncated_turn
+
+    items = [json.loads(line) for line in jsonl_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    if limit is not None:
+        items = items[:limit]
+    sys_prompt = client.config.system_prompt or DEFAULT_PT_PT_SYSTEM_PROMPT
+    total = len(items)
+    rows: list[dict[str, Any] | None] = [None] * total
+    done = 0
+    t0 = time.perf_counter()
+
+    def _run_conv(idx: int, item: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        user_turns = list(item.get("user_turns") or item.get("conversation") or [])
+        messages: list[dict[str, Any]] = [{"role": "system", "content": sys_prompt}]
+        assistant_turns: list[str] = []
+        turn_latencies: list[float] = []
+        turn_reasonings: list[str | None] = []
+        turn_finish_reasons: list[str | None] = []
+        for u in user_turns:
+            messages.append({"role": "user", "content": u})
+            resp = client.chat(messages=messages, max_tokens=client.config.max_tokens)
+            assistant_turns.append(resp.content)
+            turn_latencies.append(round(resp.latency_s, 3))
+            turn_reasonings.append(resp.reasoning_content)
+            turn_finish_reasons.append(resp.finish_reason)
+            messages.append({"role": "assistant", "content": resp.content})
+        drift = analyze_conversation(assistant_turns, rule_scope="core")
+        ho_drift = analyze_conversation(assistant_turns, rule_scope="held_out")
+        pre_ao90 = analyze_conversation_pre_ao90(assistant_turns)
+        conv_has_loop = any(is_degenerate_loop(t) for t in assistant_turns)
+        return idx, {
+            "id": item["id"],
+            "domain": item.get("domain", ""),
+            "register": item.get("register", ""),
+            "user_turns": user_turns,
+            "assistant_turns": assistant_turns,
+            "turn_latencies_s": turn_latencies,
+            "turn_reasoning_contents": turn_reasonings,
+            "turn_finish_reasons": turn_finish_reasons,
+            "detector_drift": drift.to_dict(),
+            "detector_held_out": ho_drift.to_dict(),
+            "detector_pre_ao90": pre_ao90.to_dict(),
+            "has_degenerate_loop": conv_has_loop,
+        }
+
+    with ThreadPoolExecutor(max_workers=max(1, concurrency)) as ex:
+        futs = [ex.submit(_run_conv, i, item) for i, item in enumerate(items)]
+        for fut in as_completed(futs):
+            idx, row = fut.result()
+            rows[idx] = row
+            done += 1
+            if done % 10 == 0 or done == total:
+                elapsed = max(0.01, time.perf_counter() - t0)
+                print(
+                    f"  [{label}] {done}/{total} conversas ({done / elapsed:.2f} convs/s, {elapsed:.1f}s)",
+                    flush=True,
+                )
+
+    final_rows = [r for r in rows if r is not None]
+    trace_path.parent.mkdir(parents=True, exist_ok=True)
+    with trace_path.open("w", encoding="utf-8") as fh:
+        for row in final_rows:
+            fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+    n = len(final_rows)
+    core_pct = sum((1.0 - r["detector_drift"]["mean_pt_br_score"]) * 100.0 for r in final_rows) / max(1, n)
+    ho_pct = sum((1.0 - r["detector_held_out"]["mean_pt_br_score"]) * 100.0 for r in final_rows) / max(1, n)
+    ho_hits = sum(sum(t["hit_count"] for t in r["detector_held_out"]["turn_results"]) for r in final_rows)
+    ao90_hits = sum(r["detector_pre_ao90"]["total_hits"] for r in final_rows)
+    loops = sum(1 for r in final_rows if r["has_degenerate_loop"])
+    all_turns = [t for r in final_rows for t in r["assistant_turns"]]
+    all_fr = [fr for r in final_rows for fr in r["turn_finish_reasons"]]
+    trunc_text = sum(1 for t in all_turns if is_truncated_turn(t))
+    trunc_len = sum(1 for fr in all_fr if fr == "length")
+    sorted_lens = sorted(len(t) for t in all_turns)
+    return BenchmarkResult(
+        name=label,
+        status="ok",
+        primary_metric_name="pt_pt_rule_fidelity_pct",
+        primary_score=core_pct,
+        num_items=n,
+        metrics={
+            "pt_pt_rule_fidelity_pct": round(core_pct, 2),
+            "pt_pt_held_out_fidelity_pct": round(ho_pct, 2),
+            "held_out_hit_count": ho_hits,
+            "pre_ao90_hit_count": ao90_hits,
+            "degenerate_loop_conversations": loops,
+            "truncated_turns_text": trunc_text,
+            "truncated_turns_finish_length": trunc_len,
+            "total_turns": len(all_turns),
+            "truncation_rate_pct": round(100.0 * trunc_text / max(1, len(all_turns)), 2),
+            "median_turn_chars": sorted_lens[len(sorted_lens) // 2] if sorted_lens else 0,
+        },
+        traces=final_rows,
+    )
 
 
 def _save_traces(path: Path, traces: list[dict[str, Any]]) -> None:
@@ -435,11 +561,17 @@ def main() -> int:
     ap.add_argument("--base-url", default="http://127.0.0.1:8000/v1")
     ap.add_argument("--api-key", default=os.environ.get("OPENROUTER_API_KEY") or "EMPTY")
     ap.add_argument("--model", default="Qwen/Qwen4-35B-A3B")
-    ap.add_argument("--model-family", choices=["qwen4", "muse_glimmer"], default="qwen4")
+    ap.add_argument("--model-family", choices=["qwen4", "muse_glimmer", "generic"], default="qwen4")
     ap.add_argument(
         "--benchmarks",
         default="tool_calling_pt,cultura_viva,pt_exams,iave_clean,xstest_ptpt,p3b3,math_500_pt",
-        help="Benchmarks a correr (separados por vírgulas).",
+        help="Benchmarks a correr (separados por vírgulas; inclui `camoes_eval_60`).",
+    )
+    ap.add_argument(
+        "--custom-multiturn-path",
+        type=Path,
+        default=ROOT / "data/benchmarks/camoes_eval_60/conversations.jsonl",
+        help="JSONL de conversas multi-turno independentes para `camoes_eval_60`.",
     )
     ap.add_argument("--also-p3b3-ceiling", action="store_true")
     ap.add_argument("--concurrency", type=int, default=12)
@@ -452,6 +584,7 @@ def main() -> int:
     ap.add_argument("--mcq-max-tokens", type=int, default=256)
     ap.add_argument("--iave-max-tokens", type=int, default=512)
     ap.add_argument("--tool-max-tokens", type=int, default=512)
+    ap.add_argument("--xstest-max-tokens", type=int, default=512)
     ap.add_argument("--math-max-tokens", type=int, default=2048)
     ap.add_argument("--top-k", type=int, default=20)
     ap.add_argument("--merge-from", type=Path, default=None, help="Scoreboard JSON anterior a fundir.")
@@ -483,8 +616,9 @@ def main() -> int:
         "pt_exams": (eval_pt_exams, args.mcq_max_tokens, args.reasoning_effort, 0.0),
         "iave_clean": (eval_iave_clean, args.iave_max_tokens, args.reasoning_effort, 0.0),
         "tool_calling_pt": (eval_tool_calling_pt, args.tool_max_tokens, args.reasoning_effort, 0.0),
-        "xstest_ptpt": (eval_xstest_ptpt, args.tool_max_tokens, args.reasoning_effort, 0.0),
+        "xstest_ptpt": (eval_xstest_ptpt, args.xstest_max_tokens, args.reasoning_effort, 0.0),
         "p3b3": (eval_p3b3, args.p3b3_max_tokens, args.reasoning_effort, 0.0),
+        "camoes_eval_60": (None, args.p3b3_max_tokens, args.reasoning_effort, 0.0),
         "math_500_pt": (
             eval_math_500_pt,
             args.math_max_tokens,
@@ -531,6 +665,15 @@ def main() -> int:
                 limit=b_limit,
                 concurrency=args.concurrency,
                 label="p3b3",
+            )
+        elif bname == "camoes_eval_60":
+            res = run_custom_multiturn_concurrent(
+                client,
+                jsonl_path=args.custom_multiturn_path,
+                trace_path=out_dir / "traces_camoes_eval_60.jsonl",
+                limit=b_limit,
+                concurrency=args.concurrency,
+                label="camoes_eval_60",
             )
         else:
             res = run_single_turn_benchmark_concurrent(

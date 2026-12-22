@@ -64,6 +64,7 @@ class LLMResponse:
     completion_tokens: int | None = None
     latency_s: float = 0.0
     model: str = ""
+    finish_reason: str | None = None
 
 
 def split_thinking(raw_text: str) -> tuple[str, str | None]:
@@ -195,6 +196,7 @@ class LLMClient:
                     completion_tokens=getattr(usage, "completion_tokens", None) if usage else None,
                     latency_s=latency,
                     model=getattr(resp, "model", self.config.model) or self.config.model,
+                    finish_reason=getattr(choice, "finish_reason", None),
                 )
             except Exception as exc:  # noqa: BLE001
                 last_err = exc

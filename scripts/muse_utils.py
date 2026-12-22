@@ -286,6 +286,34 @@ def isolate_last_assistant_turn_labels(labels: list[int]) -> list[int]:
     return [-100 if i < last_start else v for i, v in enumerate(labels)]
 
 
+def mask_muse_dpo_response_body_only(
+    input_ids: list[int],
+    labels: list[int],
+    *,
+    message_token_id: int = MUSE_MESSAGE_TOKEN_ID,
+) -> list[int]:
+    """Isola o último turno do assistente e mascara o cabeçalho até ao último `<|message|>` a `-100`.
+
+    Corrige o bug identificado na auditoria do Ciclo 1 (`docs/PHASE5_V01_BLIND_AUDIT.md` §6):
+    sem isto, as *labels* DPO incluíam `<|start|>assistant to=user<|message|>` sem bloco `to=self`
+    antes, ensinando o modelo a saltar o raciocínio nativo.
+    """
+    isolated = isolate_last_assistant_turn_labels(labels)
+    last_msg_idx = -1
+    for i, (tid, lbl) in enumerate(zip(input_ids, isolated, strict=True)):
+        if lbl != -100 and tid == message_token_id:
+            last_msg_idx = i
+    if last_msg_idx == -1:
+        # Fallback: procurar o último `<|message|>` na sequência inteira
+        for i in range(len(input_ids) - 1, -1, -1):
+            if input_ids[i] == message_token_id:
+                last_msg_idx = i
+                break
+    if last_msg_idx == -1:
+        return isolated
+    return [-100 if i <= last_msg_idx else v for i, v in enumerate(isolated)]
+
+
 def chunked_sequence_logp_and_nll(
     logits: torch.Tensor,
     labels: torch.Tensor,
