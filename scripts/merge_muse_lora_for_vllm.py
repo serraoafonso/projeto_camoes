@@ -63,10 +63,23 @@ def merge_muse_adapters_to_dir(
     adapter_dirs: list[Path],
     output_dir: Path,
     *,
+    weights: list[float] | None = None,
     local_files_only: bool = True,
 ) -> dict[str, Any]:
     t0 = time.perf_counter()
-    snap_dir = Path(snapshot_download(model_id, local_files_only=local_files_only))
+    if weights is None:
+        eff_weights = [1.0] * len(adapter_dirs)
+    else:
+        if len(weights) != len(adapter_dirs):
+            raise ValueError(
+                f"Número de pesos ({len(weights)}) difere do número de adaptadores ({len(adapter_dirs)})."
+            )
+        eff_weights = [float(w) for w in weights]
+    snap_dir = (
+        Path(model_id)
+        if Path(model_id).is_dir()
+        else Path(snapshot_download(model_id, local_files_only=local_files_only))
+    )
     index_path = snap_dir / "model.safetensors.index.json"
     if not index_path.exists():
         raise FileNotFoundError(f"Índice safetensors não encontrado em {index_path}")
@@ -123,12 +136,14 @@ def merge_muse_adapters_to_dir(
                 if key in all_modified_keys:
                     orig_dtype = t.dtype
                     t_fp32 = t.float()
-                    for deltas, overrides in zip(adapter_deltas, adapter_overrides, strict=True):
+                    for deltas, overrides, adp_w in zip(
+                        adapter_deltas, adapter_overrides, eff_weights, strict=True
+                    ):
                         if key in overrides:
                             t_fp32 = overrides[key].float()
                         if key in deltas:
                             lora_a, lora_b, scale = deltas[key]
-                            t_fp32 = t_fp32 + scale * (lora_b.float() @ lora_a.float())
+                            t_fp32 = t_fp32 + (adp_w * scale) * (lora_b.float() @ lora_a.float())
                     out_tensors[key] = t_fp32.to(orig_dtype)
                     merged_tensors_count += 1
                 else:
@@ -140,6 +155,7 @@ def merge_muse_adapters_to_dir(
     report = {
         "model_id": model_id,
         "adapters": [str(p) for p in adapter_dirs],
+        "weights": eff_weights,
         "output_dir": str(output_dir),
         "total_shards": len(all_shards),
         "symlinked_untouched_shards": len(untouched_shards),
@@ -158,6 +174,13 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--model-id", default=MUSE_MODEL_ID)
     ap.add_argument("--adapters", nargs="+", type=Path, required=True)
+    ap.add_argument(
+        "--weights",
+        nargs="+",
+        type=float,
+        default=None,
+        help="Pesos escalares por adaptador (ex.: `--weights 0.7 0.7` para `0,7·5A + 0,7·6A`). Por omissão 1.0.",
+    )
     ap.add_argument("--output-dir", type=Path, required=True)
     ap.add_argument("--allow-download", action="store_true")
     args = ap.parse_args()
@@ -165,6 +188,7 @@ def main() -> int:
         args.model_id,
         args.adapters,
         args.output_dir,
+        weights=args.weights,
         local_files_only=not args.allow_download,
     )
     return 0

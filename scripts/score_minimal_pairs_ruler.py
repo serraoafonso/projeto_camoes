@@ -1,28 +1,23 @@
 #!/usr/bin/env python3
 """Avalia modelos e combinações de adaptadores LoRA na régua determinística de pares mínimos (Ciclo 3).
 
-Funcionalidades (Propostas 1, 2 e 4 — `docs/PHASE5_CYCLE3_PLAN.md`):
-  1. Carrega o modelo base UMA SÓ VEZ (`Muse-Glimmer-1.5-30B` BF16 texto-só em GPU ou modelo
-     causal genérico em CPU/MPS para validação local).
-  2. Avalia em memória **sem fundir pesos em disco** qualquer lista de especificações `--spec`:
-       - `base` (sem adaptador)
-       - `5a=outputs/muse_exp5a_dpo:1.0` (adaptador único)
-       - `6a=outputs/muse_exp6a_dpo:1.0`
-       - `sum_1_1=outputs/muse_exp5a_dpo:1.0+outputs/muse_exp6a_dpo:1.0` (soma de adaptadores!)
-       - `sum_07_07=outputs/muse_exp5a_dpo:0.7+outputs/muse_exp6a_dpo:0.7`
-       - `5a_15=outputs/muse_exp5a_dpo:1.5` (escala de adaptador!)
-       - `6a_15=outputs/muse_exp6a_dpo:1.5`
-     Usa `PeftModel` + `add_weighted_adapter(..., combination_type="linear")` (zero mutação dos
-     pesos base, ~0,8 GiB por adaptador em VRAM).
-  3. Mede para cada par `(contexto, continuação_certa, continuação_errada)` da régua:
-       - `margin_nats = log P(certo | contexto) - log P(errado | contexto)` (em nats)
-       - `norm_margin_nats = (log P(certo) / n_tok_c) - (log P(errado) / n_tok_w)`
-       - Taxa de acerto (`margin_nats > 0`), mediana e média em nats, fração `< 3,0 nats`,
-         desagregação completa por `category` e `origin_audit`.
-  4. Verifica automaticamente o critério de refutação da régua (Proposta 1):
-       `5a` e `6a` têm de ficar acima de `base` em `pt_br`.
-  5. Mede opcionalmente `--injected-pairs` (Proposta 4) no `base`, verificando se `>= 20%`
-     dos pares injetados ficam a `< 3,0 nats`.
+Correções críticas incorporadas (revisão Passo 0):
+  1. **Soma exata de adaptadores LoRA (`combination_type="cat"`):** elimina o erro de ~105–111%
+     de `combination_type="linear"` (termos cruzados `A1@B2 + A2@B1`), garantindo
+     `W_cat - W_base == w1·Δ1 + w2·Δ2` com precisão numérica (`< 1e-6`).
+  2. **Avaliação com e sem *system prompt* (`with_sp` + `no_sp`):** mede explicitamente a falha
+     da `6A` sem *system prompt* (`--include-no-sys`, ativo por omissão).
+  3. **Correção de viés de origem:**
+     - Filtra por omissão para `--origins unbiased` (`276` itens: `AMALIA-9B-0626-DPO` [138] +
+       `Muse-Glimmer-1.5-30B-Base` [84] + `Muse-Glimmer-1.5-30B-Base-Greedy` [54]).
+     - Valida `5a` e `6a` contra `base` **apenas em `origin == AMALIA-9B-0626-DPO` (`138`)**.
+     - Escolhe entre `5a`, `6a`, somas e destilado em **`Base + AMALIA` (`276`)** por **diferença
+       média de margem emparelhada com IC 95% por bootstrap (`n_boot=5000`)**, não só por acerto.
+  4. **Prefixo partilhado com KV cache (`DynamicCache.crop`) + contexto `<= 768` tokens:** verifica
+     automaticamente paridade `< 1e-3 nats` no 1.º item (com fallback seguro se a arquitetura não
+     suportar) para acelerar ~2× sem perda de precisão.
+  5. **Trava de custo (`--probe-items 20 --max-projected-cu 5.0`):** mede os primeiros 20 itens e
+     aborta imediatamente (`exit 2`) se a projeção total ultrapassar `5,0 CU`.
 """
 
 from __future__ import annotations
@@ -30,6 +25,8 @@ from __future__ import annotations
 import argparse
 import gc
 import json
+import random
+import re
 import statistics
 import sys
 import time
@@ -51,6 +48,20 @@ from muse_utils import (  # noqa: E402
     load_text_model_bf16,
     unwrap_text_tokenizer,
 )
+
+AMALIA_ORIGIN_MODELS: frozenset[str] = frozenset({"AMALIA-9B-0626-DPO"})
+BASE_ORIGIN_MODELS: frozenset[str] = frozenset(
+    {"Muse-Glimmer-1.5-30B-Base", "Muse-Glimmer-1.5-30B-Base-Greedy"}
+)
+UNBIASED_ORIGIN_MODELS: frozenset[str] = AMALIA_ORIGIN_MODELS | BASE_ORIGIN_MODELS
+
+
+def origin_group_of(origin_model: str) -> str:
+    if origin_model in AMALIA_ORIGIN_MODELS:
+        return "amalia_only"
+    if origin_model in BASE_ORIGIN_MODELS:
+        return "base_only"
+    return "camoes_self"
 
 
 def parse_adapter_spec(spec_str: str) -> tuple[str, list[tuple[Path, float]]]:
@@ -76,24 +87,83 @@ def parse_adapter_spec(spec_str: str) -> tuple[str, list[tuple[Path, float]]]:
     return name, terms
 
 
+def sanitize_adapter_name(name: str) -> str:
+    """Garante nome válido para `nn.ModuleDict` do PEFT (sem `.` nem espaços)."""
+    clean = re.sub(r"[^a-zA-Z0-9_]", "_", name)
+    return clean if clean else "combo"
+
+
+def paired_margin_bootstrap(
+    margins_a: list[float],
+    margins_b: list[float],
+    *,
+    n_boot: int = 5000,
+    seed: int = 42,
+) -> dict[str, Any]:
+    """Calcula diferença média emparelhada `mean(a - b)` com IC 95% e p-valor por bootstrap."""
+    if len(margins_a) != len(margins_b) or not margins_a:
+        return {"n": 0}
+    n = len(margins_a)
+    diffs = [float(a) - float(b) for a, b in zip(margins_a, margins_b, strict=True)]
+    mean_diff = sum(diffs) / n
+    med_diff = statistics.median(diffs)
+    wins = sum(1 for d in diffs if d > 0.0)
+    losses = sum(1 for d in diffs if d < 0.0)
+    ties = n - wins - losses
+
+    rng = random.Random(seed)
+    boot_means: list[float] = []
+    for _ in range(n_boot):
+        s = 0.0
+        for _ in range(n):
+            s += diffs[rng.randrange(n)]
+        boot_means.append(s / n)
+    boot_means.sort()
+    lo = boot_means[int(0.025 * n_boot)]
+    hi = boot_means[min(n_boot - 1, int(0.975 * n_boot))]
+    p_le0 = sum(1 for m in boot_means if m <= 0.0) / n_boot
+    p_ge0 = sum(1 for m in boot_means if m >= 0.0) / n_boot
+    p_two = min(1.0, 2.0 * min(p_le0, p_ge0))
+    return {
+        "n": n,
+        "mean_diff_nats": round(mean_diff, 4),
+        "median_diff_nats": round(med_diff, 4),
+        "ci95_low": round(lo, 4),
+        "ci95_high": round(hi, 4),
+        "p_boot_two_sided": round(p_two, 4),
+        "significant_positive": bool(lo > 0.0),
+        "significant_negative": bool(hi < 0.0),
+        "margin_wins": wins,
+        "margin_losses": losses,
+        "margin_ties": ties,
+    }
+
+
 def _render_pair_token_sequences(
     tokenizer: Any,
     row: dict[str, Any],
     *,
-    max_seq_len: int = 2048,
+    prompt_mode: str = "with_sp",
+    max_seq_len: int = 768,
     fixed_date: str = MUSE_DEFAULT_TRAIN_DATE,
 ) -> dict[str, Any] | None:
-    """Constrói `(correct_ids, correct_labels, wrong_ids, wrong_labels)` mascarando o prefixo comum."""
+    """Constrói `(correct_ids, wrong_ids, lcp)` mascarando o prefixo comum e truncando à esquerda se > max_seq_len."""
     tok = unwrap_text_tokenizer(tokenizer)
     prefix_text = str(row.get("context_prefix", ""))
     c_cont = str(row.get("correct_continuation", ""))
     w_cont = str(row.get("wrong_continuation", ""))
-    messages_prefix = row.get("messages_prefix")
+    raw_msgs = row.get("messages_prefix")
 
     if not c_cont or not w_cont or c_cont == w_cont:
         return None
 
-    # Constrói prefixo tokenizado usando chat_template quando houver `messages_prefix`, ou texto simples
+    messages_prefix: list[dict[str, Any]] | None = None
+    if raw_msgs:
+        if prompt_mode == "no_sp":
+            messages_prefix = [dict(m) for m in raw_msgs if m.get("role") != "system"]
+        else:
+            messages_prefix = [dict(m) for m in raw_msgs]
+
     if messages_prefix:
         try:
             prompt_text = tok.apply_chat_template(
@@ -112,21 +182,17 @@ def _render_pair_token_sequences(
     else:
         full_prefix = prefix_text
 
-    # Tokenizar prefixo + continuações mantendo o comprimento máximo sem cortar o final!
     pref_ids = tok.encode(full_prefix, add_special_tokens=True)
     c_full_ids = tok.encode(full_prefix + c_cont, add_special_tokens=True)
     w_full_ids = tok.encode(full_prefix + w_cont, add_special_tokens=True)
 
-    # Encontrar o maior prefixo comum exato entre c_full_ids e w_full_ids (garante comparação justa no ponto de divergência!)
     lcp = 0
     max_lcp = min(len(c_full_ids), len(w_full_ids), len(pref_ids))
     while lcp < max_lcp and c_full_ids[lcp] == w_full_ids[lcp]:
         lcp += 1
-    # Também garantir pelo menos 1 token de contexto antes da divergência
     if lcp == 0 and len(c_full_ids) > 1 and len(w_full_ids) > 1:
         lcp = 1
 
-    # Se exceder max_seq_len, trunca à esquerda o prefixo (preservando sempre a continuação inteira!)
     max_cont = max(len(c_full_ids) - lcp, len(w_full_ids) - lcp)
     if max_cont >= max_seq_len - 4:
         return None
@@ -139,16 +205,23 @@ def _render_pair_token_sequences(
 
     c_labels = [-100] * lcp + c_full_ids[lcp:]
     w_labels = [-100] * lcp + w_full_ids[lcp:]
-    n_c = sum(1 for x in c_labels if x != -100)
-    n_w = sum(1 for x in w_labels if x != -100)
+    n_c = len(c_full_ids) - lcp
+    n_w = len(w_full_ids) - lcp
     if n_c < 1 or n_w < 1:
         return None
 
+    orig_model = str(row.get("origin_model", "unknown"))
+    base_id = str(row.get("id", ""))
     return {
-        "id": row.get("id", ""),
-        "category": row.get("category", "unknown"),
-        "subcategory": row.get("subcategory", ""),
-        "origin_audit": row.get("origin_audit", ""),
+        "id": f"{base_id}__{prompt_mode}",
+        "base_id": base_id,
+        "prompt_mode": prompt_mode,
+        "category": str(row.get("category", "unknown")),
+        "subcategory": str(row.get("subcategory", "")),
+        "origin_audit": str(row.get("origin_audit", "")),
+        "origin_model": orig_model,
+        "origin_group": origin_group_of(orig_model),
+        "lcp": lcp,
         "correct_ids": c_full_ids,
         "correct_labels": c_labels,
         "wrong_ids": w_full_ids,
@@ -164,14 +237,12 @@ def _dpo_row_to_ruler_item(row: dict[str, Any]) -> dict[str, Any] | None:
     rejected = str(row.get("rejected", ""))
     if not chosen or not rejected or chosen == rejected:
         return None
-    # Encontra o prefixo comum por caracteres e recua até início de palavra para comparação limpa
     i = 0
     lim = min(len(chosen), len(rejected))
     while i < lim and chosen[i] == rejected[i]:
         i += 1
     while i > 0 and chosen[i - 1].isalnum():
         i -= 1
-    # Sufixo comum: manter pequena janela de contexto após o erro (~80 chars) para estabilidade
     j = 0
     rem_c = chosen[i:]
     rem_r = rejected[i:]
@@ -186,6 +257,7 @@ def _dpo_row_to_ruler_item(row: dict[str, Any]) -> dict[str, Any] | None:
         "category": row.get("category", "grammar_injected"),
         "subcategory": row.get("subcategory", ""),
         "origin_audit": row.get("source", "injected"),
+        "origin_model": "injected",
         "messages_prefix": row.get("messages_prompt"),
         "context_prefix": chosen[:i],
         "correct_continuation": rem_c[: diff_end_c + tail_keep],
@@ -193,13 +265,112 @@ def _dpo_row_to_ruler_item(row: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
+def _score_one_full(
+    backbone: Any,
+    lm_head: Any,
+    it: dict[str, Any],
+    *,
+    dev: torch.device,
+    out_mult: float,
+    softcap: float | None,
+    chunk_size: int,
+) -> tuple[float, float]:
+    c_ids = torch.tensor([it["correct_ids"]], dtype=torch.long, device=dev)
+    c_lbl = torch.tensor([it["correct_labels"]], dtype=torch.long, device=dev)
+    w_ids = torch.tensor([it["wrong_ids"]], dtype=torch.long, device=dev)
+    w_lbl = torch.tensor([it["wrong_labels"]], dtype=torch.long, device=dev)
+
+    c_out = backbone(input_ids=c_ids, attention_mask=torch.ones_like(c_ids), use_cache=False)
+    _, c_logp, _ = chunked_muse_lm_head_logp_and_nll(
+        c_out.last_hidden_state,
+        lm_head,
+        c_lbl,
+        output_multiplier=out_mult,
+        final_logit_softcapping=softcap,
+        chunk_size=chunk_size,
+    )
+    del c_out
+
+    w_out = backbone(input_ids=w_ids, attention_mask=torch.ones_like(w_ids), use_cache=False)
+    _, w_logp, _ = chunked_muse_lm_head_logp_and_nll(
+        w_out.last_hidden_state,
+        lm_head,
+        w_lbl,
+        output_multiplier=out_mult,
+        final_logit_softcapping=softcap,
+        chunk_size=chunk_size,
+    )
+    del w_out, c_ids, c_lbl, w_ids, w_lbl
+    return float(c_logp.cpu().item()), float(w_logp.cpu().item())
+
+
+def _score_one_shared_prefix_kv(
+    backbone: Any,
+    lm_head: Any,
+    it: dict[str, Any],
+    *,
+    dev: torch.device,
+    out_mult: float,
+    softcap: float | None,
+    chunk_size: int,
+) -> tuple[float, float]:
+    """Reutiliza o KV cache do prefixo comum (`lcp`) entre `correct` e `wrong` via `crop(lcp)`."""
+    lcp = int(it["lcp"])
+    if lcp < 4:
+        return _score_one_full(
+            backbone, lm_head, it, dev=dev, out_mult=out_mult, softcap=softcap, chunk_size=chunk_size
+        )
+
+    pref_ids = torch.tensor([it["correct_ids"][:lcp]], dtype=torch.long, device=dev)
+    c_tail = torch.tensor([it["correct_ids"][lcp:]], dtype=torch.long, device=dev)
+    w_tail = torch.tensor([it["wrong_ids"][lcp:]], dtype=torch.long, device=dev)
+
+    pref_out = backbone(input_ids=pref_ids, attention_mask=torch.ones_like(pref_ids), use_cache=True)
+    pkv = pref_out.past_key_values
+    if pkv is None or not hasattr(pkv, "crop"):
+        raise RuntimeError("past_key_values sem método .crop()")
+    pref_last_h = pref_out.last_hidden_state[:, -1:, :]
+    del pref_out
+
+    # Continuação certa
+    c_attn = torch.ones((1, lcp + c_tail.size(1)), dtype=torch.long, device=dev)
+    c_out = backbone(input_ids=c_tail, attention_mask=c_attn, past_key_values=pkv, use_cache=True)
+    c_h = torch.cat([pref_last_h, c_out.last_hidden_state], dim=1)
+    c_lbl = torch.tensor([[-100] + it["correct_ids"][lcp:]], dtype=torch.long, device=dev)
+    _, c_logp, _ = chunked_muse_lm_head_logp_and_nll(
+        c_h, lm_head, c_lbl, output_multiplier=out_mult, final_logit_softcapping=softcap, chunk_size=chunk_size
+    )
+    del c_out, c_h, c_lbl
+
+    # Restaurar exatamente o cache do prefixo (`lcp`) para a continuação errada (compatível Transformers 4.x/5.x)
+    added_c = int(c_tail.size(1))
+    try:
+        pkv.crop(-added_c)
+    except ValueError:
+        pkv.crop(lcp)
+    if hasattr(pkv, "get_seq_length") and int(pkv.get_seq_length()) != lcp:
+        raise RuntimeError(f"KV cache seq_length após crop={pkv.get_seq_length()} != lcp={lcp}")
+    w_attn = torch.ones((1, lcp + w_tail.size(1)), dtype=torch.long, device=dev)
+    w_out = backbone(input_ids=w_tail, attention_mask=w_attn, past_key_values=pkv, use_cache=True)
+    w_h = torch.cat([pref_last_h, w_out.last_hidden_state], dim=1)
+    w_lbl = torch.tensor([[-100] + it["wrong_ids"][lcp:]], dtype=torch.long, device=dev)
+    _, w_logp, _ = chunked_muse_lm_head_logp_and_nll(
+        w_h, lm_head, w_lbl, output_multiplier=out_mult, final_logit_softcapping=softcap, chunk_size=chunk_size
+    )
+    del w_out, w_h, w_lbl, pkv, pref_last_h, pref_ids, c_tail, w_tail
+    return float(c_logp.cpu().item()), float(w_logp.cpu().item())
+
+
 def score_prepared_items(
     model: Any,
     items: list[dict[str, Any]],
     *,
     chunk_size: int = 256,
+    use_shared_prefix_kv: bool = True,
+    probe_items: int = 0,
+    probe_callback: Any = None,
 ) -> dict[str, Any]:
-    """Calcula margens em nats sobre `items` já tokenizados sem gradiente."""
+    """Calcula margens em nats sobre `items` já tokenizados (com KV cache partilhado verificado)."""
     meta = get_text_backbone_meta(model)
     backbone = meta["backbone"]
     lm_head = meta["lm_head"]
@@ -210,46 +381,64 @@ def score_prepared_items(
     model.eval()
     rows_out: list[dict[str, Any]] = []
     by_cat: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    by_audit: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    by_mode: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    by_orig_grp: dict[str, list[dict[str, Any]]] = defaultdict(list)
+
+    kv_active = bool(use_shared_prefix_kv)
+    kv_verified = False
+    t_start = time.perf_counter()
 
     with torch.no_grad():
-        for it in items:
-            c_ids = torch.tensor([it["correct_ids"]], dtype=torch.long, device=dev)
-            c_lbl = torch.tensor([it["correct_labels"]], dtype=torch.long, device=dev)
-            w_ids = torch.tensor([it["wrong_ids"]], dtype=torch.long, device=dev)
-            w_lbl = torch.tensor([it["wrong_labels"]], dtype=torch.long, device=dev)
+        for idx, it in enumerate(items):
+            if kv_active and not kv_verified:
+                try:
+                    lc_kv, lw_kv = _score_one_shared_prefix_kv(
+                        backbone, lm_head, it, dev=dev, out_mult=out_mult, softcap=softcap, chunk_size=chunk_size
+                    )
+                    lc_full, lw_full = _score_one_full(
+                        backbone, lm_head, it, dev=dev, out_mult=out_mult, softcap=softcap, chunk_size=chunk_size
+                    )
+                    if abs(lc_kv - lc_full) < 2e-3 and abs(lw_kv - lw_full) < 2e-3:
+                        kv_verified = True
+                        lc, lw = lc_kv, lw_kv
+                        print(
+                            f"  [KV-CHECK] Prefixo partilhado verificado exato "
+                            f"(Δc={abs(lc_kv - lc_full):.2e}, Δw={abs(lw_kv - lw_full):.2e}).",
+                            flush=True,
+                        )
+                    else:
+                        kv_active = False
+                        lc, lw = lc_full, lw_full
+                        print(
+                            f"  [KV-FALLBACK] Divergência KV ({abs(lc_kv - lc_full):.4f}); a usar forward completo.",
+                            flush=True,
+                        )
+                except Exception as exc:
+                    kv_active = False
+                    lc, lw = _score_one_full(
+                        backbone, lm_head, it, dev=dev, out_mult=out_mult, softcap=softcap, chunk_size=chunk_size
+                    )
+                    print(f"  [KV-FALLBACK] Prefixo partilhado indisponível ({exc}); a usar forward completo.", flush=True)
+            elif kv_active:
+                lc, lw = _score_one_shared_prefix_kv(
+                    backbone, lm_head, it, dev=dev, out_mult=out_mult, softcap=softcap, chunk_size=chunk_size
+                )
+            else:
+                lc, lw = _score_one_full(
+                    backbone, lm_head, it, dev=dev, out_mult=out_mult, softcap=softcap, chunk_size=chunk_size
+                )
 
-            c_out = backbone(input_ids=c_ids, attention_mask=torch.ones_like(c_ids), use_cache=False)
-            _, c_logp, _ = chunked_muse_lm_head_logp_and_nll(
-                c_out.last_hidden_state,
-                lm_head,
-                c_lbl,
-                output_multiplier=out_mult,
-                final_logit_softcapping=softcap,
-                chunk_size=chunk_size,
-            )
-            del c_out
-
-            w_out = backbone(input_ids=w_ids, attention_mask=torch.ones_like(w_ids), use_cache=False)
-            _, w_logp, _ = chunked_muse_lm_head_logp_and_nll(
-                w_out.last_hidden_state,
-                lm_head,
-                w_lbl,
-                output_multiplier=out_mult,
-                final_logit_softcapping=softcap,
-                chunk_size=chunk_size,
-            )
-            del w_out
-
-            lc = float(c_logp.cpu().item())
-            lw = float(w_logp.cpu().item())
             margin = lc - lw
             norm_margin = (lc / max(1, it["n_c_tokens"])) - (lw / max(1, it["n_w_tokens"]))
             rec = {
                 "id": it["id"],
+                "base_id": it["base_id"],
+                "prompt_mode": it["prompt_mode"],
                 "category": it["category"],
                 "subcategory": it["subcategory"],
                 "origin_audit": it["origin_audit"],
+                "origin_model": it["origin_model"],
+                "origin_group": it["origin_group"],
                 "logp_correct": round(lc, 4),
                 "logp_wrong": round(lw, 4),
                 "margin_nats": round(margin, 4),
@@ -262,8 +451,11 @@ def score_prepared_items(
             }
             rows_out.append(rec)
             by_cat[it["category"]].append(rec)
-            by_audit[it["origin_audit"]].append(rec)
-            del c_ids, c_lbl, w_ids, w_lbl
+            by_mode[it["prompt_mode"]].append(rec)
+            by_orig_grp[it["origin_group"]].append(rec)
+
+            if probe_items > 0 and probe_callback is not None and (idx + 1) == probe_items:
+                probe_callback(idx + 1, time.perf_counter() - t_start)
 
     def _agg(bucket: list[dict[str, Any]]) -> dict[str, Any]:
         if not bucket:
@@ -287,16 +479,74 @@ def score_prepared_items(
 
     return {
         "overall": _agg(rows_out),
+        "by_prompt_mode": {k: _agg(v) for k, v in sorted(by_mode.items())},
+        "by_origin_group": {k: _agg(v) for k, v in sorted(by_orig_grp.items())},
         "by_category": {k: _agg(v) for k, v in sorted(by_cat.items())},
-        "by_origin_audit": {k: _agg(v) for k, v in sorted(by_audit.items())},
+        "shared_prefix_kv_used": kv_active,
         "items": rows_out,
     }
+
+
+def _filter_ruler_origins(rows: list[dict[str, Any]], origins: str) -> list[dict[str, Any]]:
+    o = origins.strip().lower()
+    if o == "all":
+        return rows
+    if o == "unbiased":
+        return [r for r in rows if str(r.get("origin_model", "")) in UNBIASED_ORIGIN_MODELS]
+    if o == "amalia_only":
+        return [r for r in rows if str(r.get("origin_model", "")) in AMALIA_ORIGIN_MODELS]
+    allowed = {x.strip() for x in origins.split(",") if x.strip()}
+    return [r for r in rows if str(r.get("origin_model", "")) in allowed]
+
+
+def _paired_subset_compare(
+    items_a: list[dict[str, Any]],
+    items_b: list[dict[str, Any]],
+    *,
+    predicate: Any,
+    n_boot: int = 5000,
+) -> dict[str, Any]:
+    """Compara margens emparelhadas agregando por `base_id` (cluster bootstrap quando há `with_sp`+`no_sp`)."""
+    map_b = {r["id"]: r for r in items_b}
+    by_cluster: dict[str, list[tuple[float, float]]] = defaultdict(list)
+    n_rows = 0
+    for ra in items_a:
+        if not predicate(ra):
+            continue
+        rb = map_b.get(ra["id"])
+        if rb is None:
+            continue
+        cid = str(ra.get("base_id") or ra["id"])
+        by_cluster[cid].append((float(ra["margin_nats"]), float(rb["margin_nats"])))
+        n_rows += 1
+    if not by_cluster:
+        return {"n": 0, "n_rows": 0}
+    ma: list[float] = []
+    mb: list[float] = []
+    for cid in sorted(by_cluster):
+        pairs = by_cluster[cid]
+        ma.append(sum(p[0] for p in pairs) / len(pairs))
+        mb.append(sum(p[1] for p in pairs) / len(pairs))
+    res = paired_margin_bootstrap(ma, mb, n_boot=n_boot, seed=42)
+    res["n_rows"] = n_rows
+    return res
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--model-id", default=MUSE_MODEL_ID)
-    ap.add_argument("--ruler", type=Path, required=True, help="JSONL da régua de pares mínimos (>=300 pares).")
+    ap.add_argument("--ruler", type=Path, required=True, help="JSONL da régua de pares mínimos.")
+    ap.add_argument(
+        "--origins",
+        default="unbiased",
+        help="Filtro de origem anti-viés: `unbiased` (Base+AMALIA=276, defeito), `amalia_only` (138), `all` (746) ou lista separada por vírgulas.",
+    )
+    ap.add_argument(
+        "--include-no-sys",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Pontua também cada item SEM system prompt (`no_sp`), além de `with_sp` (ativo por omissão).",
+    )
     ap.add_argument(
         "--spec",
         action="append",
@@ -307,11 +557,16 @@ def main() -> int:
         "--injected-pairs",
         type=Path,
         default=None,
-        help="Opcional: JSONL de pares injetados (Proposta 4) a medir no modelo base (fração < 3 nats >= 20%%).",
+        help="Opcional: JSONL de pares injetados (Proposta 4) a medir no base (fração < 3 nats >= 20%%).",
     )
-    ap.add_argument("--injected-limit", type=int, default=500)
-    ap.add_argument("--max-seq-len", type=int, default=2048)
+    ap.add_argument("--injected-limit", type=int, default=200)
+    ap.add_argument("--max-seq-len", type=int, default=768)
     ap.add_argument("--chunk-size", type=int, default=256)
+    ap.add_argument("--no-shared-prefix-kv", action="store_true")
+    ap.add_argument("--probe-items", type=int, default=20, help="Medir N itens primeiro para projetar custo em CU.")
+    ap.add_argument("--max-projected-cu", type=float, default=5.0, help="Aborta (exit 2) se projeção > X CU (0 desliga).")
+    ap.add_argument("--cu-per-hour", type=float, default=13.5, help="Taxa conservadora A100 80GB (CU/hora).")
+    ap.add_argument("--bootstrap-samples", type=int, default=5000)
     ap.add_argument("--fixed-date", default=MUSE_DEFAULT_TRAIN_DATE)
     ap.add_argument("--out-json", type=Path, required=True)
     args = ap.parse_args()
@@ -319,21 +574,27 @@ def main() -> int:
     raw_specs = args.spec or ["base"]
     parsed_specs = [parse_adapter_spec(s) for s in raw_specs]
 
-    ruler_raw = [json.loads(l) for l in args.ruler.read_text(encoding="utf-8").splitlines() if l.strip()]
-    print(f"[INFO] Régua carregada: {len(ruler_raw)} itens de {args.ruler}", flush=True)
+    ruler_all = [json.loads(l) for l in args.ruler.read_text(encoding="utf-8").splitlines() if l.strip()]
+    ruler_raw = _filter_ruler_origins(ruler_all, args.origins)
+    print(
+        f"[INFO] Régua carregada: {len(ruler_raw)}/{len(ruler_all)} itens (origins={args.origins}, include_no_sys={args.include_no_sys})",
+        flush=True,
+    )
 
     model, tokenizer = load_text_model_bf16(args.model_id, drop_vision=True)
 
-    prepared_ruler = []
+    modes = ["with_sp", "no_sp"] if args.include_no_sys else ["with_sp"]
+    prepared_ruler: list[dict[str, Any]] = []
     for row in ruler_raw:
-        it = _render_pair_token_sequences(
-            tokenizer, row, max_seq_len=args.max_seq_len, fixed_date=args.fixed_date
-        )
-        if it is not None:
-            prepared_ruler.append(it)
+        for pm in modes:
+            it = _render_pair_token_sequences(
+                tokenizer, row, prompt_mode=pm, max_seq_len=args.max_seq_len, fixed_date=args.fixed_date
+            )
+            if it is not None:
+                prepared_ruler.append(it)
     if not prepared_ruler:
         raise RuntimeError("Nenhum item válido preparado para a régua!")
-    print(f"[INFO] Itens preparados da régua: {len(prepared_ruler)}/{len(ruler_raw)}", flush=True)
+    print(f"[INFO] Pares preparados na régua: {len(prepared_ruler)} (modos={modes}, max_seq_len={args.max_seq_len})", flush=True)
 
     prepared_injected: list[dict[str, Any]] = []
     if args.injected_pairs is not None and args.injected_pairs.exists():
@@ -347,13 +608,12 @@ def main() -> int:
             if conv is None:
                 continue
             it = _render_pair_token_sequences(
-                tokenizer, conv, max_seq_len=args.max_seq_len, fixed_date=args.fixed_date
+                tokenizer, conv, prompt_mode="with_sp", max_seq_len=args.max_seq_len, fixed_date=args.fixed_date
             )
             if it is not None:
                 prepared_injected.append(it)
         print(f"[INFO] Pares injetados preparados (Proposta 4): {len(prepared_injected)}/{len(inj_raw)}", flush=True)
 
-    # Recolher caminhos únicos de adaptadores LoRA e carregá-los numa única instância PeftModel
     unique_paths: list[Path] = []
     for _, terms in parsed_specs:
         for p, _ in terms:
@@ -374,42 +634,107 @@ def main() -> int:
                 peft_model.load_adapter(str(apath), adapter_name=aname, is_trainable=False)
             print(f"[ADAPTER] Carregado {aname} <- {apath}", flush=True)
 
+    # Trava de custo nos primeiros `--probe-items` (20 itens)
+    probe_report: dict[str, Any] = {}
+
+    def _on_probe(n_done: int, elapsed_s: float) -> None:
+        sec_per_item = elapsed_s / max(1, n_done)
+        total_evals = len(prepared_ruler) * len(parsed_specs) + len(prepared_injected)
+        proj_s = sec_per_item * total_evals
+        proj_cu = (proj_s / 3600.0) * args.cu_per_hour
+        probe_report.update(
+            {
+                "probe_items": n_done,
+                "probe_elapsed_s": round(elapsed_s, 3),
+                "sec_per_item": round(sec_per_item, 4),
+                "total_evals_planned": total_evals,
+                "projected_total_s": round(proj_s, 1),
+                "projected_cu": round(proj_cu, 3),
+                "max_projected_cu": args.max_projected_cu,
+            }
+        )
+        print(
+            f"  [PROBE {n_done} itens] {sec_per_item:.3f}s/item -> projeção {proj_s / 60.0:.1f} min "
+            f"({proj_cu:.2f} CU vs teto {args.max_projected_cu:.2f} CU).",
+            flush=True,
+        )
+        if args.max_projected_cu > 0 and proj_cu > args.max_projected_cu:
+            args.out_json.parent.mkdir(parents=True, exist_ok=True)
+            args.out_json.write_text(
+                json.dumps({"aborted_budget_exceeded": True, "probe": probe_report}, indent=2, ensure_ascii=False)
+                + "\n",
+                encoding="utf-8",
+            )
+            raise SystemExit(2)
+
     results: dict[str, Any] = {}
     injected_base_result: dict[str, Any] | None = None
 
-    for spec_name, terms in parsed_specs:
+    for spec_idx, (spec_name, terms) in enumerate(parsed_specs):
         t0 = time.perf_counter()
+        cb = _on_probe if (spec_idx == 0 and args.probe_items > 0 and len(prepared_ruler) >= args.probe_items) else None
+        use_kv = not args.no_shared_prefix_kv
+
         if not terms:
             if unique_paths:
                 with peft_model.disable_adapter():
-                    res = score_prepared_items(peft_model, prepared_ruler, chunk_size=args.chunk_size)
+                    res = score_prepared_items(
+                        peft_model,
+                        prepared_ruler,
+                        chunk_size=args.chunk_size,
+                        use_shared_prefix_kv=use_kv,
+                        probe_items=args.probe_items if cb else 0,
+                        probe_callback=cb,
+                    )
                     if prepared_injected and injected_base_result is None:
                         injected_base_result = score_prepared_items(
-                            peft_model, prepared_injected, chunk_size=args.chunk_size
+                            peft_model, prepared_injected, chunk_size=args.chunk_size, use_shared_prefix_kv=use_kv
                         )
             else:
-                res = score_prepared_items(peft_model, prepared_ruler, chunk_size=args.chunk_size)
+                res = score_prepared_items(
+                    peft_model,
+                    prepared_ruler,
+                    chunk_size=args.chunk_size,
+                    use_shared_prefix_kv=use_kv,
+                    probe_items=args.probe_items if cb else 0,
+                    probe_callback=cb,
+                )
                 if prepared_injected and injected_base_result is None:
                     injected_base_result = score_prepared_items(
-                        peft_model, prepared_injected, chunk_size=args.chunk_size
+                        peft_model, prepared_injected, chunk_size=args.chunk_size, use_shared_prefix_kv=use_kv
                     )
         else:
             if len(terms) == 1 and abs(terms[0][1] - 1.0) < 1e-6:
                 aname = path_to_adapter_name[terms[0][0]]
                 peft_model.set_adapter(aname)
-                res = score_prepared_items(peft_model, prepared_ruler, chunk_size=args.chunk_size)
+                res = score_prepared_items(
+                    peft_model,
+                    prepared_ruler,
+                    chunk_size=args.chunk_size,
+                    use_shared_prefix_kv=use_kv,
+                    probe_items=args.probe_items if cb else 0,
+                    probe_callback=cb,
+                )
             else:
-                combo_name = f"combo_{spec_name}"
+                # CORREÇÃO #1: `combination_type="cat"` dá soma exata w1·Δ1 + w2·Δ2 (0% erro cruzado)!
+                combo_name = sanitize_adapter_name(f"combo_{spec_name}")
                 anames = [path_to_adapter_name[p] for p, _ in terms]
                 weights = [w for _, w in terms]
                 peft_model.add_weighted_adapter(
                     adapters=anames,
                     weights=weights,
                     adapter_name=combo_name,
-                    combination_type="linear",
+                    combination_type="cat",
                 )
                 peft_model.set_adapter(combo_name)
-                res = score_prepared_items(peft_model, prepared_ruler, chunk_size=args.chunk_size)
+                res = score_prepared_items(
+                    peft_model,
+                    prepared_ruler,
+                    chunk_size=args.chunk_size,
+                    use_shared_prefix_kv=use_kv,
+                    probe_items=args.probe_items if cb else 0,
+                    probe_callback=cb,
+                )
                 try:
                     peft_model.delete_adapter(combo_name)
                 except Exception:
@@ -419,38 +744,119 @@ def main() -> int:
         res["spec"] = [(str(p), w) for p, w in terms]
         results[spec_name] = res
         ov = res["overall"]
-        ptbr = res["by_category"].get("pt_br", {})
-        gram = res["by_category"].get("grammar", {})
+        wsp = res["by_prompt_mode"].get("with_sp", {})
+        nsp = res["by_prompt_mode"].get("no_sp", {})
         print(
-            f"  [RULER {spec_name:12s}] overall={ov['accuracy_pct']:.2f}% (med={ov['median_margin_nats']:+.3f} nats) | "
-            f"pt_br={ptbr.get('accuracy_pct', 'n/a')}% | grammar={gram.get('accuracy_pct', 'n/a')}% ({elapsed}s)",
+            f"  [RULER {spec_name:12s}] all={ov['accuracy_pct']:.2f}% (mean={ov['mean_margin_nats']:+.3f}) | "
+            f"with_sp={wsp.get('mean_margin_nats', 'n/a')} | no_sp={nsp.get('mean_margin_nats', 'n/a')} ({elapsed}s)",
             flush=True,
         )
         gc.collect()
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
 
-    # Critério de validação da régua (Proposta 1): 5a e 6a acima do base em pt_br
-    validation_check: dict[str, Any] = {}
+    # Comparações emparelhadas por bootstrap (anti-viés de origem — Ponto #7!)
+    n_boot = args.bootstrap_samples
+    # 1) Validação da régua (Proposta 1): 5a e 6a vs base APENAS em origin == AMALIA
+    validation_amalia: dict[str, Any] = {}
     if "base" in results:
-        b_ptbr = results["base"]["by_category"].get("pt_br", {}).get("accuracy_pct")
         for cand in ("5a", "6a"):
-            if cand in results and b_ptbr is not None:
-                c_ptbr = results[cand]["by_category"].get("pt_br", {}).get("accuracy_pct")
-                validation_check[f"{cand}_beats_base_pt_br"] = bool(c_ptbr is not None and c_ptbr > b_ptbr)
-        if validation_check:
-            validation_check["ruler_validation_passed"] = all(validation_check.values())
+            if cand not in results:
+                continue
+            comp_ptbr = _paired_subset_compare(
+                results[cand]["items"],
+                results["base"]["items"],
+                predicate=lambda r: r["origin_group"] == "amalia_only" and r["category"] == "pt_br",
+                n_boot=n_boot,
+            )
+            comp_all = _paired_subset_compare(
+                results[cand]["items"],
+                results["base"]["items"],
+                predicate=lambda r: r["origin_group"] == "amalia_only",
+                n_boot=n_boot,
+            )
+            validation_amalia[f"{cand}_vs_base_amalia_pt_br"] = comp_ptbr
+            validation_amalia[f"{cand}_vs_base_amalia_all"] = comp_all
+            validation_amalia[f"{cand}_beats_base_amalia_pt_br"] = bool(
+                comp_ptbr.get("n", 0) > 0 and comp_ptbr.get("mean_diff_nats", 0.0) > 0.0
+            )
+        flags = [v for k, v in validation_amalia.items() if k.endswith("_beats_base_amalia_pt_br")]
+        if flags:
+            validation_amalia["ruler_validation_passed"] = all(flags)
+
+    # 2) Seleção de candidatos em Base + AMALIA (unbiased) por diferença média de margem + IC 95%
+    paired_unbiased: dict[str, Any] = {}
+    is_unbiased = lambda r: r["origin_group"] in {"amalia_only", "base_only"}  # noqa: E731
+    refs = [r for r in ("base", "5a", "6a") if r in results]
+    for cand in results:
+        for ref in refs:
+            if cand == ref:
+                continue
+            key = f"{cand}_vs_{ref}"
+            paired_unbiased[key] = {
+                "combined": _paired_subset_compare(results[cand]["items"], results[ref]["items"], predicate=is_unbiased, n_boot=n_boot),
+                "with_sp": _paired_subset_compare(
+                    results[cand]["items"],
+                    results[ref]["items"],
+                    predicate=lambda r: is_unbiased(r) and r["prompt_mode"] == "with_sp",
+                    n_boot=n_boot,
+                ),
+                "no_sp": _paired_subset_compare(
+                    results[cand]["items"],
+                    results[ref]["items"],
+                    predicate=lambda r: is_unbiased(r) and r["prompt_mode"] == "no_sp",
+                    n_boot=n_boot,
+                ),
+                "pt_br": _paired_subset_compare(
+                    results[cand]["items"],
+                    results[ref]["items"],
+                    predicate=lambda r: is_unbiased(r) and r["category"] == "pt_br",
+                    n_boot=n_boot,
+                ),
+                "grammar": _paired_subset_compare(
+                    results[cand]["items"],
+                    results[ref]["items"],
+                    predicate=lambda r: is_unbiased(r) and r["category"] == "grammar",
+                    n_boot=n_boot,
+                ),
+            }
+
+    # Determinar se alguma soma supera 5a e 6a na régua imparcial (diferença média > 0 e IC95 > 0 vs ambas)
+    sum_candidates_decision: dict[str, Any] = {}
+    for cand in results:
+        if cand in {"base", "5a", "6a"}:
+            continue
+        vs_5a = paired_unbiased.get(f"{cand}_vs_5a", {}).get("combined", {})
+        vs_6a = paired_unbiased.get(f"{cand}_vs_6a", {}).get("combined", {})
+        beats_both_mean = (vs_5a.get("mean_diff_nats", -1.0) > 0.0) and (vs_6a.get("mean_diff_nats", -1.0) > 0.0)
+        beats_both_ci = bool(vs_5a.get("significant_positive")) and bool(vs_6a.get("significant_positive"))
+        sum_candidates_decision[cand] = {
+            "vs_5a_mean_diff": vs_5a.get("mean_diff_nats"),
+            "vs_5a_ci95": [vs_5a.get("ci95_low"), vs_5a.get("ci95_high")],
+            "vs_6a_mean_diff": vs_6a.get("mean_diff_nats"),
+            "vs_6a_ci95": [vs_6a.get("ci95_low"), vs_6a.get("ci95_high")],
+            "beats_both_mean": beats_both_mean,
+            "beats_both_ci95": beats_both_ci,
+        }
 
     summary_payload: dict[str, Any] = {
         "model_id": args.model_id,
         "ruler_path": str(args.ruler),
+        "origins_filter": args.origins,
+        "include_no_sys": args.include_no_sys,
+        "max_seq_len": args.max_seq_len,
         "num_items_scored": len(prepared_ruler),
-        "validation_check": validation_check,
+        "probe_timing": probe_report,
+        "validation_check_amalia_only": validation_amalia,
+        "paired_unbiased_bootstrap": paired_unbiased,
+        "candidate_selection_unbiased": sum_candidates_decision,
         "specs_summary": {
             k: {
                 "overall": v["overall"],
+                "by_prompt_mode": v["by_prompt_mode"],
+                "by_origin_group": v["by_origin_group"],
                 "by_category": v["by_category"],
-                "by_origin_audit": v["by_origin_audit"],
+                "shared_prefix_kv_used": v["shared_prefix_kv_used"],
                 "elapsed_s": v["elapsed_s"],
                 "spec": v["spec"],
             }

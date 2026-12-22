@@ -79,11 +79,25 @@ def render_opcd_example(
     row: dict[str, Any],
     *,
     teacher_system_prompt: str = MUSE_BRIEF_PTPT_SYSTEM_PROMPT,
+    default_kl_mode: str = "reverse_kl",
     max_seq_len: int = 3072,
     fixed_date: str = MUSE_DEFAULT_TRAIN_DATE,
 ) -> dict[str, Any] | None:
-    """Renderiza e alinha exatamente um exemplo OPCD `(student_ids, teacher_ids, s_pos, t_pos, targets)`."""
-    kind = str(row.get("kind", "chat")).strip().lower()
+    """Renderiza e alinha exatamente um exemplo OPCD `(student_ids, teacher_ids, s_pos, t_pos, targets)`.
+
+    Falha explicitamente (`ValueError`) se `kind` estiver em falta ou for inválido, impedindo que
+    exemplos de replay sejam silenciosamente tratados como chat.
+    """
+    if "kind" not in row or str(row["kind"]).strip().lower() not in {"chat", "replay"}:
+        raise ValueError(
+            f"Campo `kind` obrigatório ('chat' ou 'replay') em falta ou inválido em task_id={row.get('task_id')!r}: "
+            f"recebido {row.get('kind')!r}."
+        )
+    kind = str(row["kind"]).strip().lower()
+    kl_mode = str(row.get("kl_mode") or default_kl_mode).strip().lower()
+    if kl_mode not in {"reverse_kl", "forward_kl", "jsd"}:
+        raise ValueError(f"Campo `kl_mode` inválido em task_id={row.get('task_id')!r}: {kl_mode!r}")
+
     response_text = str(row.get("response_text", row.get("response", ""))).strip()
     reasoning_text = row.get("reasoning_content")
     tool_calls = row.get("tool_calls")
@@ -102,15 +116,18 @@ def render_opcd_example(
     if "student_messages" in row and "teacher_messages" in row:
         s_prompt = list(row["student_messages"])
         t_prompt = list(row["teacher_messages"])
-    else:
+    elif "messages_prompt" in row:
         base_prompt = list(row["messages_prompt"])
         if kind == "chat":
             s_prompt = _strip_system_messages(base_prompt)
             t_prompt = _with_system_prompt(base_prompt, teacher_system_prompt)
         else:
-            # Replay técnico (math/tools): aluno e professor usam exatamente o mesmo prompt
             s_prompt = list(base_prompt)
             t_prompt = list(base_prompt)
+    else:
+        raise ValueError(
+            f"Registo OPCD sem `student_messages`/`teacher_messages` nem `messages_prompt`: task_id={row.get('task_id')!r}"
+        )
 
     s_rec = {
         "task_id": row.get("task_id", ""),
@@ -147,6 +164,9 @@ def render_opcd_example(
     return {
         "task_id": row.get("task_id", ""),
         "kind": kind,
+        "subkind": str(row.get("subkind", kind)),
+        "kl_mode": kl_mode,
+        "num_turns": int(row.get("num_turns", sum(1 for m in s_prompt if m.get("role") == "user"))),
         "student_ids": s_ex["input_ids"],
         "teacher_ids": t_ex["input_ids"],
         "s_pos": s_pos,
@@ -201,7 +221,7 @@ def main() -> int:
     ap.add_argument("--warmup-ratio", type=float, default=0.10)
     ap.add_argument("--weight-decay", type=float, default=0.01)
     ap.add_argument("--max-grad-norm", type=float, default=1.0)
-    ap.add_argument("--save-every", type=int, default=10, help="Guardar checkpoint LoRA do aluno a cada N passos.")
+    ap.add_argument("--save-every", type=int, default=20, help="Guardar checkpoint LoRA do aluno a cada N passos.")
     ap.add_argument("--optimizer", choices=["adamw8bit", "adamw"], default="adamw8bit")
     ap.add_argument("--chunk-size", type=int, default=128)
     ap.add_argument("--fixed-date", default=MUSE_DEFAULT_TRAIN_DATE)
@@ -230,6 +250,7 @@ def main() -> int:
             tokenizer,
             row,
             teacher_system_prompt=args.teacher_system_prompt,
+            default_kl_mode=args.kl_mode,
             max_seq_len=args.max_seq_len,
             fixed_date=args.fixed_date,
         )
@@ -241,8 +262,12 @@ def main() -> int:
         raise RuntimeError("Nenhum exemplo OPCD válido após alinhamento!")
     n_chat = sum(1 for e in examples if e["kind"] == "chat")
     n_rep = len(examples) - n_chat
+    n_rev = sum(1 for e in examples if e["kl_mode"] == "reverse_kl")
+    n_fwd = sum(1 for e in examples if e["kl_mode"] == "forward_kl")
+    n_mt = sum(1 for e in examples if e["kind"] == "chat" and e["num_turns"] >= 2)
     print(
-        f"[INFO] Exemplos OPCD alinhados: {len(examples)} (chat={n_chat}, replay={n_rep}, descartados={dropped})",
+        f"[INFO] Exemplos OPCD alinhados: {len(examples)} "
+        f"(chat={n_chat} [mt={n_mt}], replay={n_rep}, revKL={n_rev}, fwdKL={n_fwd}, descartados={dropped})",
         flush=True,
     )
 
@@ -358,7 +383,7 @@ def main() -> int:
             ex["target_ids"],
             output_multiplier=out_mult,
             final_logit_softcapping=softcap,
-            mode=args.kl_mode,
+            mode=ex["kl_mode"],
             temperature=args.kl_temperature,
             sft_alpha=args.sft_alpha,
             chunk_size=args.chunk_size,
@@ -446,7 +471,10 @@ def main() -> int:
         "sft_alpha": args.sft_alpha,
         "num_examples": len(examples),
         "num_chat": n_chat,
+        "num_chat_multiturn": n_mt,
         "num_replay": n_rep,
+        "num_reverse_kl": n_rev,
+        "num_forward_kl": n_fwd,
         "dropped": dropped,
         "max_seq_len": args.max_seq_len,
         "lr": args.lr,

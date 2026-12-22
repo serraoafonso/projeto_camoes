@@ -293,30 +293,57 @@ def test_end_to_end_tiny_model_dpo_opcd_and_ruler_cli(tmp_path):
         assert ts["steps_completed"] == 4
         assert len(ts["saved_checkpoints"]) >= 1
 
-    # 2. Dataset OPCD minúsculo (`chat` + `replay`) -> corre `scripts/train_muse_opcd.py` real via CLI!
+    # 2. Dataset OPCD minúsculo (`chat` revKL + fwdKL + `replay`) -> corre `scripts/train_muse_opcd.py` real via CLI!
     opcd_rows = [
         {
             "task_id": "opcd_chat_1",
             "kind": "chat",
-            "messages_prompt": [{"role": "user", "content": "o pedido de bloqueio do cartão ?"}],
+            "subkind": "chat_student_revkl",
+            "kl_mode": "reverse_kl",
+            "student_messages": [{"role": "user", "content": "o pedido de bloqueio do cartão ?"}],
+            "teacher_messages": [
+                {"role": "system", "content": "breve pt PT AO90"},
+                {"role": "user", "content": "o pedido de bloqueio do cartão ?"},
+            ],
             "response_text": "verifica o contrato e a solução logo em Portugal .",
         },
         {
             "task_id": "opcd_chat_2",
             "kind": "chat",
-            "messages_prompt": [{"role": "user", "content": "como resolver o problema na casa ?"}],
+            "subkind": "chat_teacher_fwdkl",
+            "kl_mode": "forward_kl",
+            "student_messages": [
+                {"role": "user", "content": "como resolver o problema na casa ?"},
+                {"role": "assistant", "content": "verifica a água ."},
+                {"role": "user", "content": "e depois ?"},
+            ],
+            "teacher_messages": [
+                {"role": "system", "content": "breve pt PT AO90"},
+                {"role": "user", "content": "como resolver o problema na casa ?"},
+                {"role": "assistant", "content": "verifica a água ."},
+                {"role": "user", "content": "e depois ?"},
+            ],
             "response_text": "não faças o erro , confirma a morada e o prazo .",
         },
         {
             "task_id": "opcd_replay_1",
             "kind": "replay",
-            "messages_prompt": [{"role": "user", "content": "1 + 2 ?"}],
+            "subkind": "replay_math",
+            "kl_mode": "reverse_kl",
+            "student_messages": [{"role": "user", "content": "1 + 2 ?"}],
+            "teacher_messages": [{"role": "user", "content": "1 + 2 ?"}],
             "response_text": "a resposta é 3 .",
         },
         {
             "task_id": "opcd_chat_3",
             "kind": "chat",
-            "messages_prompt": [{"role": "user", "content": "precisas de ajuda ?"}],
+            "subkind": "chat_teacher_fwdkl",
+            "kl_mode": "forward_kl",
+            "student_messages": [{"role": "user", "content": "precisas de ajuda ?"}],
+            "teacher_messages": [
+                {"role": "system", "content": "breve pt PT AO90"},
+                {"role": "user", "content": "precisas de ajuda ?"},
+            ],
             "response_text": "podes confirmar o reembolso no banco logo .",
         },
     ]
@@ -350,16 +377,22 @@ def test_end_to_end_tiny_model_dpo_opcd_and_ruler_cli(tmp_path):
     assert (adp_opcd / "checkpoint-step-002" / "adapter_config.json").exists()
     ts_opcd = json.loads((adp_opcd / "train_summary.json").read_text(encoding="utf-8"))
     assert ts_opcd["num_chat"] == 3 and ts_opcd["num_replay"] == 1
+    assert ts_opcd["num_reverse_kl"] == 2 and ts_opcd["num_forward_kl"] == 2
+    assert ts_opcd["num_chat_multiturn"] == 1
     assert ts_opcd["steps_completed"] == 4
 
-    # 3. Régua minúscula + pares injetados -> corre `scripts/score_minimal_pairs_ruler.py` com soma e escalas sem fundir!
+    # 3. Régua minúscula (`with_sp` + `no_sp`, origem AMALIA + Base, `combination_type="cat"`, KV cache + trava 5 CU)
     ruler_rows = [
         {
             "id": "r_1",
             "category": "grammar",
             "subcategory": "gender",
             "origin_audit": "v02_c60_p1",
-            "messages_prefix": [{"role": "user", "content": "o pedido ?"}],
+            "origin_model": "Muse-Glimmer-1.5-30B-Base",
+            "messages_prefix": [
+                {"role": "system", "content": "pt PT AO90"},
+                {"role": "user", "content": "o pedido ?"},
+            ],
             "context_prefix": "verifica ",
             "correct_continuation": "o bloqueio do cartão .",
             "wrong_continuation": "a bloqueio do cartão .",
@@ -369,7 +402,11 @@ def test_end_to_end_tiny_model_dpo_opcd_and_ruler_cli(tmp_path):
             "category": "pt_br",
             "subcategory": "lexical",
             "origin_audit": "v01_p3b3",
-            "messages_prefix": [{"role": "user", "content": "o pequeno almoço ?"}],
+            "origin_model": "AMALIA-9B-0626-DPO",
+            "messages_prefix": [
+                {"role": "system", "content": "pt PT AO90"},
+                {"role": "user", "content": "o pequeno almoço ?"},
+            ],
             "context_prefix": "usa o ",
             "correct_continuation": "telemóvel no comboio .",
             "wrong_continuation": "erro no comboio .",
@@ -384,16 +421,20 @@ def test_end_to_end_tiny_model_dpo_opcd_and_ruler_cli(tmp_path):
             str(ROOT / "scripts/score_minimal_pairs_ruler.py"),
             "--model-id", str(model_dir),
             "--ruler", str(ruler_path),
+            "--origins", "unbiased",
+            "--include-no-sys",
             "--injected-pairs", str(dpo_path),
             "--spec", "base",
             "--spec", f"5a={adp_5a}:1.0",
             "--spec", f"6a={adp_6a}:1.0",
             "--spec", f"sum_1_1={adp_5a}:1.0+{adp_6a}:1.0",
             "--spec", f"sum_07_07={adp_5a}:0.7+{adp_6a}:0.7",
-            "--spec", f"6a_15={adp_6a}:1.5",
             "--spec", f"opcd={adp_opcd}:1.0",
             "--max-seq-len", "128",
             "--chunk-size", "16",
+            "--probe-items", "2",
+            "--max-projected-cu", "5.0",
+            "--bootstrap-samples", "200",
             "--out-json", str(out_ruler),
         ],
         capture_output=True,
@@ -402,11 +443,35 @@ def test_end_to_end_tiny_model_dpo_opcd_and_ruler_cli(tmp_path):
     )
     assert res_r.returncode == 0, f"score_minimal_pairs_ruler.py falhou:\nSTDOUT:\n{res_r.stdout}\nSTDERR:\n{res_r.stderr}"
     scored = json.loads(out_ruler.read_text(encoding="utf-8"))
-    for key in ("base", "5a", "6a", "sum_1_1", "sum_07_07", "6a_15", "opcd"):
+    for key in ("base", "5a", "6a", "sum_1_1", "sum_07_07", "opcd"):
         assert key in scored["specs_summary"]
-        assert scored["specs_summary"][key]["overall"]["n"] == 2
-    assert scored["injected_pairs_base_check"] is not None
+        assert scored["specs_summary"][key]["overall"]["n"] == 4  # 2 itens × (with_sp + no_sp)
+        assert set(scored["specs_summary"][key]["by_prompt_mode"].keys()) == {"with_sp", "no_sp"}
+        assert scored["specs_summary"][key]["shared_prefix_kv_used"] is True
+    assert "5a_vs_base_amalia_pt_br" in scored["validation_check_amalia_only"]
+    assert "sum_1_1_vs_5a" in scored["paired_unbiased_bootstrap"]
+    assert "sum_07_07" in scored["candidate_selection_unbiased"]
     assert scored["injected_pairs_base_check"]["overall"]["n"] == 4
+
+    # Verificar que a trava de custo aborta (exit 2) quando projeção > max-projected-cu
+    res_abort = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "scripts/score_minimal_pairs_ruler.py"),
+            "--model-id", str(model_dir),
+            "--ruler", str(ruler_path),
+            "--origins", "unbiased",
+            "--spec", "base",
+            "--probe-items", "2",
+            "--max-projected-cu", "1e-9",
+            "--out-json", str(tmp_path / "ruler_abort.json"),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res_abort.returncode == 2
+    assert json.loads((tmp_path / "ruler_abort.json").read_text(encoding="utf-8"))["aborted_budget_exceeded"] is True
 
 
 def test_eval_qwen4_vllm_end_to_end_eval100_seed_temp_and_limits(tmp_path):
@@ -534,3 +599,236 @@ def test_eval_qwen4_vllm_end_to_end_eval100_seed_temp_and_limits(tmp_path):
     assert sb2["benchmarks"]["pt_exams_6s"]["num_items"] == 2
     assert len(sb2["benchmarks"]["cultura_viva_10d"]["metrics"]["per_domain_pct"]) == 2
     assert len(sb2["benchmarks"]["pt_exams_6s"]["metrics"]["per_subject_pct"]) == 2
+
+
+def test_peft_cat_exact_lora_sum_matches_w1_d1_plus_w2_d2():
+    """Teste bloqueante #1: garante erro ~0 com `combination_type='cat'` face a `w1·Δ5A + w2·Δ6A`."""
+    from peft import LoraConfig, get_peft_model
+
+    torch.manual_seed(7)
+
+    class _LinMod(torch.nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.q_proj = torch.nn.Linear(16, 16, bias=False)
+
+        def forward(self, x: torch.Tensor) -> torch.Tensor:
+            return self.q_proj(x)
+
+    pm = get_peft_model(_LinMod(), LoraConfig(r=4, lora_alpha=8, target_modules=["q_proj"], bias="none"), adapter_name="a5")
+    pm.add_adapter("a6", LoraConfig(r=4, lora_alpha=8, target_modules=["q_proj"], bias="none"))
+    with torch.no_grad():
+        for n, p in pm.named_parameters():
+            if "lora_" in n:
+                p.normal_(0.0, 0.5)
+
+    x = torch.randn(4, 16)
+    with pm.disable_adapter():
+        y0 = pm(x).clone()
+    pm.set_adapter("a5")
+    d5 = pm(x) - y0
+    pm.set_adapter("a6")
+    d6 = pm(x) - y0
+
+    for name, weights in (("cat_1_1", [1.0, 1.0]), ("cat_07_07", [0.7, 0.7])):
+        pm.add_weighted_adapter(["a5", "a6"], weights=weights, adapter_name=name, combination_type="cat")
+        pm.set_adapter(name)
+        dc = pm(x) - y0
+        expected = weights[0] * d5 + weights[1] * d6
+        rel_err = float((dc - expected).norm().item() / max(1e-9, expected.norm().item()))
+        assert rel_err < 1e-5, f"Erro relativo excessivo em {name}: {rel_err}"
+        pm.delete_adapter(name)
+
+
+def test_opcd_fails_loudly_without_kind_and_rollout_generator_end_to_end(tmp_path):
+    """Testes bloqueantes #2, #3, #4, #5: `train_muse_opcd` exige `kind` e gerador OPCD filtra/combina ponta-a-ponta."""
+    from train_muse_opcd import render_opcd_example
+
+    model_dir = _create_tiny_causal_lm(tmp_path / "tiny_tok")
+    from transformers import AutoTokenizer
+
+    tok = AutoTokenizer.from_pretrained(str(model_dir))
+    with pytest.raises(ValueError, match="kind"):
+        render_opcd_example(
+            tok,
+            {
+                "task_id": "bad_no_kind",
+                "student_messages": [{"role": "user", "content": "o pedido ?"}],
+                "teacher_messages": [{"role": "user", "content": "o pedido ?"}],
+                "response_text": "verifica o contrato logo .",
+            },
+        )
+
+    # Servidor HTTP mock que devolve respostas limpas, 1 corte `finish_reason=length` e 1 pt-BR `celular`
+    call_counter = {"n": 0}
+
+    class _RolloutMock(http.server.BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:
+            del format, args
+
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length", "0"))
+            body = json.loads(self.rfile.read(length).decode("utf-8"))
+            call_counter["n"] += 1
+            last_u = body["messages"][-1]["content"]
+            has_tools = bool(body.get("tools"))
+            if "FORCE_TRUNC" in last_u:
+                msg = {"role": "assistant", "content": "Texto cortado a meio sem terminar"}
+                fr = "length"
+            elif "FORCE_PTBR" in last_u:
+                msg = {"role": "assistant", "content": "Você precisa usar o celular para abrir o aplicativo agora mesmo."}
+                fr = "stop"
+            elif has_tools and body["messages"][-1]["role"] == "user":
+                msg = {
+                    "role": "assistant",
+                    "content": "",
+                    "reasoning_content": "Chamar ferramenta.",
+                    "tool_calls": [
+                        {"id": "c1", "type": "function", "function": {"name": "ver_clima", "arguments": '{"cidade":"Lisboa"}'}}
+                    ],
+                }
+                fr = "tool_calls"
+            else:
+                is_brief = body["messages"][0].get("role") == "system" and "30% a 40% mais curtas" in body["messages"][0]["content"]
+                text = (
+                    "Podes resolver isso no portal em dois minutos com o cartão."
+                    if is_brief
+                    else "Para resolveres essa situação com calma em Portugal, convém primeiro reunires os documentos todos, confirmares o contrato e só depois submeteres o pedido completo no portal."
+                )
+                msg = {"role": "assistant", "content": text, "reasoning_content": "Resposta direta em pt-PT."}
+                fr = "stop"
+            raw = json.dumps(
+                {
+                    "id": "cmpl",
+                    "object": "chat.completion",
+                    "model": body.get("model", "m"),
+                    "choices": [{"index": 0, "message": msg, "finish_reason": fr}],
+                }
+            ).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+    prompts_path = tmp_path / "opcd_prompts.jsonl"
+    brief_path = tmp_path / "brief_prompts.jsonl"
+    brief_path.write_text(
+        json.dumps({"id": "b1", "domain": "casa", "user_turns": ["Como limpo o filtro?", "E com que frequência?"]}) + "\n",
+        encoding="utf-8",
+    )
+    prompts_rows = [
+        {"task_id": "c1", "kind": "chat", "subkind": "chat_student_revkl", "kl_mode": "reverse_kl", "rollout_source": "student_6a_nosys", "user_turns": ["Como marco consulta?", "E online?"], "source": "s", "license": "apache-2.0"},
+        {"task_id": "c2", "kind": "chat", "subkind": "chat_teacher_fwdkl", "kl_mode": "forward_kl", "rollout_source": "teacher_6a_brief", "user_turns": ["Como poupo luz?", "E no inverno?"], "source": "s", "license": "apache-2.0"},
+        {"task_id": "c3_trunc", "kind": "chat", "subkind": "chat_student_revkl", "kl_mode": "reverse_kl", "rollout_source": "student_6a_nosys", "user_turns": ["FORCE_TRUNC pergunta"], "source": "s", "license": "apache-2.0"},
+        {"task_id": "c4_ptbr", "kind": "chat", "subkind": "chat_teacher_fwdkl", "kl_mode": "forward_kl", "rollout_source": "teacher_6a_brief", "user_turns": ["FORCE_PTBR pergunta"], "source": "s", "license": "apache-2.0"},
+        {"task_id": "m1", "kind": "replay", "subkind": "replay_math", "kl_mode": "reverse_kl", "rollout_source": "base", "prompt_messages": [{"role": "system", "content": "pt-PT"}, {"role": "user", "content": "Quanto é 2+2?"}], "source": "open-r1", "license": "apache-2.0"},
+        {"task_id": "t1", "kind": "replay", "subkind": "replay_tool", "kl_mode": "reverse_kl", "rollout_source": "base", "tools": [{"type": "function", "function": {"name": "ver_clima", "parameters": {"type": "object", "properties": {"cidade": {"type": "string"}}}}}], "prompt_messages": [{"role": "system", "content": "pt-PT"}, {"role": "user", "content": "Tempo em Lisboa?"}], "source": "camoes", "license": "apache-2.0"},
+    ]
+    prompts_path.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in prompts_rows) + "\n", encoding="utf-8")
+
+    with socketserver.TCPServer(("127.0.0.1", 0), _RolloutMock) as srv:
+        port = srv.server_address[1]
+        th = threading.Thread(target=srv.serve_forever, daemon=True)
+        th.start()
+        try:
+            url = f"http://127.0.0.1:{port}/v1"
+            for cmd in (
+                [sys.executable, str(ROOT / "scripts/generate_cycle3_opcd_rollouts.py"), "--mode", "brief_teacher_40", "--prompts", str(brief_path), "--base-url", url, "--output", str(tmp_path / "bt/pairs.jsonl"), "--concurrency", "2"],
+                [sys.executable, str(ROOT / "scripts/generate_cycle3_opcd_rollouts.py"), "--mode", "chat_6a", "--prompts", str(prompts_path), "--base-url", url, "--output", str(tmp_path / "chat.jsonl"), "--concurrency", "2"],
+                [sys.executable, str(ROOT / "scripts/generate_cycle3_opcd_rollouts.py"), "--mode", "replay_base", "--prompts", str(prompts_path), "--base-url", url, "--output", str(tmp_path / "replay.jsonl"), "--concurrency", "2"],
+                [sys.executable, str(ROOT / "scripts/generate_cycle3_opcd_rollouts.py"), "--mode", "combine", "--chat-rollouts", str(tmp_path / "chat.jsonl"), "--replay-rollouts", str(tmp_path / "replay.jsonl"), "--output", str(tmp_path / "combined.jsonl")],
+            ):
+                r = subprocess.run(cmd, capture_output=True, text=True, check=False)
+                assert r.returncode == 0, f"Falhou {cmd}:\n{r.stdout}\n{r.stderr}"
+        finally:
+            srv.shutdown()
+
+    bt_sum = json.loads((tmp_path / "bt/brief_teacher_summary.json").read_text(encoding="utf-8"))
+    assert bt_sum["length_criterion_ge_25pct_passed"] is True
+    chat_sum = json.loads((tmp_path / "chat_summary.json").read_text(encoding="utf-8"))
+    assert chat_sum["kept_total"] == 2
+    assert chat_sum["discarded_total"] == 2  # FORCE_TRUNC + FORCE_PTBR descartados!
+    assert chat_sum["kept_multiturn_pct"] == 100.0
+    comb_man = json.loads((tmp_path / "combined_manifest.json").read_text(encoding="utf-8"))
+    assert comb_man["total_examples"] == 4
+    assert comb_man["by_kind"] == {"chat": 2, "replay": 2}
+    assert comb_man["by_kl_mode"] == {"reverse_kl": 3, "forward_kl": 1}
+
+
+def test_real_muse_tokenizer_all_rows_and_stage1_driver_dry_run():
+    """Testes obrigatórios #11 e #12: tokenizer REAL do Muse em 100% das linhas + driver Etapa 1 `--dry-run`."""
+    r11 = subprocess.run(
+        [sys.executable, str(ROOT / "scripts/verify_muse_real_tokenizer.py")],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert r11.returncode == 0, f"verify_muse_real_tokenizer.py falhou:\n{r11.stdout}\n{r11.stderr}"
+    assert "[SUCESSO TOTAL]" in r11.stdout
+
+    r12 = subprocess.run(
+        [sys.executable, str(ROOT / "scripts/run_phase5_cycle3_stage1_driver.py"), "--dry-run"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert r12.returncode == 0, f"Driver dry-run falhou:\n{r12.stdout}\n{r12.stderr}"
+    plan = json.loads(r12.stdout)
+    assert plan["max_cu"] == 35.0
+    assert plan["total_est_cu"] <= 35.0
+    assert plan["missing_local_files"] == []
+
+
+def test_validate_tool_prompt_sequence_and_merge_weights_math(tmp_path):
+    """Confirma rejeição de `user -> tool` (#4) e soma ponderada exata `--weights` em `merge_muse_lora_for_vllm.py` (#1)."""
+    from build_cycle3_opcd_prompts import validate_tool_prompt_sequence
+    from merge_muse_lora_for_vllm import merge_muse_adapters_to_dir
+    from safetensors.torch import load_file, save_file
+
+    assert validate_tool_prompt_sequence([{"role": "user", "content": "olá"}, {"role": "tool", "content": "{}"}]) is False
+    assert (
+        validate_tool_prompt_sequence(
+            [
+                {"role": "user", "content": "olá"},
+                {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "function": {"name": "f", "arguments": {}}}]},
+                {"role": "tool", "content": "{}"},
+            ]
+        )
+        is True
+    )
+
+    # Validar `--weights [0.7, 0.7]` num snapshot sintético safetensors
+    snap = tmp_path / "snap"
+    snap.mkdir()
+    w0 = torch.zeros((4, 4), dtype=torch.bfloat16)
+    save_file({"model.layers.0.q_proj.weight": w0}, str(snap / "model-00001-of-00001.safetensors"))
+    (snap / "model.safetensors.index.json").write_text(
+        json.dumps({"weight_map": {"model.layers.0.q_proj.weight": "model-00001-of-00001.safetensors"}}),
+        encoding="utf-8",
+    )
+
+    adp1 = tmp_path / "adp1"
+    adp2 = tmp_path / "adp2"
+    adp1.mkdir()
+    adp2.mkdir()
+    a1 = torch.ones((2, 4), dtype=torch.float32)
+    b1 = torch.full((4, 2), 2.0, dtype=torch.float32)
+    a2 = torch.full((2, 4), 3.0, dtype=torch.float32)
+    b2 = torch.ones((4, 2), dtype=torch.float32)
+    for adir, la, lb in ((adp1, a1, b1), (adp2, a2, b2)):
+        (adir / "adapter_config.json").write_text(json.dumps({"r": 2, "lora_alpha": 4}), encoding="utf-8")
+        save_file(
+            {
+                "base_model.model.model.layers.0.q_proj.lora_A.weight": la,
+                "base_model.model.model.layers.0.q_proj.lora_B.weight": lb,
+            },
+            str(adir / "adapter_model.safetensors"),
+        )
+
+    out_merged = tmp_path / "merged"
+    rep = merge_muse_adapters_to_dir(str(snap), [adp1, adp2], out_merged, weights=[0.7, 0.7], local_files_only=True)
+    assert rep["weights"] == [0.7, 0.7]
+    loaded = load_file(str(out_merged / "model-00001-of-00001.safetensors"))["model.layers.0.q_proj.weight"].float()
+    expected = (0.7 * 2.0) * (b1 @ a1) + (0.7 * 2.0) * (b2 @ a2)
+    assert torch.allclose(loaded, expected.to(torch.bfloat16).float(), atol=1e-2)

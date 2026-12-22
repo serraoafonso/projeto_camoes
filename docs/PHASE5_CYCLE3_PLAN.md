@@ -21,39 +21,41 @@ A auditoria independente dupla (`Gemini 4 Neon High` + `Claude Opus 5.6 xhigh`, 
 
 ## 2. Desenho das Cinco Propostas e Decisão Explícita Professor/Aluno na Destilação (OPCD)
 
-### 2.1 Proposta 1 — Régua Determinística de Pares Mínimos (`>= 300` pares, `data/benchmarks/ptpt_minimal_pairs_ruler/`)
-- **Objetivo:** medir com sinal determinístico (sem ruído de geração) `ΔlogP = log P(certo | contexto) - log P(errado | contexto)` (em nats, soma e normalizado por token) nas falhas reais anotadas nas duas auditorias cegas (`v01` em `P3B3` e `v02` em `camoes_eval_60`), por categoria (`grammar`, `pt_br`, `calque_foreign`, `tu_voce`, `corrupted_word`, `pre_ao90`).
-- **Isolamento estrito:** a régua **nunca entra no treino** (adicionada às exclusões de descontaminação). `camoes_eval_60` passa formalmente a **conjunto de desenvolvimento**; o teste cego final passa para o novo conjunto selado **`camoes_eval_100`** (`100` conversas, `50` com / `50` sem *system prompt*).
-- **Critério de validação/refutação da régua:** tem de colocar **tanto a `5A` como a `6A` acima do `Muse Base`** na subcategoria `pt_br` (e `pre_ao90`). **Se não vir a `5A` e a `6A` acima do `Base` em `pt_br`, a régua é descartada.**
-- **Diagnóstico causal que a régua fornece (decide entre Proposta 4 e Proposta 5 na Etapa 2):**
-  - Se nos itens de gramática onde o modelo erra a margem estiver próxima de `0` (i.e., `>= 20%` dos pares injetados ficam a `< 3 nats` no Base), o modelo já tem o conhecimento e basta **Proposta 4** (injeção de erros em DPO, `~8 CU`).
-  - Se a margem ficar sistematicamente longe (`< 20%` a `< 3 nats` ou défice estrutural na régua), falta exposição linguística e entra a **Proposta 5** (treino em texto humano pt-PT limpo da Fase 4, `~20 CU`).
+### 2.1 Proposta 1 — Régua Determinística de Pares Mínimos (`746` totais; subconjunto imparcial `276` Base+AMALIA)
+- **Objetivo:** medir com sinal determinístico `ΔlogP = log P(certo | contexto) - log P(errado | contexto)` (em nats, soma e normalizado por token) nas falhas reais anotadas nas duas auditorias cegas (`v01` em `P3B3` e `v02` em `camoes_eval_60`), **pontuando cada par tanto COM como SEM *system prompt* (`with_sp` + `no_sp`)**, com contexto `<= 768` tokens e reutilização verificada de KV cache no prefixo comum (`DynamicCache.crop`).
+- **Correção de viés de origem (pré-registada antes de qualquer corrida GPU):** cada par da régua nasceu de uma falha de um modelo específico (`5A: 255`, `6A: 215`, `Base: 138`, `AMALIA: 138`), pelo que esse modelo perde nele por construção. Portanto:
+  1. **Validação/refutação da régua (`5A` e `6A` vs `Muse Base`):** medida **exclusivamente nos `138` pares de origem `AMALIA-9B-0626-DPO`** (`amalia_only`), em `pt_br` e global. Se `5A` e `6A` não ficarem acima do `Base` em `pt_br` (diferença média de margem emparelhada `> 0`), a régua é descartada.
+  2. **Seleção entre `5A`, `6A`, somas e destilado:** medida **exclusivamente nos `276` pares imparciais `Base + AMALIA`** (`with_sp` + `no_sp` = `552` avaliações por modelo), decidindo por **diferença média de margem emparelhada com IC 95% por *cluster bootstrap* sobre os `276` `base_id` independentes (`n_boot = 5 000`)**, e não apenas por taxa de acerto.
+- **Trava de custo:** mede os primeiros `20` itens no `base` e aborta automaticamente (`exit 2`) se a projeção total exceder **`5,0 CU`**.
+- **Isolamento estrito:** a régua **nunca entra no treino**. `camoes_eval_60` passa a conjunto de desenvolvimento; o teste cego final passa para **`camoes_eval_100`** (`100` conversas, `50` com / `50` sem *system prompt*).
+- **Diagnóstico causal (decide entre Proposta 4 e Proposta 5 na Etapa 2):** mede `200` pares injetados regenerados (sem regras `se_*`) no `Base` — se `>= 20%` ficarem `< 3 nats`, escolhe-se Proposta 4 (reconstruída sobre texto humano pt-PT no Mac em paralelo com a GPU); caso contrário entra Proposta 5.
 
-### 2.2 Proposta 2 — Composição de Adaptadores `5A` + `6A` e Escalas (sem fundir em disco)
-- Como `5A` e `6A` são quase ortogonais (cosseno `0,15`), avaliam-se diretamente em memória na régua de pares mínimos (custo total `~5 CU` em conjunto com Base/5A/6A):
-  - `1,0·5A + 1,0·6A`, `0,7·5A + 0,7·6A`, `1,5·5A` (`alpha=96`), `1,5·6A` (`alpha=96`).
-- **Critério de refutação:** cai se nenhuma combinação superar a melhor das duas isoladas (`max(5A, 6A)`) na régua global e em `pt_br`. Só a melhor combinação aprovada na régua avança para avaliação completa em vLLM (Passo 7 da Etapa 1).
+### 2.2 Proposta 2 — Composição Exata de Adaptadores `5A` + `6A` (`combination_type="cat"` e `--weights`)
+- Como `5A` e `6A` são quase ortogonais (cosseno `0,15`), avaliam-se exatamente `base`, `5a`, `6a`, `1,0·5A + 1,0·6A` e `0,7·5A + 0,7·6A` na régua imparcial (`276` itens, `with_sp` + `no_sp`), usando **`add_weighted_adapter(..., combination_type="cat")`** (erro `0%` vs `~111%` de termos cruzados em `"linear"`) e fusão ponderada via `merge_muse_lora_for_vllm.py --weights` (ex.: `--weights 0.7 0.7`).
+- **Critério de aprovação:** uma soma só avança se superar **tanto `5A` como `6A`** na diferença média de margem emparelhada nos `276` itens imparciais com limite inferior do IC 95% por bootstrap `> 0`.
 
-### 2.3 Proposta 3 — Destilação de *System Prompt* Breve (OPCD, fora do DPO): **Definição Explícita de Professor e Aluno**
-- **Esclarecimento e justificação (ponto B.1):**
-  - **Aluno (`Student`):** **parte da `Exp 6A`** (adaptador LoRA `"student"` inicializado com os pesos de `outputs/muse_exp6a_dpo` sobre o `Muse-Glimmer-1.5-30B` BF16 único em VRAM), gerando/recebendo prompts **sem *system prompt*** nos `85%` de conversas pt-PT e com prompt normal nos `15%` de *replay* técnico (matemática + *tool-calling*).
-  - **Professor (`Teacher`):**
-    - Nos **`85%` de conversas pt-PT:** **`Exp 6A` congelada** (adaptador PEFT `"teacher_6a"` no **mesmo** modelo 30B em VRAM — zero VRAM extra!) com o ***system prompt* pt-PT AO90 breve e conciso** (que instrui pt-PT natural AO90 **e respostas diretas, concisas e sem preenchimento**).
-    - Nos **`15%` de *replay* técnico (matemática e *tool-calling*):** **`Muse Base` puro (`model.disable_adapter()`)** com o prompt técnico padrão — protegendo diretamente a Regra 2 contra qualquer deriva acumulada!
-  - **Porquê `Aluno = 6A` + `Professor = 6A (brief SP) / Base (replay)` em vez de `(Base, Base)`:**
-    1. **Quebra o teto do Base:** a auditoria provou que `Base + SP` tem `2,32` falhas/1000w e `10/60` conversas com marcas, enquanto `6A + SP` já bate o Base em `74–76%` cego (`1,88`–`2,10` falhas/1000w). Destilar a partir do `Base` limitaria o aluno ao teto do `Base` (pior do que a `6A`).
-    2. **Ataca simultaneamente os dois problemas da `6A`:** transfere o comportamento de `6A + brief SP` para o uso **sem *system prompt*** (`20/60 → <= 10/60`) **e** reduz o comprimento médio em `>= 25%` (baixando falhas por conversa de `2,6` para `~1,8` e eliminando cortes).
-    3. **Proteção máxima da Regra 2 sem dupla fusão:** como `student`, `teacher_6a` e `Base` (`disable_adapter()`) partilham a **mesma** instância BF16 de `55,6 GiB` em VRAM (pico `~62 GiB` na A100 80 GB), o resultado final é **um único adaptador LoRA limpo sobre o `Muse Base`**, sem fusões sucessivas e com âncora KL exata ao `Muse Base` nos `15%` de matemática e *tool-calling*.
-  - **Perda de destilação:** KL reversa / JSD *on-policy* token-a-token (em *chunks* sobre o vocabulário `202k` para baixa VRAM) apenas sobre os tokens da resposta (máscara de cabeçalho `to=user` preservada!), sobre `600` rollouts *on-policy* na Etapa 1 (`2 000` na Etapa 2).
-  - **Teste de refutação do professor breve (~1 CU, em paralelo com a avaliação da `6A` @2048):**
-    - `40` prompts novos (fora de `camoes_eval_60` e `camoes_eval_100`) gerados em `Exp 6A` com o *system prompt* breve vs `Exp 6A` com o *system prompt* padrão.
-    - **Cai (e aborta-se a destilação)** se: (a) a mediana de palavras **não descer pelo menos `25%`**, **OU** (b) o professor breve perder em Qualidade Global cega (Juiz Neon High em paralelo) em **mais de `55%` dos pares decididos**.
+### 2.3 Proposta 3 — Destilação de *System Prompt* Breve (OPCD, fora do DPO): **Definição Explícita de Professor, Aluno e Rollouts**
+- **Aluno (`Student`):** **parte da `Exp 6A`** (adaptador `"student"` inicializado de `outputs/muse_exp6a_dpo` sobre o `Muse-Glimmer-1.5-30B` BF16 único em VRAM), recebendo prompts **sem *system prompt*** nos `85%` de `kind == "chat"` e prompts padrão nos `15%` de `kind == "replay"`.
+- **Professor (`Teacher`):**
+  - Em `kind == "chat"` (`85%`): **`Exp 6A` congelada** (`"teacher"` no mesmo modelo em VRAM) com `MUSE_BRIEF_PTPT_SYSTEM_PROMPT`.
+  - Em `kind == "replay"` (`15%` matemática + *tool-calling*): **`Muse Base` puro (`disable_adapter()`)** — âncora direta da Regra 2.
+- **Origem e mistura dos `~480` rollouts do piloto (`scripts/generate_cycle3_opcd_rollouts.py`):**
+  - **`~408` rollouts `kind == "chat"` gerados pela própria `Exp 6A`** (no Passo 3, com `merged_6a` ainda carregada após aprovação do professor breve):
+    - **50% (`~204`) gerados pelo aluno (`6A` sem SP) → `kl_mode = "reverse_kl"`**;
+    - **50% (`~204`) gerados pelo professor (`6A` com *brief SP*) → `kl_mode = "forward_kl"`** (ensina o aluno a parar mais cedo / ser mais conciso);
+    - **`>= 40%` multi-turno (`2`–`3` turnos)** com os turnos anteriores gerados pela própria `6A` (pool com `55%` multi-turno para folga).
+  - **`~72` rollouts `kind == "replay"` gerados pelo `Muse Base`** (no Passo 4: `36` matemática `effort=high @4096` + `36` *tool-calling* validado sem sequências `user -> tool`).
+  - **Filtro de limpeza obrigatório nos rollouts:** descartam-se respostas com `finish_reason == "length"`, loops degenerados ou marcas dos detetores (`core` pt-BR, pré-AO90, scripts estrangeiros), registando todas as contagens descartadas.
+- **Treino e seleção pela régua (`--save-every 20`):** `~480` exemplos / `grad_accum=8` = `~60` passos → checkpoints guardados aos passos `20`, `40` e `final` (**3 pontos** avaliados na régua imparcial, com custo incluído no Passo 5).
+- **Teste de refutação do professor breve (Passo 3a, em paralelo com avaliação da `6A` @2048):**
+  - `40` prompts multi-turno novos gerados na `6A` (`brief SP` vs `standard SP`).
+  - **Cai (aborta OPCD)** se: (a) a mediana de palavras **não descer `>= 25%`**, **OU** (b) perder em Qualidade Global cega (Neon High paralelo no Mac) em **`> 55%` dos pares decididos**.
 
 ### 2.4 Proposta 4 — Injeção Controlada de Erros Gramaticais e de Registo (`scripts/generate_grammar_error_pairs.py`)
 - **Mecanismo:** parte de respostas verificadas limpas em pt-PT (excluindo estritamente `camoes_eval_60` e `camoes_eval_100`) e injeta 1–2 erros realistas de alta prevalência na auditoria (`concordância de género`, `regência verbal/nominal`, `imperativo negativo`, `infinitivo flexionado`, `colocação pronominal/clíticos`, `mistura tu/você`, `porquê vs porque`), construindo pares `(chosen=limpo, rejected=injetado)` para DPO focado nos tokens de *diff*.
 - **Controlo de qualidade no Passo 0 (0 CU):** `100` pares sorteados lidos integralmente (`chosen` + `rejected` completos!) por agentes Neon High — **só avançam para treino com `>= 95/100` certos**.
   - **Resultado honesto do Passo 0 (`v1`, `qa_audit_100_summary.json`):** **`50/100` (`50,0%` — REPROVADO no gate `>= 95/100`)**. Causas-raiz medidas: (a) `injection_ok = 86/100`, com `70/70` (`100%`) nas 5 regras centrais (`clitic_proclisis`, `gender_agreement`, `imperative_neg`, `por_que_interrogative`, `regencia`), mas `0/12` em `se_fores`/`se_quiseres` (regras já removidas do gerador); (b) **`chosen_integral_ptpt = 58/100`** (`42%` das respostas *on-policy* `sft_train_clean` do Muse Base contêm erros gramaticais/pt-BR invisíveis aos detetores). Consequentemente, **`v1` não entra em treino DPO**: usa-se apenas a injeção corrigida no diagnóstico de margem da Etapa 1 (`~1 CU`), e caso a Proposta 4 seja escolhida para a Etapa 2, o conjunto de treino será reconstruído sobre **textos humanos pt-PT permissivos** (`Your Europe`, `ParlaMint-PT`, `Bagaço3`) filtrados com **LanguageTool `pt-PT == 0`** e reauditado até **`>= 95/100`** antes de treinar.
-- **Teste de refutação em GPU (~1 CU no Passo 2 da Etapa 1):** medir a margem (`log P(chosen) - log P(rejected)`) de `500` pares injetados no `Muse Base`. **Cai se menos de `20%` dos pares ficarem abaixo de `3 nats`** (sinal de erros demasiado óbvios).
+- **Teste de refutação em GPU (no Passo 2 da Etapa 1):** medir a margem (`log P(chosen) - log P(rejected)`) de **`200` pares injetados regenerados** (sem regras `se_*`) no `Muse Base`. **Cai se menos de `20%` dos pares ficarem abaixo de `3 nats`** (sinal de erros demasiado óbvios).
 
 ### 2.5 Proposta 5 (Aposta condicional da Etapa 2) — Texto Humano pt-PT Limpo da Fase 4
 - Só entra na Etapa 2 se a régua + teste de margem da Proposta 4 mostrarem que falta conhecimento gramatical (e com `1M` tokens de teste primeiro: **cai se a gramática na régua não subir `>= 5` pontos**; inclui replay obrigatório de raciocínio/ferramentas para não repetir a regressão da `5B`).
@@ -66,11 +68,13 @@ A auditoria independente dupla (`Gemini 4 Neon High` + `Claude Opus 5.6 xhigh`, 
 2. **Régua `data/benchmarks/ptpt_minimal_pairs_ruler/ruler.jsonl` (SHA-256 `ca7f1d43...`):** **`746` pares mínimos verificados** (`>= 300`; `297` `grammar`, `223` `pt_br`, `96` `calque_foreign`, `50` `pre_ao90`, `44` `corrupted_word`, `36` `tu_voce`; `465` confirmados por ambos os juízes) extraídos das notas das auditorias `v01` e `v02` com contexto real dos traces e origem registada. Nunca entra no treino.
 3. **`data/benchmarks/camoes_eval_100/conversations.jsonl` + `SHA256SUMS` (`41ed5e01...`):** `100` conversas novas (2–3 turnos, `268` turnos, `20` domínios × `5`, `50` `use_system_prompt: true` / `50` `false`), escritas por um agente isolado que nunca viu falhas nem testes, verificadas com **`0` sobreposições de *13-grams* e *8-grams***.
 4. **Novos conjuntos estratificados de cultura e exames (`data/benchmarks/stratified_mcq/`):** mantendo `cultura_viva` (primeiros `240` = só `audiovisual`) e `pt_exams` (primeiros `240` = só `Portuguese`) para comparabilidade da Regra 2, acrescentaram-se **`cultura_viva_10d`** (`50 × 10` domínios = `500`, SHA-256 `ff873bae...`) e **`pt_exams_6s`** (`50 × 6` disciplinas = `300`, SHA-256 `48410e8e...`) com `seed=20261222`. Confirmou-se que a descontaminação por *13-grams* já cobre os ficheiros inteiros (`2 463` e `1 819` perguntas).
-5. **Código novo/atualizado com testes unitários + execução ponta-a-ponta em CPU/MPS com modelo minúsculo (`tests/test_cycle3_passo0.py`):**
-   - `scripts/score_minimal_pairs_ruler.py` (Base, 5A, 6A, somas/escalas sem fundir em disco, margem de pares injetados).
-   - `scripts/generate_grammar_error_pairs.py` (regras `se_*` removidas após QA v1) e `scripts/build_cycle3_opcd_prompts.py` (`brief_teacher_40_prompts.jsonl` + `opcd_600_prompts.jsonl` descontaminados com registo por licença).
-   - `scripts/train_muse_opcd.py` (destilação multi-adaptador `student` + `teacher_6a` + `Base` replay, `--save-every 10`, seleção pela régua).
-   - `scripts/train_muse_dpo.py` (`--save-every 10` + `--disable-chosen-reward-stop`).
+5. **Código novo/atualizado com testes unitários + execução ponta-a-ponta em CPU/MPS com modelo minúsculo (`tests/test_cycle3_passo0.py`) + validação com tokenizer REAL do Muse (`scripts/verify_muse_real_tokenizer.py`):**
+   - `scripts/score_minimal_pairs_ruler.py` (`combination_type="cat"` com 0% erro cruzado, `with_sp` + `no_sp`, filtro `--origins unbiased`, *cluster bootstrap* por `base_id`, KV cache de prefixo partilhado verificado, sonda 20 itens / trava `5,0 CU`, diagnóstico `200` pares injetados).
+   - `scripts/merge_muse_lora_for_vllm.py` (`--weights` para fusão ponderada exata `w1·Δ5A + w2·Δ6A`, ex. `0,7+0,7`).
+   - `scripts/generate_grammar_error_pairs.py` (regras `se_*` removidas; `injected_grammar_pairs.jsonl` regenerado com `0` ocorrências `se_*`), `scripts/build_cycle3_opcd_prompts.py` (`brief_teacher_40_prompts.jsonl` + `opcd_480_prompts.jsonl`, `55%` multi-turno, `0` sequências `user -> tool`) e `scripts/generate_cycle3_opcd_rollouts.py` (modos `brief_teacher_40`, `chat_6a` 50/50 `reverse_kl`/`forward_kl`, `replay_base` e `combine`, com filtros e contagem de descartes).
+   - `scripts/train_muse_opcd.py` (destilação multi-adaptador `student` + `teacher_6a` + `Base` replay, falha explícita sem `kind`, `kl_mode` por linha, `--save-every 20`, seleção pela régua em 3 checkpoints).
+   - `scripts/train_muse_dpo.py` (`--save-every 20` + `--disable-chosen-reward-stop`).
+   - `scripts/run_phase5_cycle3_stage1_driver.py` (driver Etapa 1: teto `35,0 CU`, timeouts por passo, GPU `>= 75 GB`, ensaio 2 itens por passo, sync após cada passo, GPU apagada no `finally`).
    - `scripts/eval_qwen4_vllm.py` (`--p3b3-max-tokens 2048`, `--math-max-tokens 4096`, `--seed 42`, `temperature`/`seed` gravados no `scoreboard.json`, suporte a `camoes_eval_100`, `cultura_viva_10d`, `pt_exams_6s` e `--use-brief-system-prompt`).
 6. **Auditoria integral Neon High de `100` pares injetados (`v1`):** **`50/100` (`50,0%`) — REPROVADO no gate `>= 95/100`** (`qa_audit_100_summary.json`; ver §2.4).
 7. **Teste do LanguageTool local (`pt-PT` v6.8, `docs/PHASE5_CYCLE3_LANGUAGETOOL_EVAL.json`):** **`30,97%` (`231/746`)** de cobertura exata no *span* anotado (**PASSA** o critério `>= 25%`; `52,41%` na frase inteira; `8,04%` falsos positivos no *span* correto; por categoria: `90,0%` pré-AO90, `68,2%` palavras estropiadas, `31,3%` calques, `30,9%` pt-BR, `18,5%` gramática, `5,6%` tu/você). Fica aprovado como filtro auxiliar local.
@@ -78,20 +82,20 @@ A auditoria independente dupla (`Gemini 4 Neon High` + `Claude Opus 5.6 xhigh`, 
 
 ---
 
-## 4. Plano GPU — Etapa 1 (Conta Atual, Teto `35,0 CU`, Reserva `15 CU`)
+## 4. Plano GPU — Etapa 1 (Conta Atual, Teto Rígido `35,0 CU`, Reserva `15 CU`)
 
-**Ordem otimizada para ZERO GPU ociosa (juízo cego do professor breve em paralelo com avaliação da `6A` @2048).** Inclui os novos conjuntos estratificados **`cultura_viva_10d` (500) + `pt_exams_6s` (300)** (`~4,1 min ≈ 0,9 CU` por modelo Muse já carregado; `~1,2 CU` para arranque + avaliação no `AMALIA-9B`, contado à parte):
+**Driver oficial:** `scripts/run_phase5_cycle3_stage1_driver.py` (teto `35,0 CU`, timeout por passo, verificação GPU `>= 75 GB`, ensaio de 2 itens por passo, sync após cada passo, GPU apagada incondicionalmente no `finally`).
 
-| Ordem | Passo | Detalhe Operacional | CU Estimados |
-| :---: | :--- | :--- | ---: |
-| 1 | Arranque + descarga + upload paralelo | `A100-SXM4-80GB` (`>= 75 GB` verificado), setup + `snapshot_download` em paralelo com uploads (`5A`, `6A`, régua `746`, pares injetados, `camoes_eval_100`, `brief_teacher_40`, `opcd_600`) | `5,0` |
-| 2 | Régua (`746`) + margem injetados (sem fundir) | `score_minimal_pairs_ruler.py` em Base, 5A, 6A, `1+1`, `0,7+0,7`, `1,5·5A`, `1,5·6A` + diagnóstico de margem (`< 3 nats`) no Base | `5,0` |
-| 3 | `Exp 6A` @2048 + **Professor Breve (`40`)** + MCQ estrat. | Carrega `merged_6a` em vLLM: (a) gera `40` pares `brief SP` vs `standard SP` (~1,5 min) e **sincroniza para o Mac**; (b) **enquanto o Neon High avalia os `40` pares no Mac em paralelo (0s GPU parada!)**, corre `camoes_eval_60` + `nosys` @2048 + **`cultura_viva_10d` + `pt_exams_6s`** na `6A` | `4,7` |
-| 4 | `Muse Base` @2048 + MCQ estrat. + `600` rollouts OPCD | Carrega `Base` em vLLM: corre `camoes_eval_60` + `nosys` @2048 + **`cultura_viva_10d` + `pt_exams_6s`**; se o professor breve passou, gera `600` rollouts *on-policy* (`510` chat + `90` math/tool replay) | `5,3` |
-| 5 | Piloto OPCD (`600` ex.) + seleção pela régua | Só se o professor breve passou: `train_muse_opcd.py` (`student=6A`, `teacher=6A brief SP` / `Base replay`, `--save-every 10`), escolhe melhor checkpoint na régua | `5,5` |
-| 6 | Avaliação do Destilado (Etapa 1) | `camoes_eval_60` + `nosys` @2048, `839` MCQ @1536, **`cultura_viva_10d` + `pt_exams_6s`**, `tool_calling_pt` (20/20) | `6,3` |
-| 7 | `AMALIA-9B` + `Exp 5A` (MCQ estrat.) **ou** `5A+6A` | `AMALIA-9B` arranque + `cultura_viva_10d` + `pt_exams_6s` (**`1,2 CU`**) + `Exp 5A` carga + `cultura_viva_10d` + `pt_exams_6s` (**`2,0 CU`**) = `3,2 CU` *(se a soma `5A+6A` superar `max(5A,6A)` na régua e o professor breve tiver passado, prioriza-se a melhor candidata dentro dos `35,0 CU`, ficando a outra para o início da Etapa 2; se o professor breve falhar, sobram `11,8 CU` e correm todas)* | `3,2` |
-| | **Total máximo Etapa 1** | **GPU apagada imediatamente (`0` ativas); juízo cego final fora da GPU** | **`35,0 CU`** |
+| Ordem | Passo | Detalhe Operacional | Timeout | CU Estimados |
+| :---: | :--- | :--- | :---: | ---: |
+| 1 | Arranque + descarga + uploads | GPU `>= 75 GB` (`A100-80GB` / `G4`), clone + deps + `snapshot_download(Muse)` + uploads (`5A`, `6A`, prompts OPCD, injetados regenerados) | `25 min` | `4,8` |
+| 2 | Régua imparcial (`276` × 2 modos) + `200` injetados | `score_minimal_pairs_ruler.py --origins unbiased --include-no-sys --max-seq-len 768` (`cat`, KV prefixo partilhado, sonda 20 itens aborta se `> 5,0 CU`): `base`, `5a`, `6a`, `1+1`, `0,7+0,7` + `200` pares injetados no Base | `25 min` | `4,0` |
+| 3 | `Exp 6A` em vLLM: Prof. Breve (`40`) + `6A @2048` + MCQ estrat. + **`408` rollouts chat `6A`** | (a) `40` pares brief vs standard sincronizados já para juízo cego paralelo no Mac; (b) `6A` em `camoes_eval_60`, `nosys` `@2048`, `cultura_viva_10d` (500), `pt_exams_6s` (300); (c) se prof. breve passou, gera `408` rollouts chat (`204` aluno sem SP `reverse_kl` + `204` prof. brief SP `forward_kl`, `>= 40%` multi-turno) na `6A` ainda quente | `35 min` | `5,8` |
+| 4 | `Muse Base` em vLLM: `Base @2048` + MCQ estrat. + **`72` rollouts replay `Base`** | `Base` em `camoes_eval_60`, `nosys` `@2048`, `cultura_viva_10d`, `pt_exams_6s`; se prof. breve passou, gera `72` rollouts replay (`36` math `@4096` + `36` tool-calling válido) e combina `opcd_train_480.jsonl` | `30 min` | `4,5` |
+| 5 | Piloto OPCD (`~480` ex., `--save-every 20`) + **Régua nos 3 pontos** | `train_muse_opcd.py` (`student=6A`, `teacher=6A brief` / `Base replay`, `kl_mode` por linha, `~4,4 CU`) + `score_minimal_pairs_ruler.py` nos 3 pontos (`step-20`, `step-40`, `final`, `~1,8 CU`), sincronizando o melhor adaptador para o Mac | `35 min` | `6,2` |
+| 6 | Avaliação do Destilado vencedor | Merge + vLLM: `camoes_eval_60` + `nosys` `@2048`, `839` MCQ `@1536`, `cultura_viva_10d`, `pt_exams_6s`, `tool_calling_pt` (20/20) | `35 min` | `6,0` |
+| 7 | **Prioridade:** Soma `5A+6A` se passou na régua; senão **`AMALIA` primeiro (`1,2 CU`)**, `5A` só se sobrar | Se `1+1` ou `0,7+0,7` vencer `5A` e `6A` na régua imparcial (IC 95% `> 0`), tem prioridade (`merge_muse_lora_for_vllm.py --weights ...`); caso contrário corre primeiro `AMALIA-9B` em `cultura_viva_10d` + `pt_exams_6s` (`1,2 CU`), e `5A` (`2,0 CU`) apenas se sobrar orçamento dentro de `35,0 CU` | `25 min` | `3,2` |
+| | **Total máximo Etapa 1** | **Teto rígido `35,0 CU` (reserva `15 CU`); GPU apagada incondicionalmente no `finally`** | — | **`34,5 CU`** |
 
 *(Nota: o AMALIA não precisa de nova corrida em `camoes_eval_60` porque teve `0/160` cortes.)*
 
