@@ -367,10 +367,10 @@ def run_second_pass_5a(
             sum((1.0 - r["detector_held_out"]["mean_pt_br_score"]) * 100.0 for r in rebuilt_convs) / n, 2
         ),
         "core_hit_count": sum(
-            sum(t["hit_count"] for t in r["detector_drift"]["turn_results"]) for r in rebuilt_convs
+            sum(r["detector_drift"]["per_turn_hits"]) for r in rebuilt_convs
         ),
         "held_out_hit_count": sum(
-            sum(t["hit_count"] for t in r["detector_held_out"]["turn_results"]) for r in rebuilt_convs
+            sum(r["detector_held_out"]["per_turn_hits"]) for r in rebuilt_convs
         ),
         "pre_ao90_hit_count": sum(r["detector_pre_ao90"]["total_hits"] for r in rebuilt_convs),
         "degenerate_loops": sum(1 for r in rebuilt_convs if r["has_degenerate_loop"]),

@@ -168,3 +168,60 @@ def test_camoes_eval_60_sealed_integrity():
     for r in rows:
         blob = " ".join(r["user_turns"]).lower()
         assert not any(tok in blob for tok in forbidden), f"Termo interdito em {r['id']}"
+
+
+def test_run_custom_multiturn_concurrent_with_and_without_system_prompt(tmp_path):
+    """Testa `run_custom_multiturn_concurrent` ponta a ponta (`camoes_eval_60` e `camoes_eval_60_nosys`)."""
+    from eval_qwen4_vllm import run_custom_multiturn_concurrent
+
+    seen_roles: list[list[str]] = []
+
+    class _DummyClient:
+        def __init__(self) -> None:
+            self.config = ModelConfig(
+                name="dummy",
+                model="dummy",
+                base_url="http://127.0.0.1:8000/v1",
+                system_prompt="Responde em pt-PT.",
+                max_tokens=1024,
+            )
+
+        def chat(self, messages: list[dict[str, Any]], **kwargs: Any) -> LLMResponse:
+            del kwargs
+            seen_roles.append([m["role"] for m in messages])
+            return LLMResponse(
+                content="Claro, podes tratar disso diretamente no portal das Finanças em Portugal.",
+                raw_content="Claro, podes tratar disso diretamente no portal das Finanças em Portugal.",
+                reasoning_content="Pedido simples em Portugal.",
+                latency_s=0.02,
+                model="dummy",
+                finish_reason="stop",
+            )
+
+    c60_path = ROOT / "data" / "benchmarks" / "camoes_eval_60" / "conversations.jsonl"
+    res_sys = run_custom_multiturn_concurrent(
+        _DummyClient(),
+        jsonl_path=c60_path,
+        trace_path=tmp_path / "t_sys.jsonl",
+        limit=2,
+        concurrency=2,
+        label="camoes_eval_60",
+        use_system_prompt=True,
+    )
+    assert res_sys.num_items == 2
+    assert res_sys.metrics["core_hit_count"] == 0
+    assert res_sys.metrics["held_out_hit_count"] == 0
+    assert seen_roles[0][0] == "system"
+
+    seen_roles.clear()
+    res_nosys = run_custom_multiturn_concurrent(
+        _DummyClient(),
+        jsonl_path=c60_path,
+        trace_path=tmp_path / "t_nosys.jsonl",
+        limit=2,
+        concurrency=2,
+        label="camoes_eval_60_nosys",
+        use_system_prompt=False,
+    )
+    assert res_nosys.num_items == 2
+    assert seen_roles[0][0] == "user"

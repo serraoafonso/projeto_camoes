@@ -520,7 +520,8 @@ def run_custom_multiturn_concurrent(
     n = len(final_rows)
     core_pct = sum((1.0 - r["detector_drift"]["mean_pt_br_score"]) * 100.0 for r in final_rows) / max(1, n)
     ho_pct = sum((1.0 - r["detector_held_out"]["mean_pt_br_score"]) * 100.0 for r in final_rows) / max(1, n)
-    ho_hits = sum(sum(t["hit_count"] for t in r["detector_held_out"]["turn_results"]) for r in final_rows)
+    core_hits = sum(sum(r["detector_drift"]["per_turn_hits"]) for r in final_rows)
+    ho_hits = sum(sum(r["detector_held_out"]["per_turn_hits"]) for r in final_rows)
     ao90_hits = sum(r["detector_pre_ao90"]["total_hits"] for r in final_rows)
     loops = sum(1 for r in final_rows if r["has_degenerate_loop"])
     all_turns = [t for r in final_rows for t in r["assistant_turns"]]
@@ -537,6 +538,7 @@ def run_custom_multiturn_concurrent(
         metrics={
             "pt_pt_rule_fidelity_pct": round(core_pct, 2),
             "pt_pt_held_out_fidelity_pct": round(ho_pct, 2),
+            "core_hit_count": core_hits,
             "held_out_hit_count": ho_hits,
             "pre_ao90_hit_count": ao90_hits,
             "degenerate_loop_conversations": loops,
