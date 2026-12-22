@@ -429,8 +429,8 @@ def main() -> int:
     ap.add_argument("--verify-effort", choices=["low", "medium"], default="medium")
     ap.add_argument("--conv-limit", type=int, default=None, help="Limite de conversas multi-turno a processar.")
     ap.add_argument("--target-pairs", type=int, default=500, help="Alvo de pares minerados (para ao atingir).")
-    ap.add_argument("--max-minutes", type=float, default=60.0, help="Teto de tempo GPU em minutos.")
-    ap.add_argument("--conv-timeout-s", type=float, default=240.0, help="Limite por conversa em segundos (4 min).")
+    ap.add_argument("--max-minutes", type=float, default=55.0, help="Teto de tempo GPU em minutos.")
+    ap.add_argument("--conv-timeout-s", type=float, default=900.0, help="Limite por conversa em segundos (15 min).")
     ap.add_argument("--tail-cutoff", type=int, default=5, help="Termina logo se sobrarem < N conversas sem novas na fila.")
     ap.add_argument("--seed", type=int, default=20261222)
     ap.add_argument("--max-pairs-per-conv", type=int, default=2)
@@ -532,8 +532,10 @@ def main() -> int:
                         pairs, st = [], Counter({f"err:{type(exc).__name__}": 1})
                     convs_processed += 1
                     agg_stats.update(st)
-                    dfh.write(str(it["task_id"]) + "\n")
-                    dfh.flush()
+                    # Só marca como concluída em done_convs se NÃO abortou por timeout sem gerar pares
+                    if pairs or st.get("conv_timeout_4m", 0) == 0:
+                        dfh.write(str(it["task_id"]) + "\n")
+                        dfh.flush()
                     for rec in pairs:
                         if total_saved >= args.target_pairs:
                             agg_stats["dropped_after_target"] += 1
