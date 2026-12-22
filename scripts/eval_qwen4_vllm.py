@@ -196,7 +196,7 @@ class Qwen4OpenAIClient:
 
         payload: dict[str, Any] = {
             "model": self.config.model,
-            "messages": messages,
+            "messages": serialize_tool_call_arguments(messages),
             "temperature": float(temp),
             "max_tokens": int(max_new),
             "extra_body": self._build_extra_body(),
@@ -270,6 +270,27 @@ class Qwen4OpenAIClient:
                 if attempt + 1 < self.max_retries:
                     time.sleep(min(2.0 * (attempt + 1), 6.0))
         raise RuntimeError(f"Falha após {self.max_retries} tentativas no servidor vLLM/API: {last_err}") from last_err
+
+
+def serialize_tool_call_arguments(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Devolve cópia das mensagens com `tool_calls[].function.arguments` em string JSON.
+
+    Os dados de treino guardam `arguments` como `dict` (exigido pelo chat template), mas a API
+    OpenAI/vLLM só aceita string: um `dict` no histórico dá `HTTP 400`.
+    """
+    out: list[dict[str, Any]] = []
+    for m in messages:
+        if not m.get("tool_calls"):
+            out.append(m)
+            continue
+        calls = []
+        for tc in m["tool_calls"]:
+            fn = dict(tc["function"])
+            if not isinstance(fn.get("arguments"), str):
+                fn["arguments"] = json.dumps(fn.get("arguments") or {}, ensure_ascii=False)
+            calls.append({**tc, "function": fn})
+        out.append({**m, "tool_calls": calls})
+    return out
 
 
 class _CaptureClient:

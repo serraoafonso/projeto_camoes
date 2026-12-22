@@ -146,6 +146,15 @@ def _select_stratified_chat(rows: list[dict[str, Any]], target: int, *, seed: in
     return sel
 
 
+def _result_or_error(fut: Any) -> tuple[dict[str, Any] | None, str]:
+    """Um pedido que falha conta como descarte e não deita fora os restantes rollouts."""
+    try:
+        return fut.result()
+    except Exception as exc:
+        print(f"  [WARN] Pedido falhou: {str(exc)[:300]}", flush=True)
+        return None, f"request_error:{type(exc).__name__}"
+
+
 def _check_replay_clean(
     text: str,
     tool_calls: list[dict[str, Any]],
@@ -405,7 +414,7 @@ def run_chat_6a(args: argparse.Namespace) -> int:
     with ThreadPoolExecutor(max_workers=max(1, args.concurrency)) as ex:
         futs = [ex.submit(_gen_one, it) for it in prompts]
         for fut in as_completed(futs):
-            rec, status = fut.result()
+            rec, status = _result_or_error(fut)
             if rec is None:
                 discard_reasons[status] += 1
             elif rec["kl_mode"] == "reverse_kl":
@@ -507,7 +516,7 @@ def run_replay_base(args: argparse.Namespace) -> int:
     with ThreadPoolExecutor(max_workers=max(1, args.concurrency)) as ex:
         futs = [ex.submit(_gen_one, it) for it in prompts]
         for fut in as_completed(futs):
-            rec, status = fut.result()
+            rec, status = _result_or_error(fut)
             if rec is None:
                 discard_reasons[status] += 1
             elif rec["subkind"] == "replay_tool":

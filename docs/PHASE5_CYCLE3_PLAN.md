@@ -100,6 +100,23 @@ A auditoria independente dupla (`Gemini 4 Neon High` + `Claude Opus 5.6 xhigh`, 
 
 *(Nota: o AMALIA não precisa de nova corrida em `camoes_eval_60` porque teve `0/160` cortes.)*
 
+### 4.1 Registo da 1.ª Sessão GPU (`s1-b5ec20cb`, Falha Parcial) e Desvios Pré-Registados para a 2.ª Sessão (`s2-reduzida`)
+
+- **Registo honesto da 1.ª sessão GPU (`2026-12-22`, `10:41Z → 12:22Z`, `A100-SXM4-80GB`, `22,84 CU` acumulados em `cu_ledger.json`, GPU apagada):**
+  - **Concluído e preservado no Mac:**
+    - Passo 1 (`Step1-Setup` + uploads paralelos `.tar`).
+    - Passo 2 (Régua imparcial): KV fez fallback para forward completo por ruído BF16 (`mean Δmargem 0,34–0,79 > 0,20 nats`), sonda `4,42 CU <= 5,0`; completou os 5 modelos no log (`base -2,741 [31,34%]`, `6a -2,429 [30,62%]`, `5a -1,873 [35,87%]`, `sum_07_07 -1,930 [33,33%]`, `sum_1_1 -1,452 [38,77%]`), mas excedeu o timeout de `1500 s` durante o bootstrap final (tratado como não-fatal).
+    - Passo 3a (**Professor Breve — `PASSED = true`**): mediana `795,5 → 177,5` palavras (**`-77,69%`**, `0` cortes), juiz cego Neon High (`n=40`, instrução pré-registada de comprimento): **`23–8–9` (`74,19%`, `p=0,0107`)** em Qualidade Global e **`24–2–14` (`92,31%`, `p<0,0001`)** em pt-PT (`results/cycle3_stage1/BRIEF_TEACHER_VERDICT.json`).
+    - Passo 3b (`eval_6a_2048`, com e sem *system prompt* a `2048` tokens).
+  - **Causa raiz da interrupção às `12:22Z` (`22,84 CU`):** durante a troca para o driver curto, os rollouts `replay_tool` com histórico enviavam `tool_calls[].function.arguments` como `dict` para a API OpenAI/vLLM, que devolveu `HTTP 400` (exige string JSON); sem ensaio prévio de replay e tratando a exceção como fatal, o driver curto encerrou e apagou o runtime, perdendo os rollouts de chat em curso.
+  - **Correções aplicadas e testadas antes da 2.ª sessão (`0 CU`):** `serialize_tool_call_arguments()` em `scripts/eval_qwen4_vllm.py` (converte apenas no pedido HTTP, mantendo `dict` nos dados) e `_result_or_error()` em `scripts/generate_cycle3_opcd_rollouts.py` (um pedido falhado passa a descarte `request_error:*` sem derrubar os restantes).
+
+- **Desvios pré-registados da 2.ª sessão (`s2-reduzida`, mesmo teto acumulado `35,0 CU`, saldo restante `~12,16 CU`):**
+  1. **Origem do replay:** rollouts de `replay` (`math` + `tool`) gerados pela própria **`Exp 6A` (aluno)** já carregada em vLLM (evitando segundo arranque vLLM do Base), mantendo o **`Muse Base` puro (`disable_adapter()`) como professor** no treino OPCD (`rollout_source="student_6a"`, `teacher_adapter="base"`).
+  2. **Volume do piloto OPCD:** **`370` prompts de chat** (`185` aluno `reverse_kl` + `185` professor breve `forward_kl`) e **mínimo `300`** exemplos de chat no `combine` (em vez de `408` / `350`).
+  3. **Taxa de aprendizagem:** **`lr = 2,0e-5`** em vez de `1,0e-5`, justificada pelo menor número de passos (`~45` passos com `grad_accum=8`) e porque o alvo KL é o próprio modelo (`6A`) sob instrução breve.
+  4. **Âmbito reduzido para caber nos `35,0 CU` acumulados:** sem nova corrida `Base @2048`, sem régua nos 3 checkpoints (avalia diretamente o checkpoint `final` do OPCD) e sem Passo 7 (soma / AMALIA / 5A adiados).
+
 ### Critérios Pré-Registados para Desbloquear a Etapa 2 (TODOS obrigatórios face à `6A` @2048)
 
 | Medida | Critério Obrigatório | Referência `6A` (Ciclo 2) |

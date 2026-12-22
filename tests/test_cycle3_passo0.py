@@ -1046,3 +1046,160 @@ def test_stage1_driver_mock_colab_zero_syntax_errors_and_resilience(tmp_path, mo
     monkeypatch.setattr(sys, "argv", ["drv", "--out-dir", str(out1), "--opcd-best-dir", str(best1), "--max-cu", "35.0"])
     with pytest.raises(drv.BudgetExhaustedError):
         drv.main()
+
+
+def test_serialize_tool_call_arguments_does_not_mutate_original():
+    """Garante que `serialize_tool_call_arguments` converte `dict -> str` sem alterar as mensagens originais."""
+    from eval_qwen4_vllm import Qwen4OpenAIClient, serialize_tool_call_arguments
+
+    orig_args = {"cidade": "Lisboa", "dias": 3}
+    messages = [
+        {"role": "system", "content": "pt-PT"},
+        {"role": "user", "content": "Como está o tempo?"},
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {"id": "c1", "type": "function", "function": {"name": "ver_clima", "arguments": orig_args}},
+                {"id": "c2", "type": "function", "function": {"name": "ja_str", "arguments": '{"ok": true}'}},
+                {"id": "c3", "type": "function", "function": {"name": "vazio", "arguments": None}},
+            ],
+        },
+        {"role": "tool", "tool_call_id": "c1", "name": "ver_clima", "content": '{"sol": true}'},
+    ]
+
+    conv = serialize_tool_call_arguments(messages)
+    # Mensagem original intacta (mantém `dict` exigido pelo chat template!)
+    assert isinstance(messages[2]["tool_calls"][0]["function"]["arguments"], dict)
+    assert messages[2]["tool_calls"][0]["function"]["arguments"] is orig_args
+    assert messages[2]["tool_calls"][2]["function"]["arguments"] is None
+
+    # Cópia serializada em string JSON válida para a API OpenAI/vLLM
+    tc0 = conv[2]["tool_calls"][0]["function"]["arguments"]
+    assert isinstance(tc0, str) and json.loads(tc0) == {"cidade": "Lisboa", "dias": 3}
+    assert conv[2]["tool_calls"][1]["function"]["arguments"] == '{"ok": true}'
+    assert conv[2]["tool_calls"][2]["function"]["arguments"] == "{}"
+
+    # Confirmar via HTTP mock estrito que recusa HTTP 400 se qualquer `arguments` não for `str`
+    class _StrictToolServer(http.server.BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:
+            del format, args
+
+        def do_POST(self) -> None:
+            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))).decode("utf-8"))
+            for m in body.get("messages", []):
+                for tc in m.get("tool_calls") or []:
+                    if not isinstance((tc.get("function") or {}).get("arguments"), str):
+                        self.send_response(400)
+                        self.end_headers()
+                        self.wfile.write(b'{"error":"arguments must be string"}')
+                        return
+            raw = json.dumps(
+                {
+                    "id": "cmpl",
+                    "object": "chat.completion",
+                    "model": "m",
+                    "choices": [{"index": 0, "message": {"role": "assistant", "content": "Está sol em Lisboa."}, "finish_reason": "stop"}],
+                }
+            ).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+    with socketserver.TCPServer(("127.0.0.1", 0), _StrictToolServer) as srv:
+        port = srv.server_address[1]
+        th = threading.Thread(target=srv.serve_forever, daemon=True)
+        th.start()
+        try:
+            client = Qwen4OpenAIClient(
+                model="dummy",
+                base_url=f"http://127.0.0.1:{port}/v1",
+                api_key="EMPTY",
+                model_family="generic",
+                max_retries=1,
+            )
+            resp = client.chat(messages, max_tokens=64)
+            assert "sol" in resp.content.lower()
+            # Original continua intocado após o pedido
+            assert isinstance(messages[2]["tool_calls"][0]["function"]["arguments"], dict)
+        finally:
+            srv.shutdown()
+
+
+def test_opcd_rollout_single_request_failure_does_not_abort_others(tmp_path):
+    """Garante que a falha de 1 pedido (HTTP 500/400) vira descarte `request_error:*` sem derrubar os restantes."""
+
+    class _FlakyServer(http.server.BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:
+            del format, args
+
+        def do_POST(self) -> None:
+            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))).decode("utf-8"))
+            blob = " ".join(str(m.get("content", "")) for m in body.get("messages", []))
+            if "FORCE_BAD_REQ" in blob:
+                raw = b'{"error": {"message": "bad request simulated"}}'
+                self.send_response(400)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+            raw = json.dumps(
+                {
+                    "id": "cmpl",
+                    "object": "chat.completion",
+                    "model": "m",
+                    "choices": [
+                        {
+                            "index": 0,
+                            "message": {
+                                "role": "assistant",
+                                "content": "Podes tratar disso diretamente no portal em poucos minutos com os teus documentos.",
+                            },
+                            "finish_reason": "stop",
+                        }
+                    ],
+                }
+            ).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+    prompts_path = tmp_path / "flaky_prompts.jsonl"
+    rows = [
+        {"task_id": "c_ok_1", "kind": "chat", "subkind": "chat_student_revkl", "kl_mode": "reverse_kl", "rollout_source": "student_6a_nosys", "user_turns": ["Como peço a senha?"], "source": "s1", "license": "apache-2.0"},
+        {"task_id": "c_bad_1", "kind": "chat", "subkind": "chat_teacher_fwdkl", "kl_mode": "forward_kl", "rollout_source": "teacher_6a_brief", "user_turns": ["FORCE_BAD_REQ erro"], "source": "s2", "license": "apache-2.0"},
+        {"task_id": "r_ok_1", "kind": "replay", "subkind": "replay_math", "kl_mode": "reverse_kl", "rollout_source": "base", "prompt_messages": [{"role": "system", "content": "pt-PT"}, {"role": "user", "content": "2+2?"}], "source": "open-r1", "license": "apache-2.0"},
+        {"task_id": "r_bad_1", "kind": "replay", "subkind": "replay_tool", "kl_mode": "reverse_kl", "rollout_source": "base", "prompt_messages": [{"role": "system", "content": "pt-PT"}, {"role": "user", "content": "FORCE_BAD_REQ tool"}], "source": "camoes", "license": "apache-2.0"},
+    ]
+    prompts_path.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n", encoding="utf-8")
+
+    with socketserver.TCPServer(("127.0.0.1", 0), _FlakyServer) as srv:
+        port = srv.server_address[1]
+        th = threading.Thread(target=srv.serve_forever, daemon=True)
+        th.start()
+        try:
+            url = f"http://127.0.0.1:{port}/v1"
+            r_chat = subprocess.run(
+                [sys.executable, str(ROOT / "scripts/generate_cycle3_opcd_rollouts.py"), "--mode", "chat_6a", "--prompts", str(prompts_path), "--base-url", url, "--output", str(tmp_path / "chat.jsonl"), "--concurrency", "2"],
+                capture_output=True, text=True, check=False,
+            )
+            r_rep = subprocess.run(
+                [sys.executable, str(ROOT / "scripts/generate_cycle3_opcd_rollouts.py"), "--mode", "replay_base", "--prompts", str(prompts_path), "--base-url", url, "--output", str(tmp_path / "rep.jsonl"), "--concurrency", "2"],
+                capture_output=True, text=True, check=False,
+            )
+            assert r_chat.returncode == 0, f"chat_6a caiu por 1 pedido:\n{r_chat.stdout}\n{r_chat.stderr}"
+            assert r_rep.returncode == 0, f"replay_base caiu por 1 pedido:\n{r_rep.stdout}\n{r_rep.stderr}"
+        finally:
+            srv.shutdown()
+
+    chat_sum = json.loads((tmp_path / "chat_summary.json").read_text(encoding="utf-8"))
+    rep_sum = json.loads((tmp_path / "rep_summary.json").read_text(encoding="utf-8"))
+    assert chat_sum["kept_total"] == 1 and chat_sum["discarded_total"] == 1
+    assert any(k.startswith("request_error:") for k in chat_sum["discard_reasons"])
+    assert rep_sum["kept_total"] == 1 and rep_sum["discarded_total"] == 1
+    assert any(k.startswith("request_error:") for k in rep_sum["discard_reasons"])
