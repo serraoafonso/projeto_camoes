@@ -383,6 +383,34 @@ def run_single_turn_benchmark_concurrent(
     return bench_fn(replay, limit=limit)
 
 
+def _load_existing_multiturn_traces(trace_path: Path) -> dict[str, dict[str, Any]]:
+    """Carrega conversas já concluídas de um trace JSONL (ignora linhas corrompidas no fim)."""
+    existing: dict[str, dict[str, Any]] = {}
+    if not trace_path.exists():
+        return existing
+    for raw in trace_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        raw = raw.strip()
+        if not raw:
+            continue
+        try:
+            row = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+        cid = row.get("id")
+        if cid is not None and isinstance(row.get("assistant_turns"), list):
+            existing[str(cid)] = row
+    return existing
+
+
+def _append_trace_line(trace_path: Path, row: dict[str, Any]) -> None:
+    """Anexa uma conversa terminada imediatamente ao JSONL com `flush` + `fsync`."""
+    trace_path.parent.mkdir(parents=True, exist_ok=True)
+    with trace_path.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+        fh.flush()
+        os.fsync(fh.fileno())
+
+
 def run_p3b3_concurrent(
     client: Qwen4OpenAIClient,
     *,
@@ -390,14 +418,40 @@ def run_p3b3_concurrent(
     limit: int | None,
     concurrency: int,
     label: str,
+    resume: bool = False,
 ) -> Any:
-    """Executa conversas multi-turno P3B3 em paralelo e pontua via `eval_p3b3` oficial."""
+    """Executa conversas multi-turno P3B3 em paralelo, gravando cada conversa logo que termina (com `--resume`)."""
     items = load_p3b3(limit=limit)
     sys_prompt = client.config.system_prompt or DEFAULT_PT_PT_SYSTEM_PROMPT
     total = len(items)
     rows: list[dict[str, Any] | None] = [None] * total
     done = 0
     t0 = time.perf_counter()
+
+    existing = _load_existing_multiturn_traces(trace_path) if resume else {}
+    pending: list[tuple[int, dict[str, Any]]] = []
+    for i, item in enumerate(items):
+        cid = str(item["id"])
+        expected_n = len(item["conversation"])
+        prev = existing.get(cid)
+        if prev is not None and len(prev.get("assistant_turns") or []) == expected_n:
+            rows[i] = {
+                "id": item["id"],
+                "user_turns": list(item["conversation"]),
+                "assistant_turns": list(prev["assistant_turns"]),
+                "turn_latencies_s": list(prev.get("turn_latencies_s") or [0.0] * expected_n),
+                "turn_reasoning_contents": list(prev.get("turn_reasoning_contents") or [None] * expected_n),
+                "turn_finish_reasons": list(prev.get("turn_finish_reasons") or [None] * expected_n),
+            }
+            done += 1
+        else:
+            pending.append((i, item))
+
+    trace_path.parent.mkdir(parents=True, exist_ok=True)
+    if not resume:
+        trace_path.write_text("", encoding="utf-8")
+    elif done > 0:
+        print(f"  [{label}] [RESUME] Reutilizadas {done}/{total} conversas já gravadas em {trace_path.name}.", flush=True)
 
     def _run_conv(idx: int, item: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         user_turns = list(item["conversation"])
@@ -423,18 +477,20 @@ def run_p3b3_concurrent(
             "turn_finish_reasons": turn_finish_reasons,
         }
 
-    with ThreadPoolExecutor(max_workers=max(1, concurrency)) as ex:
-        futs = [ex.submit(_run_conv, i, item) for i, item in enumerate(items)]
-        for fut in as_completed(futs):
-            idx, row = fut.result()
-            rows[idx] = row
-            done += 1
-            if done % 10 == 0 or done == total:
-                elapsed = max(0.01, time.perf_counter() - t0)
-                print(
-                    f"  [{label}] {done}/{total} conversas ({done / elapsed:.2f} convs/s, {elapsed:.1f}s)",
-                    flush=True,
-                )
+    if pending:
+        with ThreadPoolExecutor(max_workers=max(1, concurrency)) as ex:
+            futs = [ex.submit(_run_conv, i, item) for i, item in pending]
+            for fut in as_completed(futs):
+                idx, row = fut.result()
+                rows[idx] = row
+                _append_trace_line(trace_path, row)
+                done += 1
+                if done % 10 == 0 or done == total:
+                    elapsed = max(0.01, time.perf_counter() - t0)
+                    print(
+                        f"  [{label}] {done}/{total} conversas ({done / elapsed:.2f} convs/s, {elapsed:.1f}s)",
+                        flush=True,
+                    )
 
     # Pontuar com `eval_p3b3` oficial via _ReplayClient (zero chamadas HTTP extras!)
     replay_responses: list[LLMResponse] = []
@@ -459,12 +515,13 @@ def run_p3b3_concurrent(
                 )
             )
     replay = _ReplayClient(client.config, replay_responses)
-    trace_path.parent.mkdir(parents=True, exist_ok=True)
     res = eval_p3b3(replay, limit=limit, trace_path=trace_path)
-    # Reescrever trace enriquecido com `detector_drift`, `detector_held_out` e `detector_pre_ao90`
-    with trace_path.open("w", encoding="utf-8") as fh:
+    # Reescrever trace final enriquecido em ordem canónica de forma atómica
+    tmp_p = trace_path.with_suffix(".jsonl.tmp")
+    with tmp_p.open("w", encoding="utf-8") as fh:
         for row in res.traces:
             fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+    tmp_p.replace(trace_path)
     return res
 
 
@@ -477,8 +534,9 @@ def run_custom_multiturn_concurrent(
     concurrency: int,
     label: str,
     use_system_prompt: bool | None = True,
+    resume: bool = False,
 ) -> Any:
-    """Executa um conjunto multi-turno local (`camoes_eval_60`, `camoes_eval_60_nosys` ou `camoes_eval_100`)."""
+    """Executa um conjunto multi-turno local gravando cada conversa assim que termina (com `--resume` por conversa)."""
     from camoes.detector import analyze_conversation, analyze_conversation_pre_ao90
     from camoes.eval.benchmarks import BenchmarkResult
     from camoes.eval.stats import is_degenerate_loop, is_truncated_turn
@@ -491,6 +549,24 @@ def run_custom_multiturn_concurrent(
     rows: list[dict[str, Any] | None] = [None] * total
     done = 0
     t0 = time.perf_counter()
+
+    existing = _load_existing_multiturn_traces(trace_path) if resume else {}
+    pending: list[tuple[int, dict[str, Any]]] = []
+    for i, item in enumerate(items):
+        cid = str(item["id"])
+        expected_turns = list(item.get("user_turns") or item.get("conversation") or [])
+        prev = existing.get(cid)
+        if prev is not None and len(prev.get("assistant_turns") or []) == len(expected_turns):
+            rows[i] = prev
+            done += 1
+        else:
+            pending.append((i, item))
+
+    trace_path.parent.mkdir(parents=True, exist_ok=True)
+    if not resume:
+        trace_path.write_text("", encoding="utf-8")
+    elif done > 0:
+        print(f"  [{label}] [RESUME] Reutilizadas {done}/{total} conversas já gravadas em {trace_path.name}.", flush=True)
 
     def _run_conv(idx: int, item: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         user_turns = list(item.get("user_turns") or item.get("conversation") or [])
@@ -534,24 +610,27 @@ def run_custom_multiturn_concurrent(
             "has_degenerate_loop": conv_has_loop,
         }
 
-    with ThreadPoolExecutor(max_workers=max(1, concurrency)) as ex:
-        futs = [ex.submit(_run_conv, i, item) for i, item in enumerate(items)]
-        for fut in as_completed(futs):
-            idx, row = fut.result()
-            rows[idx] = row
-            done += 1
-            if done % 10 == 0 or done == total:
-                elapsed = max(0.01, time.perf_counter() - t0)
-                print(
-                    f"  [{label}] {done}/{total} conversas ({done / elapsed:.2f} convs/s, {elapsed:.1f}s)",
-                    flush=True,
-                )
+    if pending:
+        with ThreadPoolExecutor(max_workers=max(1, concurrency)) as ex:
+            futs = [ex.submit(_run_conv, i, item) for i, item in pending]
+            for fut in as_completed(futs):
+                idx, row = fut.result()
+                rows[idx] = row
+                _append_trace_line(trace_path, row)
+                done += 1
+                if done % 10 == 0 or done == total:
+                    elapsed = max(0.01, time.perf_counter() - t0)
+                    print(
+                        f"  [{label}] {done}/{total} conversas ({done / elapsed:.2f} convs/s, {elapsed:.1f}s)",
+                        flush=True,
+                    )
 
     final_rows = [r for r in rows if r is not None]
-    trace_path.parent.mkdir(parents=True, exist_ok=True)
-    with trace_path.open("w", encoding="utf-8") as fh:
+    tmp_p = trace_path.with_suffix(".jsonl.tmp")
+    with tmp_p.open("w", encoding="utf-8") as fh:
         for row in final_rows:
             fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+    tmp_p.replace(trace_path)
 
     n = len(final_rows)
     core_pct = sum((1.0 - r["detector_drift"]["mean_pt_br_score"]) * 100.0 for r in final_rows) / max(1, n)
@@ -785,6 +864,7 @@ def main() -> int:
                 limit=b_limit,
                 concurrency=args.concurrency,
                 label="p3b3",
+                resume=args.resume,
             )
         elif bname in {"camoes_eval_60", "camoes_eval_60_nosys", "camoes_eval_100"}:
             mt_path = args.eval100_path if bname == "camoes_eval_100" else args.custom_multiturn_path
@@ -797,6 +877,7 @@ def main() -> int:
                 concurrency=args.concurrency,
                 label=bname,
                 use_system_prompt=use_sp,
+                resume=args.resume,
             )
         else:
             res = run_single_turn_benchmark_concurrent(

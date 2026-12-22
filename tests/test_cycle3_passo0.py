@@ -481,6 +481,46 @@ def test_end_to_end_tiny_model_dpo_opcd_and_ruler_cli(tmp_path):
     assert "sum_1_1_vs_5a" in scored["paired_unbiased_bootstrap"]
     assert "sum_07_07" in scored["candidate_selection_unbiased"]
     assert scored["injected_pairs_base_check"]["overall"]["n"] == 4
+    assert scored["is_partial"] is False
+    assert scored["completed_specs"] == ["base", "5a", "6a", "sum_1_1", "sum_07_07", "opcd"]
+
+    # Testar retomada (`--resume`) a partir de um JSON parcial (só `base` gravado)
+    partial_path = tmp_path / "ruler_partial.json"
+    partial_payload = {
+        **scored,
+        "is_partial": True,
+        "completed_specs": ["base"],
+        "specs_summary": {"base": scored["specs_summary"]["base"]},
+        "per_item": {"base": scored["per_item"]["base"]},
+    }
+    partial_path.write_text(json.dumps(partial_payload, ensure_ascii=False), encoding="utf-8")
+    res_resume = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "scripts/score_minimal_pairs_ruler.py"),
+            "--model-id", str(model_dir),
+            "--ruler", str(ruler_path),
+            "--origins", "unbiased",
+            "--include-no-sys",
+            "--spec", "base",
+            "--spec", f"5a={adp_5a}:1.0",
+            "--max-seq-len", "128",
+            "--chunk-size", "16",
+            "--probe-items", "0",
+            "--max-projected-cu", "0",
+            "--bootstrap-samples", "200",
+            "--resume",
+            "--out-json", str(partial_path),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res_resume.returncode == 0, f"score_minimal_pairs_ruler --resume falhou:\n{res_resume.stdout}\n{res_resume.stderr}"
+    assert "[RESUME SKIP]" in res_resume.stdout
+    resumed_data = json.loads(partial_path.read_text(encoding="utf-8"))
+    assert resumed_data["is_partial"] is False
+    assert resumed_data["completed_specs"] == ["base", "5a"]
 
     # Verificar que a trava de custo aborta (exit 2) quando projeção > max-projected-cu
     res_abort = subprocess.run(
@@ -1203,3 +1243,118 @@ def test_opcd_rollout_single_request_failure_does_not_abort_others(tmp_path):
     assert any(k.startswith("request_error:") for k in chat_sum["discard_reasons"])
     assert rep_sum["kept_total"] == 1 and rep_sum["discarded_total"] == 1
     assert any(k.startswith("request_error:") for k in rep_sum["discard_reasons"])
+
+
+def test_multiturn_eval_incremental_save_and_per_conversation_resume(tmp_path):
+    """Confirma gravação imediata por conversa (mesmo em falha a meio) e `--resume` por conversa sem repetir chamadas."""
+    fail_second = {"active": True}
+    seen_user_texts: list[str] = []
+
+    class _InterruptibleHandler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:
+            del format, args
+
+        def do_POST(self) -> None:
+            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))).decode("utf-8"))
+            u_txt = " ".join(str(m.get("content", "")) for m in body.get("messages", []) if m.get("role") == "user")
+            seen_user_texts.append(u_txt)
+            if fail_second["active"] and "SEGUNDA_CONV" in u_txt:
+                self.send_response(500)
+                self.end_headers()
+                self.wfile.write(b'{"error":"simulated crash"}')
+                return
+            raw = json.dumps(
+                {
+                    "id": "cmpl",
+                    "object": "chat.completion",
+                    "model": "m",
+                    "choices": [
+                        {
+                            "index": 0,
+                            "message": {
+                                "role": "assistant",
+                                "content": "Podes tratar disso diretamente no portal em Portugal.",
+                                "reasoning_content": "Claro.",
+                            },
+                            "finish_reason": "stop",
+                        }
+                    ],
+                }
+            ).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+    mini = tmp_path / "mini_2convs.jsonl"
+    mini.write_text(
+        "\n".join(
+            [
+                json.dumps({"id": "c_001", "domain": "financas", "register": "tu", "use_system_prompt": True, "user_turns": ["PRIMEIRA_CONV t1", "PRIMEIRA_CONV t2"]}),
+                json.dumps({"id": "c_002", "domain": "saude", "register": "tu", "use_system_prompt": False, "user_turns": ["SEGUNDA_CONV t1", "SEGUNDA_CONV t2"]}),
+            ]
+        ) + "\n",
+        encoding="utf-8",
+    )
+    out_dir = tmp_path / "eval_mt_resume"
+
+    with socketserver.TCPServer(("127.0.0.1", 0), _InterruptibleHandler) as srv:
+        port = srv.server_address[1]
+        th = threading.Thread(target=srv.serve_forever, daemon=True)
+        th.start()
+        try:
+            url = f"http://127.0.0.1:{port}/v1"
+            # 1) Corrida 1 cai na 2.ª conversa -> a 1.ª conversa JÁ tem de estar gravada em disco!
+            r1 = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "scripts/eval_qwen4_vllm.py"),
+                    "--base-url", url,
+                    "--model", "dummy",
+                    "--model-family", "muse_glimmer",
+                    "--eval100-path", str(mini),
+                    "--benchmarks", "camoes_eval_100",
+                    "--concurrency", "1",
+                    "--out-dir", str(out_dir),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            assert r1.returncode != 0
+            trace_file = out_dir / "traces_camoes_eval_100.jsonl"
+            assert trace_file.exists()
+            saved_partial = [json.loads(l) for l in trace_file.read_text(encoding="utf-8").splitlines() if l.strip()]
+            assert [r["id"] for r in saved_partial] == ["c_001"]
+
+            # 2) Corrida 2 com `--resume` reutiliza `c_001` e só pede `c_002` ao servidor!
+            seen_user_texts.clear()
+            fail_second["active"] = False
+            r2 = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "scripts/eval_qwen4_vllm.py"),
+                    "--base-url", url,
+                    "--model", "dummy",
+                    "--model-family", "muse_glimmer",
+                    "--eval100-path", str(mini),
+                    "--benchmarks", "camoes_eval_100",
+                    "--concurrency", "1",
+                    "--resume",
+                    "--out-dir", str(out_dir),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            assert r2.returncode == 0, f"resume multi-turno falhou:\n{r2.stdout}\n{r2.stderr}"
+            assert "[RESUME] Reutilizadas 1/2 conversas" in r2.stdout
+            assert len(seen_user_texts) == 2  # Apenas os 2 turnos da c_002!
+            assert all("PRIMEIRA_CONV" not in t for t in seen_user_texts)
+            final_traces = [json.loads(l) for l in trace_file.read_text(encoding="utf-8").splitlines() if l.strip()]
+            assert [r["id"] for r in final_traces] == ["c_001", "c_002"]
+            sb = json.loads((out_dir / "scoreboard.json").read_text(encoding="utf-8"))
+            assert sb["benchmarks"]["camoes_eval_100"]["num_items"] == 2
+        finally:
+            srv.shutdown()

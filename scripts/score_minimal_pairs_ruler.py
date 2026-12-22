@@ -599,6 +599,7 @@ def main() -> int:
     ap.add_argument("--cu-per-hour", type=float, default=13.5, help="Taxa conservadora A100 80GB (CU/hora).")
     ap.add_argument("--bootstrap-samples", type=int, default=5000)
     ap.add_argument("--fixed-date", default=MUSE_DEFAULT_TRAIN_DATE)
+    ap.add_argument("--resume", action="store_true", help="Reutiliza modelos já gravados em `--out-json` e salta-os.")
     ap.add_argument("--out-json", type=Path, required=True)
     args = ap.parse_args()
 
@@ -700,8 +701,81 @@ def main() -> int:
 
     results: dict[str, Any] = {}
     injected_base_result: dict[str, Any] | None = None
+    planned_specs = [name for name, _ in parsed_specs]
+
+    if args.resume and args.out_json.exists():
+        try:
+            prev = json.loads(args.out_json.read_text(encoding="utf-8"))
+            prev_summaries = prev.get("specs_summary") or {}
+            prev_items = prev.get("per_item") or {}
+            for sname in planned_specs:
+                if sname in prev_summaries and sname in prev_items and len(prev_items[sname]) == len(prepared_ruler):
+                    results[sname] = {**prev_summaries[sname], "items": prev_items[sname]}
+            if prev.get("injected_pairs_base_check") and "base" in results:
+                injected_base_result = prev["injected_pairs_base_check"]
+            if results:
+                print(f"[RESUME] Reutilizados {len(results)}/{len(planned_specs)} modelos já gravados: {list(results.keys())}", flush=True)
+        except Exception as exc:
+            print(f"[WARN] Não foi possível retomar {args.out_json}: {exc}", flush=True)
+
+    def _save_ruler_json_atomic(
+        *,
+        is_partial: bool,
+        validation_amalia: dict[str, Any] | None = None,
+        paired_unbiased: dict[str, Any] | None = None,
+        sum_candidates_decision: dict[str, Any] | None = None,
+    ) -> None:
+        inj_payload = None
+        if injected_base_result is not None:
+            if "proposta4_passed_ge_20pct_under_3nats" in injected_base_result:
+                inj_payload = injected_base_result
+            else:
+                inj_payload = {
+                    "overall": injected_base_result["overall"],
+                    "by_category": injected_base_result["by_category"],
+                    "proposta4_passed_ge_20pct_under_3nats": bool(
+                        injected_base_result["overall"]["under_3_nats_pct"] >= 20.0
+                    ),
+                }
+        payload: dict[str, Any] = {
+            "model_id": args.model_id,
+            "ruler_path": str(args.ruler),
+            "origins_filter": args.origins,
+            "include_no_sys": args.include_no_sys,
+            "max_seq_len": args.max_seq_len,
+            "num_items_scored": len(prepared_ruler),
+            "is_partial": is_partial,
+            "planned_specs": planned_specs,
+            "completed_specs": list(results.keys()),
+            "probe_timing": probe_report,
+            "validation_check_amalia_only": validation_amalia or {},
+            "paired_unbiased_bootstrap": paired_unbiased or {},
+            "candidate_selection_unbiased": sum_candidates_decision or {},
+            "specs_summary": {
+                k: {
+                    "overall": v["overall"],
+                    "by_prompt_mode": v["by_prompt_mode"],
+                    "by_origin_group": v["by_origin_group"],
+                    "by_category": v["by_category"],
+                    "shared_prefix_kv_used": v["shared_prefix_kv_used"],
+                    "kv_margin_check": v.get("kv_margin_check"),
+                    "elapsed_s": v["elapsed_s"],
+                    "spec": v["spec"],
+                }
+                for k, v in results.items()
+            },
+            "injected_pairs_base_check": inj_payload,
+            "per_item": {k: v["items"] for k, v in results.items()},
+        }
+        args.out_json.parent.mkdir(parents=True, exist_ok=True)
+        tmp = args.out_json.with_suffix(args.out_json.suffix + ".tmp")
+        tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        tmp.replace(args.out_json)
 
     for spec_idx, (spec_name, terms) in enumerate(parsed_specs):
+        if spec_name in results:
+            print(f"  [RULER {spec_name:12s}] [RESUME SKIP] já concluído.", flush=True)
+            continue
         t0 = time.perf_counter()
         cb = _on_probe if (spec_idx == 0 and args.probe_items > 0 and len(prepared_ruler) >= args.probe_items) else None
         use_kv = not args.no_shared_prefix_kv
@@ -782,6 +856,8 @@ def main() -> int:
             f"with_sp={wsp.get('mean_margin_nats', 'n/a')} | no_sp={nsp.get('mean_margin_nats', 'n/a')} ({elapsed}s)",
             flush=True,
         )
+        # Gravação incremental atómica após CADA modelo (um timeout nunca perde modelos já terminados!)
+        _save_ruler_json_atomic(is_partial=True)
         gc.collect()
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
@@ -870,45 +946,12 @@ def main() -> int:
             "beats_both_ci95": beats_both_ci,
         }
 
-    summary_payload: dict[str, Any] = {
-        "model_id": args.model_id,
-        "ruler_path": str(args.ruler),
-        "origins_filter": args.origins,
-        "include_no_sys": args.include_no_sys,
-        "max_seq_len": args.max_seq_len,
-        "num_items_scored": len(prepared_ruler),
-        "probe_timing": probe_report,
-        "validation_check_amalia_only": validation_amalia,
-        "paired_unbiased_bootstrap": paired_unbiased,
-        "candidate_selection_unbiased": sum_candidates_decision,
-        "specs_summary": {
-            k: {
-                "overall": v["overall"],
-                "by_prompt_mode": v["by_prompt_mode"],
-                "by_origin_group": v["by_origin_group"],
-                "by_category": v["by_category"],
-                "shared_prefix_kv_used": v["shared_prefix_kv_used"],
-                "kv_margin_check": v.get("kv_margin_check"),
-                "elapsed_s": v["elapsed_s"],
-                "spec": v["spec"],
-            }
-            for k, v in results.items()
-        },
-        "injected_pairs_base_check": (
-            {
-                "overall": injected_base_result["overall"],
-                "by_category": injected_base_result["by_category"],
-                "proposta4_passed_ge_20pct_under_3nats": bool(
-                    injected_base_result["overall"]["under_3_nats_pct"] >= 20.0
-                ),
-            }
-            if injected_base_result is not None
-            else None
-        ),
-        "per_item": {k: v["items"] for k, v in results.items()},
-    }
-    args.out_json.parent.mkdir(parents=True, exist_ok=True)
-    args.out_json.write_text(json.dumps(summary_payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    _save_ruler_json_atomic(
+        is_partial=False,
+        validation_amalia=validation_amalia,
+        paired_unbiased=paired_unbiased,
+        sum_candidates_decision=sum_candidates_decision,
+    )
     print(f"\n[CONCLUÍDO] Resultados da régua gravados em {args.out_json}", flush=True)
     return 0
 

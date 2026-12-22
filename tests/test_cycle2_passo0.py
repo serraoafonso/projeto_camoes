@@ -253,10 +253,10 @@ def test_eval_qwen4_vllm_resume_skips_completed_benchmarks(tmp_path, monkeypatch
 
     called: list[str] = []
 
-    def _fake_custom(client, *, jsonl_path, trace_path, limit, concurrency, label, use_system_prompt=True):
+    def _fake_custom(client, *, jsonl_path, trace_path, limit, concurrency, label, use_system_prompt=True, resume=False):
         from camoes.eval.benchmarks import BenchmarkResult
 
-        del client, jsonl_path, limit, concurrency, use_system_prompt
+        del client, jsonl_path, limit, concurrency, use_system_prompt, resume
         called.append(label)
         trace_path.write_text('{"id": "c60_01"}\n', encoding="utf-8")
         return BenchmarkResult(
